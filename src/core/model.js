@@ -58,7 +58,7 @@ export function defaultProject() {
       name: 'دولاب غرفة النوم', client: '', ref: '', date: new Date().toISOString().slice(0, 10),
       shop: '', phone: '', city: '', tva: 0, acompte: 30, validity: 15, notes: '',
     },
-    global: { L: 240, H: 240, P: 60, panel: 18, back: 3, plinth: 10, doorType: 'hinged', mat: { ...DEFAULT_MAT } },
+    global: { L: 240, H: 240, P: 60, panel: 18, back: 3, plinth: 10, doorType: 'hinged', buySheets: true, mat: { ...DEFAULT_MAT } },
     modules: [
       {
         id: 'm1',

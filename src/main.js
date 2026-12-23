@@ -494,6 +494,10 @@ function prodTab() {
 
     <div class="card">
       <h3>${L('quote')}</h3>
+      <div class="row" style="margin-bottom:6px">
+        <label class="f"><input type="checkbox" data-bind="global.buySheets" ${state.global.buySheets !== false ? 'checked' : ''}>${lang === 'ar' ? 'حساب الألواح كاملة (عدد الألواح فالقص)' : 'Facturer le plateau entier (feuilles débitées)'}</label>
+        ${q.bySheet && q.wasteM2 ? `<span class="chip">${lang === 'ar' ? 'فضلات' : 'chutes'} ${q.wasteM2} m²</span>` : ''}
+      </div>
       <table>
         <thead><tr><th>${lang === 'ar' ? 'البند' : 'Désignation'}</th><th class="n">${lang === 'ar' ? 'الكمية' : 'Qté'}</th><th class="n">MAD/${lang === 'ar' ? 'وحدة' : 'u'}</th><th class="n">Total</th></tr></thead>
         <tbody>

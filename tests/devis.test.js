@@ -79,3 +79,34 @@ test('a project saved before the sliding kit still gets its prices', () => {
   const q = quote(h, 25);
   assert.ok(q.hardware.every((x) => x.total > 0), JSON.stringify(q.hardware));
 });
+
+test('whole sheets are billed, not the net cut area', () => {
+  const p = defaultProject();
+  const bySheet = quote(p, 25);
+  const net = quote(p, 25, { bySheet: false });
+  const blanc = bySheet.boards.find((v) => v.mat === 'blanc18');
+  assert.equal(blanc.sheets >= 1, true);
+  assert.equal(blanc.sheetM2, 5.8, 'a 280x207 sheet');
+  assert.equal(blanc.billed, Math.round(blanc.sheets * 5.8 * 10) / 10);
+  assert.equal(blanc.total, Math.round(blanc.billed * blanc.unit));
+  assert.ok(blanc.m2 < blanc.billed, 'offcuts are paid for');
+  assert.ok(bySheet.cost > net.cost, `sheet ${bySheet.cost} vs net ${net.cost}`);
+  assert.equal(net.boards.find((v) => v.mat === 'blanc18').billed, net.boards.find((v) => v.mat === 'blanc18').m2);
+});
+
+test('the sheet switch is remembered in the project, not in the margin', () => {
+  const p = defaultProject();
+  p.global.buySheets = false;
+  const q = quote(p, 25);
+  assert.equal(q.bySheet, false);
+  assert.equal(q.boards.every((v) => v.billed === v.m2), true);
+  assert.equal(quote(defaultProject(), 25).bySheet, true, 'a new project buys whole sheets');
+});
+
+test('waste reported by the quote matches the bought minus cut area', () => {
+  const q = quote(defaultProject(), 25);
+  const cut = q.boards.reduce((s, v) => s + v.m2, 0);
+  const bought = q.boards.reduce((s, v) => s + v.billed, 0);
+  assert.ok(Math.abs(q.wasteM2 - Math.round((bought - cut) * 10) / 10) < 0.2, `waste ${q.wasteM2} vs ${bought - cut}`);
+  assert.ok(q.wasteM2 > 0);
+});

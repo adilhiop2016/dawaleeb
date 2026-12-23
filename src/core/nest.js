@@ -2,6 +2,28 @@ import { board, sheetOf } from './materials.js';
 
 const KERF = 0.3;
 const MARGIN = 2;
+const MIN_OFFCUT = 15;
+
+// Fitting rules, each returning a comparable score (lower is better).
+const FITS = {
+  // Best area fit: consume the free rectangle that wastes the least.
+  baf: (f, w, h) => [f.w * f.h - w * h, Math.min(f.w - w, f.h - h)],
+  // Best short side fit: keep the narrow leftover as short as possible.
+  bssf: (f, w, h) => [Math.min(f.w - w, f.h - h), f.w * f.h - w * h],
+  // Bottom-left: pack against the corner the operator starts from.
+  bl: (f, w, h) => [f.y + h * 0.001 + f.x * 0.000001, w * h],
+};
+
+const SORTS = {
+  area: (a, b) => b.area - a.area,
+  longSide: (a, b) => Math.max(b.w, b.h) - Math.max(a.w, a.h) || b.area - a.area,
+  shortSide: (a, b) => Math.min(b.w, b.h) - Math.min(a.w, a.h) || b.area - a.area,
+  width: (a, b) => b.w - a.w || b.h - a.h,
+};
+
+const STRATEGIES = Object.keys(SORTS).flatMap((sort) => Object.keys(FITS).map((fit) => ({ sort, fit })));
+
+const better = (a, b) => (a[0] < b[0] - 1e-9 ? true : a[0] > b[0] + 1e-9 ? false : a[1] < b[1]);
 
 export function nest(panels, opts = {}) {
   const groups = {};
@@ -13,67 +35,81 @@ export function nest(panels, opts = {}) {
   });
 
   const result = {};
+  const strategies = opts.strategy ? [{ sort: opts.strategy.sort || 'area', fit: opts.strategy.fit || 'baf' }] : STRATEGIES;
   Object.entries(groups).forEach(([matKey, list]) => {
     const size = sheetOf(matKey);
     const sheetW = opts.sheetW ?? size.W;
     const sheetH = opts.sheetH ?? size.H;
-    const pieces = list
-      .map((x) => ({ ...x, area: x.w * x.h }))
-      .sort((a, b) => b.area - a.area);
-    const sheets = [];
     const usableW = sheetW - 2 * MARGIN;
     const usableH = sheetH - 2 * MARGIN;
+    const base = list.map((x, i) => ({ ...x, area: x.w * x.h, i }));
 
-    pieces.forEach((pc) => {
-      let placed = null;
-      for (const s of sheets) {
-        placed = findSpot(s.free, pc);
-        if (placed) {
-          s.pieces.push({ ...pc, ...placed });
-          s.free = splitFree(s.free, placed);
-          break;
-        }
-      }
-      if (!placed) {
-        if (pc.w > usableW && pc.h > usableW) {
-          (sheets.overflow = sheets.overflow || []).push(pc);
-          return;
-        }
-        const s = { pieces: [], free: [{ x: MARGIN, y: MARGIN, w: usableW, h: usableH }] };
-        const spot = findSpot(s.free, pc);
-        if (spot) {
-          s.pieces.push({ ...pc, ...spot });
-          s.free = splitFree(s.free, spot);
-          sheets.push(s);
-        } else {
-          sheets.push({ pieces: [], free: [], overflow: [pc] });
-        }
-      }
+    let best = null;
+    strategies.forEach((st) => {
+      const plan = pack(base, { ...st, usableW, usableH });
+      if (!best || better(planScore(plan), planScore(best.plan))) best = { st, plan };
     });
 
+    const { plan } = best;
     const usable = usableW * usableH;
     result[matKey] = {
       mat: matKey, code: board(matKey).code, name: board(matKey).fr, t: board(matKey).t,
       sheetW, sheetH,
-      sheets: sheets.map((s) => {
+      strategy: best.st,
+      sheets: plan.sheets.map((s) => {
         const used = s.pieces.reduce((a, b) => a + b.w * b.h, 0);
         return { pieces: s.pieces, used: Math.round(used), fill: Math.round((used / usable) * 100), free: s.free };
       }),
-      overflow: sheets.overflow || [],
+      overflow: plan.overflow,
     };
   });
   return result;
 }
 
-function findSpot(frees, pc) {
+function pack(base, cfg) {
+  const { sort, fit, usableW, usableH } = cfg;
+  const cmp = (a, b) => SORTS[sort](a, b) || a.i - b.i;
+  const pieces = base.slice().sort(cmp);
+  const score = FITS[fit];
+  const sheets = [];
+  const overflow = [];
+
+  pieces.forEach((pc) => {
+    let spot = null;
+    sheets.forEach((s, si) => {
+      const found = findSpot(s.free, pc, score);
+      if (found && (!spot || better(found.score, spot.score))) spot = { ...found, sheet: si };
+    });
+    if (spot) {
+      const s = sheets[spot.sheet];
+      s.pieces.push({ ...pc, x: spot.x, y: spot.y, w: spot.w, h: spot.h, rot: spot.rot });
+      s.free = splitFree(s.free, spot);
+      return;
+    }
+    const fits = (pc.w <= usableW + 1e-6 && pc.h <= usableH + 1e-6) || (pc.h <= usableW + 1e-6 && pc.w <= usableH + 1e-6);
+    if (!fits) {
+      overflow.push(pc);
+      return;
+    }
+    const s = { pieces: [], free: [{ x: MARGIN, y: MARGIN, w: usableW, h: usableH }] };
+    const first = findSpot(s.free, pc, score);
+    s.pieces.push({ ...pc, x: first.x, y: first.y, w: first.w, h: first.h, rot: first.rot });
+    s.free = splitFree(s.free, first);
+    sheets.push(s);
+  });
+
+  return { sheets, overflow };
+}
+
+function findSpot(frees, pc, score) {
   let best = null;
   for (const f of frees) {
     for (const rot of [false, true]) {
       const w = rot ? pc.h : pc.w;
       const h = rot ? pc.w : pc.h;
       if (w <= f.w + 1e-6 && h <= f.h + 1e-6) {
-        const score = Math.min(f.w - w, f.h - h) - Math.abs(f.w - w);
-        if (!best || score < best.score) best = { x: f.x, y: f.y, w, h, rot, score };
+        const s = score(f, w, h);
+        if (!best || better(s, best.score)) best = { x: f.x, y: f.y, w, h, rot, score: s };
       }
     }
   }
@@ -93,7 +129,13 @@ function splitFree(frees, spot) {
     if (right < f.x + f.w) next.push({ x: right, y: f.y, w: f.x + f.w - right, h: f.h });
     if (up < f.y + f.h) next.push({ x: f.x, y: up, w: spot.w, h: f.y + f.h - up });
   }
-  return next.filter((f) => f.w > 15 && f.h > 15);
+  return next.filter((f) => f.w > MIN_OFFCUT && f.h > MIN_OFFCUT);
+}
+
+// Fewest sheets first, then the least area left unused across them.
+function planScore(plan) {
+  const used = plan.sheets.reduce((a, s) => a + s.pieces.reduce((k, p) => k + p.w * p.h, 0), 0);
+  return [plan.sheets.length + plan.overflow.length * 1000, -used];
 }
 
 export function nestSummary(n) {

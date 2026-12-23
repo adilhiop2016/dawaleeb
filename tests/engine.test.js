@@ -195,3 +195,26 @@ test('sliding leaves are too wide when a column is too wide', () => {
   const avis = advisories(p);
   assert.ok(avis.some((a) => /trop lourd pour deux rails/.test(a.fr)), 'a 135 cm leaf is flagged');
 });
+
+test('the packer never invents a sheet for an oversize piece', () => {
+  const panels = [
+    { kind: 'big', ar: 'كبير', fr: 'Grand', qty: 1, w: 400, h: 100, t: 18, mat: 'blanc18', ml: 0, m2: 4 },
+    { kind: 'tall', ar: 'طويل', fr: 'Haut', qty: 1, w: 210, h: 30, t: 18, mat: 'blanc18', ml: 0, m2: 0.63 },
+    { kind: 'ok', ar: 'عادي', fr: 'Normal', qty: 2, w: 60, h: 60, t: 18, mat: 'blanc18', ml: 0, m2: 0.72 },
+  ];
+  const n = nest(panels);
+  assert.equal(n.blanc18.overflow.length, 1, 'only the 400 cm piece is hors-format');
+  assert.equal(n.blanc18.overflow[0].w, 400);
+  assert.equal(n.blanc18.sheets.length, 1, 'the rest fits on one sheet');
+  assert.equal(n.blanc18.sheets.reduce((s, sh) => s + sh.pieces.length, 0), 3);
+});
+
+test('the best packing strategy wins and stays repeatable', () => {
+  const { panels } = cutList(clone(defaultProject()));
+  const a = nest(panels);
+  const b = nest(panels);
+  assert.deepEqual(nestSummary(a).map((s) => [s.code, s.sheets, s.avgFill]), nestSummary(b).map((s) => [s.code, s.sheets, s.avgFill]));
+  const one = nest(panels, { strategy: { sort: 'width', fit: 'bl' } });
+  assert.deepEqual(one.blanc18.strategy, { sort: 'width', fit: 'bl' });
+  assert.equal(one.blanc18.sheets.length >= a.blanc18.sheets.length, true, 'the search is never worse than a fixed strategy');
+});

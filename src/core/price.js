@@ -1,22 +1,34 @@
 import { cutList, hardware } from './geometry.js';
 import { board, matPrice } from './materials.js';
+import { nest } from './nest.js';
 
-export function quote(p, marginPct = 25) {
+const r1 = (n) => Math.round(n * 10) / 10;
+
+export function quote(p, marginPct = 25, opts = {}) {
   const { panels, stats } = cutList(p);
   const M = p.materials;
+  const bySheet = opts.bySheet ?? p.global?.buySheets !== false;
+  const packed = bySheet ? nest(panels) : null;
 
   const boardLines = Object.values(stats.byMat)
     .sort((a, b) => b.m2 - a.m2)
     .map((v) => {
       const b = board(v.mat);
       const unit = matPrice(p, v.mat);
+      const plan = packed && packed[v.mat];
+      const sheets = plan ? plan.sheets.length : 0;
+      const sheetM2 = plan ? r1((plan.sheetW * plan.sheetH) / 10000) : 0;
+      const oversize = plan ? r1(plan.overflow.reduce((a, x) => a + x.w * x.h, 0) / 10000) : 0;
+      const billed = bySheet ? r1(sheets * sheetM2 + oversize) : v.m2;
       return {
         mat: v.mat, code: b.code, t: v.t,
         ar: b.ar, fr: b.fr,
-        qty: `${v.m2} m² · ${v.count} pc`,
-        unit, total: Math.round(v.m2 * unit),
+        m2: v.m2, count: v.count, sheets, sheetM2, oversize, billed,
+        qty: bySheet ? `${sheets} × ${sheetM2} m²${oversize ? ` + ${oversize} m²` : ''}` : `${v.m2} m² · ${v.count} pc`,
+        unit, total: Math.round(billed * unit),
       };
     });
+  const wasteM2 = r1(boardLines.reduce((s, v) => s + Math.max(0, v.billed - v.m2), 0));
 
   const edgeTotal = Math.round(stats.ml * M.edge.mad_ml);
   const hw = hardware(p).map((h) => {
@@ -34,6 +46,8 @@ export function quote(p, marginPct = 25) {
 
   return {
     boards: boardLines,
+    bySheet,
+    wasteM2,
     edge: { ar: M.edge.ar, fr: M.edge.fr, qty: `${stats.ml} ml`, unit: M.edge.mad_ml, total: edgeTotal },
     hardware: hw,
     labor: { ar: M.labor_m2.ar, fr: M.labor_m2.fr, qty: `${stats.m2} m²`, unit: M.labor_m2.mad, total: labor },

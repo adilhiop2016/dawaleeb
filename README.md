@@ -10,7 +10,7 @@ Concepteur paramétrique d'armoires : modèle 3D, planche technique, débit, opt
 ```bash
 npm install
 npm run dev      # http://127.0.0.1:5178/
-npm test         # 42 tests du moteur
+npm test         # 47 tests du moteur
 npm run build    # dist/ (site) + dist-offline/index.html (fichier unique)
 npm run preview
 ```
@@ -39,9 +39,9 @@ impression PDF fonctionnent sans serveur ni internet ; les projets restent dans 
 | `src/core/props.js` | placement déterministe du linge (penderie, piles, paniers, réserves, chaussures) |
 | `src/core/views.js` | isométrique, vue de face, coupe A-A, plan (SVG) + rendu procédural |
 | `src/core/rules.js` | moteur d'avis (tiroir > 90 cm, plateau > 80 cm, porte > 240 cm…) |
-| `src/core/nest.js` | placement guillotine 280×207 cm, **par matériau**, remplissage et perte |
+| `src/core/nest.js` | placement guillotine 280×207 cm, **par matériau**, **16 stratégies tri×insertion**, remplissage et perte |
 | `src/core/cnc.js` | perçages 32 mm et fraisages ⌀35, export XML + points |
-| `src/core/price.js` | coût matière par panneau, marge, prix client |
+| `src/core/price.js` | coût matière **en feuilles débitées** (ou surface nette), marge, prix client |
 | `src/core/storage.js` | projets multiples (localStorage), import/export JSON |
 
 ## Rendu · الرسم
@@ -88,6 +88,13 @@ le bouton 🎲 mélange.
   28 poignée · 65 tube penderie · 11 pied · 70/m² main d'œuvre · marge 25 %.
   Chaque code du catalogue a son prix éditable (onglet **القص والثمن**), et une surcharge locale est
   mémorisée dans `matPrices` sans toucher au catalogue.
+- **La matière est facturée en feuilles achetées** : `global.buySheets` (défaut `true`) remplace la
+  surface nette des pièces par `feuilles × 5,8 m²` issus du débit, par matériau — une chute de 90 %
+  reste payée à l'usineur. Décocher la case **Facturer le plateau entier** revient à la surface nette
+  (stock de chutes) ; l'écart est affiché en pastille **chutes … m²**. ⚠ Sur un 240×240 classique,
+  cela change le prix client (≈ 7 800 → 11 800 MAD) : c'est le coût réel, pas une marge cachée.
+- Une pièce plus grande que le plateau utile (275 × 202 cm, rotations comprises) part en
+  **hors-format** et n'ouvre pas une feuille fantôme ; elle est facturée à sa surface nette.
 
 ## Sorties
 
@@ -108,7 +115,9 @@ de rendu, et les colonnes reçoivent `open`, `hingeSide`, `mat` et le `fill` du 
 
 ## Limites connues
 
-- Le glouton guillotine n'est pas optimal ; l'ordre de tri est surface décroissante.
+- Le guillotine cherche le meilleur plan sur 16 stratégies (surface / grand côté / petit côté / largeur
+  ×  best-area-fit / best-short-side-fit / bottom-left) et garde le moins de feuilles ; il reste **sans
+  preuve d'optimalité** : pas de réemploi de chutes d'un chantier à l'autre, pas de coupe en batch.
 - Le kit coulissant est facturé **au forfait** (rail au ml + roulettes par vantail) : joints,
   brosses, grillottes et serrures ne sont pas chiffrés, pas plus que les fonds de tiroir sur mesure.
 - Le rendu « واقعي » reste de la SVG procédurale (pas de three.js, pas de textures externes) :

@@ -39,7 +39,7 @@ test('price override per material is honoured and grouping stays complete', () =
   const p = base();
   p.matPrices.blanc18 = 1000;
   const { stats } = cutList(p);
-  const q = quote(p, 0);
+  const q = quote(p, 0, { bySheet: false });
   const boards = q.boards.reduce((s, v) => s + v.total, 0);
   const expected = Object.values(stats.byMat).reduce((s, v) => s + Math.round(v.m2 * matPrice(p, v.mat)), 0);
   assert.equal(boards, expected);
