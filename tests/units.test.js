@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { defaultProject, clone, hydrate } from '../src/core/model.js';
 import { buildLayout, cutList, drawerBox, cm, BACK_RECESS, BACK_REVEAL, FRONT_REVEAL, DRAWER_CLEAR } from '../src/core/geometry.js';
-import { front, plan, section } from '../src/core/views.js';
+import { front, plan, section, axo, scaleOf, vbSpan, paperBox, SHEET_PAPER, fmt } from '../src/core/views.js';
 import { board, resolveMat } from '../src/core/materials.js';
 
 const base = () => clone(defaultProject());
@@ -131,4 +131,96 @@ test('the coupe draws the drawer at the depth the nomenclature bills', () => {
   const p = base();
   p.modules[1].rows[2].depth = 40;
   assert.ok(drawn(p).every((d) => d === 40), `r.depth 40 → ${drawn(p)}`);
+});
+
+const OPT = (over) => ({ base: true, doors: false, dims: true, labels: true, contents: false, ...over });
+const polyEdges = (svg) =>
+  [...String(svg).matchAll(/<polygon points="([^"]+)"/g)].map((m) => {
+    const q = m[1].trim().split(/\s+/).map((pair) => pair.split(',').map(Number));
+    return q.map((p, i) => {
+      const n = q[(i + 1) % q.length];
+      return [n[0] - p[0], n[1] - p[1]];
+    });
+  });
+const key = (v) => v.map((x) => x.toFixed(1)).join(',');
+
+// The reference drawing reads because every board is a slab: a flat top plane and a visible
+// front edge. A back edge lifted by the thickness turns the shelf into a ramp that vanishes.
+test('a plateau is a level slab across the depth, with its chant in every quality', () => {
+  const s = base();
+  const t = cm(board('blanc18').t);
+  const line = String(axo(s, OPT({ quality: 'line' })));
+  const shaded = String(axo(s, OPT({ quality: 'shaded' })));
+  const counts = polyEdges(line).flat().filter((v) => v[0] < -1 && v[1] < -1).reduce((a, v) => ({ ...a, [key(v)]: (a[key(v)] || 0) + 1 }), {});
+  const [best, n] = Object.entries(counts).sort((a, b) => b[1] - a[1])[0];
+  assert.ok(n >= 5, `only ${n} level depth edges: ${JSON.stringify(counts)}`);
+  const [vx, vy] = best.split(',').map(Number);
+  assert.ok(!counts[key([vx, vy + t])], `a back edge sits at ${key([vx, vy + t])}: the plateau is tilted by ${t} cm`);
+  assert.ok((line.match(/fill="#efece6"/g) || []).length >= 5, 'no chant band on the plateaux in the line drawing');
+  assert.ok((shaded.match(/fill="#e6e4de"/g) || []).length >= 5, 'no chant band on the plateaux in the shaded drawing');
+});
+
+test('closed leaves stay readable in the line drawing and solid when shaded', () => {
+  const s = base();
+  s.view = { ...s.view, doors: true };
+  const line = String(axo(s, OPT({ quality: 'line', doors: true })));
+  const shaded = String(axo(s, OPT({ quality: 'shaded', doors: true })));
+  assert.ok(/fill="none" stroke="#1d1d1f"/.test(line), 'a leaf is painted over the carcass in the line view');
+  assert.ok(line.includes('opacity="0.55"'), 'no diagonal cross on the leaf');
+  assert.ok(shaded.includes('url(#'), 'the shaded view lost its material fill');
+  assert.ok(!/opacity="0.55"/.test(shaded), 'the cross belongs to the line drawing only');
+});
+
+test('every column carries its own height rail', () => {
+  const s = base();
+  const rows = s.modules.reduce((a, m) => a + m.rows.length, 0);
+  const svg = String(axo(s, OPT({ quality: 'line' })));
+  assert.ok((svg.match(/rotate\(-90/g) || []).length >= rows + 1, `${(svg.match(/rotate\(-90/g) || []).length} rotated cotes for ${rows} rows`);
+});
+
+test('the plan places the fond and the drawer bank where the engine puts them', () => {
+  const s = base();
+  const { g, mods } = buildLayout(s);
+  const svg = String(plan(s, OPT({ quality: 'shaded' })));
+  const m = mods.find((x) => x.rows.some((r) => r.type === 'drawer'));
+  const r = m.rows.find((x) => x.type === 'drawer');
+  const box = drawerBox(g, m, r, { sideT: board(resolveMat(s, null, 'drawer')).t });
+  assert.ok(svg.includes(`y="${g.P - cm(g.back)}"`), 'the fond band is not at the back of the carcass');
+  assert.ok(svg.includes(`height="${box.depth}"`), `the drawer bank is not ${box.depth} cm deep`);
+  assert.ok(!svg.includes(`M0 ${g.P - 10}H`), 'a 10 cm recess is a millimetre value used as centimetres');
+  assert.ok(svg.includes(`درج ${fmt(box.depth)}`), 'the bank carries no depth label');
+});
+
+test('a figure signs itself with the scale it prints at', () => {
+  const s = base();
+  assert.equal(scaleOf(130, 240), 20, 'a 240 cm elevation across 130 mm of paper is 1:20');
+  assert.equal(scaleOf(130, 60), 5, 'a 60 cm section on the same width is 1:5');
+  assert.equal(scaleOf(0, 240), 20, 'a missing paper width falls back to the shop default');
+  const svg = String(plan(s, OPT({})));
+  assert.ok(vbSpan(svg) > 240, `the plan viewBox is ${vbSpan(svg)} cm wide`);
+  assert.ok([5, 10, 15, 20, 25, 30, 40, 50].includes(scaleOf(130, vbSpan(svg))), 'not a draughting step');
+});
+
+// A prancha is printed, not scrolled: a figure taller than the A4 landscape band splits across
+// pages, and a row whose figures disagree on height leaves the sheet ragged.
+test('the prancha figures land inside the paper they print on', () => {
+  const s = base();
+  const P = SHEET_PAPER;
+  const band = (svg, mm) => paperBox(String(svg), mm).h;
+  const elev = band(front(s, OPT({ doors: true })), P.elev);
+  const coupe = band(section(s, s.sections[0], OPT({})), P.coupe);
+  const planH = band(plan(s, OPT({})), P.plan);
+  const axoH = band(axo(s, OPT({})), P.axo);
+  assert.ok(Math.abs(elev - coupe) / elev < 0.12, `ortho row: elevation ${elev} mm against a ${coupe} mm coupe`);
+  [['elevation', elev], ['coupe', coupe], ['plan', planH], ['perspective', axoH]].forEach(([n, h]) =>
+    assert.ok(h <= 194, `the ${n} is ${h} mm tall on a 194 mm band`),
+  );
+  assert.ok(coupe > 70, `a ${coupe} mm coupe cannot carry the depth cotes`);
+  assert.ok(axoH > 100, `a ${axoH} mm perspective is not the client's figure`);
+  const scale = (svg, mm) => scaleOf(mm, vbSpan(String(svg)));
+  assert.equal(
+    scale(front(s, OPT({ doors: true })), P.elev),
+    scale(section(s, s.sections[0], OPT({})), P.coupe),
+    'the elevation and its coupe must be measured with one scale rule',
+  );
 });

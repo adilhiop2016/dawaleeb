@@ -6,6 +6,28 @@ const KX = -0.42;
 const KY = -0.26;
 export const fmt = (n) => (Math.round(n * 10) / 10).toFixed(1).replace('.', ',');
 
+// Every figure is drawn in centimetre units and stretched to its container, so the scale it
+// lands at on paper is the container width over the viewBox span — rounded to a draughting step.
+const SCALE_STEPS = [2, 5, 10, 15, 20, 25, 30, 40, 50];
+export function scaleOf(paperMm, spanCm) {
+  if (!(paperMm > 0) || !(spanCm > 0)) return 20;
+  const raw = (spanCm * 10) / paperMm;
+  return SCALE_STEPS.reduce((a, b) => (Math.abs(b - raw) < Math.abs(a - raw) ? b : a), SCALE_STEPS[0]);
+}
+export const vbSpan = (html) => vbBox(html).w;
+export function vbBox(html) {
+  const vb = (/viewBox="[-\d. ]+"/.exec(String(html)) || ['0 0 0 0'])[0].slice(9, -1).split(' ');
+  return { w: Number(vb[2]) || 0, h: Number(vb[3]) || 0 };
+}
+// The band a figure paints on the sheet: width is the column, height follows the viewBox ratio.
+export const paperBox = (html, paperMm) => {
+  const b = vbBox(html);
+  return { w: paperMm, h: b.w ? (paperMm * b.h) / b.w : 0 };
+};
+// A4 landscape less the 8 mm margins and the sheet padding is a 278 mm band. These are the paper
+// widths each prancha figure really prints at, so one number drives the grid, the caption and the test.
+export const SHEET_PAPER = { elev: 112, coupe: 38, plan: 175, axo: 166 };
+
 const pr = (x, y, z = 0) => [x + KX * z, -y + KY * z];
 const pts = (arr) => arr.map(([a, b]) => `${a.toFixed(2)},${b.toFixed(2)}`).join(' ');
 const rad = (d) => (d * Math.PI) / 180;
@@ -280,10 +302,16 @@ export function axo(p, opt = {}) {
       const yBot = m.rows.length ? m.rows[m.rows.length - 1].y0 : g.plinth;
       s += `<polygon points="${pts([pr(m.x0, yTop, P), pr(m.x1, yTop, P), pr(m.x1, yBot, P), pr(m.x0, yBot, P)])}" fill="${bk.inner}" stroke="${bs.ink}" stroke-width="0.16"/>`;
     }
+    const t = cm(g.panel);
     m.rows.forEach((r, i) => {
       if (i === 0) return;
-      const t = cm(g.panel);
-      s += `<polygon points="${pts([pr(m.x0, r.y1), pr(m.x1, r.y1), pr(m.x1, r.y1 - t, P), pr(m.x0, r.y1 - t, P)])}" fill="${bms.top}" stroke="${bms.ink}" stroke-width="0.22"/>`;
+      // A plateau is a slab seen from above: its top face spans the whole depth at one level,
+      // and the only thing that makes it read as 18 mm of board is the chant band on the front edge.
+      const top = [pr(m.x0, r.y1, 0), pr(m.x1, r.y1, 0), pr(m.x1, r.y1, P), pr(m.x0, r.y1, P)];
+      s += `<polygon points="${pts(top)}" fill="${bms.top}" stroke="${bms.ink}" stroke-width="0.2"/>`;
+      s += `<polygon points="${pts([pr(m.x0, r.y1, P), pr(m.x1, r.y1, P), pr(m.x1, r.y1, P - 1), pr(m.x0, r.y1, P - 1)])}" fill="${bms.ink}" opacity="0.16"/>`;
+      s += `<polygon points="${pts([pr(m.x0, r.y1, 0), pr(m.x1, r.y1, 0), pr(m.x1, r.y1 - t, 0), pr(m.x0, r.y1 - t, 0)])}" fill="${bms.edge}" stroke="${bms.ink}" stroke-width="0.18"/>`;
+      s += `<polygon points="${pts([pr(m.x0, r.y1 - t, 0), pr(m.x1, r.y1 - t, 0), pr(m.x1, r.y1 - t, P - 1), pr(m.x0, r.y1 - t, P - 1)])}" fill="${bms.ink}" opacity="0.09"/>`;
     });
     if (revealed && opt.contents) s += propFace(propsFor(p, g, m, opt), P - 9);
     m.rows.forEach((r) => {
@@ -329,16 +357,6 @@ export function axo(p, opt = {}) {
         s += `<polygon points="${pts([pr(m.x0, y), pr(m.x1, y), pr(m.x1, y + 3, P * 0.5), pr(m.x0, y + 3, P * 0.5)])}" fill="${bms.top}" stroke="${bms.ink}" stroke-width="0.22"/>`;
       }
     });
-    if (revealed && q !== 'line') {
-      // The chant PVC is a different tone than the face: without it every shelf reads as a single flat colour.
-      // catalogue thicknesses are mm; cm() is the only place that converts.
-      const t = cm(g.panel);
-      m.rows.forEach((r, i) => {
-        if (!i) return;
-        if (r.type === 'drawer' || m.rows[i - 1].type === 'drawer') return;
-        s += `<polygon points="${pts([pr(m.x0, r.y1, 0), pr(m.x1, r.y1, 0), pr(m.x1, r.y1 - t, 0), pr(m.x0, r.y1 - t, 0)])}" fill="${bms.edge}" stroke="${bms.ink}" stroke-width="0.12"/>`;
-      });
-    }
     if (revealed && !showDoors && opt.labels) {
       m.rows.forEach((r) => {
         const [cx, cy] = pr(m.x0 + m.w / 2, (r.y0 + r.y1) / 2, 0);
@@ -357,7 +375,11 @@ export function axo(p, opt = {}) {
         const { yTop, yBot } = doorSpan(g);
         if (th < 1) {
           const zLeaf = lf.slide && !lf.track ? 3 : 0;
-          s += `<polygon points="${pts([pr(lf.x0, yTop, zLeaf), pr(lf.x1, yTop, zLeaf), pr(lf.x1, yBot, zLeaf), pr(lf.x0, yBot, zLeaf)])}" fill="${ms.front}" stroke="${ms.ink}" stroke-width="0.3"/>`;
+          const corners = [pr(lf.x0, yTop, zLeaf), pr(lf.x1, yTop, zLeaf), pr(lf.x1, yBot, zLeaf), pr(lf.x0, yBot, zLeaf)];
+          // A line drawing leaves the leaf open with its diagonal cross, the way a shop plan does:
+          // the carcass behind stays readable and the door is still unmistakable.
+          s += `<polygon points="${pts(corners)}" fill="${q === 'line' ? 'none' : ms.front}" stroke="${ms.ink}" stroke-width="0.3"/>`;
+          if (q === 'line') s += `<path d="M${corners[0][0]} ${corners[0][1]}L${corners[2][0]} ${corners[2][1]}M${corners[1][0]} ${corners[1][1]}L${corners[3][0]} ${corners[3][1]}" stroke="${ms.ink}" stroke-width="0.14" opacity="0.55"/>`;
           if (q === 'real' && ms.sheen > 0.5) s += `<polygon points="${pts([pr(lf.x0 + 1, yTop, zLeaf), pr(lf.x0 + lf.dw * 0.34, yTop, zLeaf), pr(lf.x0 + lf.dw * 0.18, yBot, zLeaf), pr(lf.x0 + 1, yBot, zLeaf)])}" fill="url(#${uid}sh)" opacity="0.45"/>`;
           const hx = lf.slide ? lf.handleX : lf.hingeLeft ? lf.x1 - 3 : lf.x0 + 3;
           const hp = pr(hx, yBot + (yTop - yBot) * 0.45, zLeaf);
@@ -428,11 +450,19 @@ export function axo(p, opt = {}) {
       s += `<path d="M${p0[0]} ${p0[1]}L${p1[0]} ${p1[1]}" ${DIM}/>`;
       s += `<text x="${(p0[0] + p1[0]) / 2}" y="${(p0[1] + p1[1]) / 2 - 1.8}" text-anchor="middle" ${DTXT}>${fmt(m.w)}</text>`;
     });
-    const m0 = mods[0];
-    m0.rows.forEach((r) => {
-      const [cx, cy] = pr(m0.x0 + 5, (r.y0 + r.y1) / 2);
-      s += `<path d="M${cx - 2} ${-r.y1}V${-r.y0}" ${DIM}/><text x="${cx + 1.4}" y="${cy}" ${DTXT}>${fmt(r.h)}</text>`;
-    });
+    // One height rail per column, ticked at every plateau — the reference reads the whole
+    // vertical stack off the drawing without opening the nomenclature.
+    mods.forEach((m) =>
+      m.rows.forEach((r) => {
+        const a = pr(m.x0 - 4, r.y1);
+        const b = pr(m.x0 - 4, r.y0);
+        s += `<path d="M${a[0]} ${a[1]}L${b[0]} ${b[1]}" ${DIM}/>`;
+        s += `<path d="M${a[0] - 1.5} ${a[1]}h3M${b[0] - 1.5} ${b[1]}h3" stroke="#d0021b" stroke-width="0.18"/>`;
+        const mx = (a[0] + b[0]) / 2 - 1.2;
+        const my = (a[1] + b[1]) / 2;
+        s += `<text x="${mx}" y="${my}" text-anchor="middle" transform="rotate(-90 ${mx} ${my})" ${DTXT}>${fmt(r.h)}</text>`;
+      })
+    );
   }
 
   const xs = [pr(0, 0)[0], pr(g.L, 0)[0], pr(0, g.H)[0], pr(g.L + KX * P, g.H)[0], pr(0, g.H, zOut)[0]];
@@ -565,7 +595,7 @@ export function front(p, opt = {}) {
     const th = openOf(mod, g);
     const ms = skin(uid, resolveMat(p, mod, 'body'), opt);
     const ds = skin(uid, resolveMat(p, mod, 'door'), opt);
-    const interior = !withDoors || th > 1;
+    const interior = !withDoors || th > 1 || qualityOf(opt) === 'line';
     if (interior) s += interiorFront(p, g, m, opt, uid, ms, ds);
     if (!withDoors) return;
     doorLeaves(g, m).forEach((lf) => {
@@ -573,7 +603,9 @@ export function front(p, opt = {}) {
       const yTop = -span.yTop;
       const hh = span.h;
       if (th < 1) {
-        s += `<rect x="${X(lf.x0)}" y="${yTop}" width="${lf.dw}" height="${hh}" fill="${ds.front}" stroke="${ds.ink}" stroke-width="0.3"/>`;
+        const leafFill = qualityOf(opt) === 'line' ? 'none' : ds.front;
+        s += `<rect x="${X(lf.x0)}" y="${yTop}" width="${lf.dw}" height="${hh}" fill="${leafFill}" stroke="${ds.ink}" stroke-width="0.3"/>`;
+        if (qualityOf(opt) === 'line') s += `<path d="M${lf.x0} ${yTop}L${lf.x0 + lf.dw} ${yTop + hh}M${lf.x0 + lf.dw} ${yTop}L${lf.x0} ${yTop + hh}" stroke="${ds.ink}" stroke-width="0.14" opacity="0.5"/>`;
         const grip = lf.slide ? lf.handleX - 0.8 : lf.x1 - (lf.hingeLeft ? 6 : -4.4);
         s += `<rect x="${X(grip)}" y="${-(g.H * 0.55)}" width="1.6" height="10" fill="${ds.ink}"/>`;
       } else {
@@ -617,11 +649,32 @@ export function plan(p, opt = {}) {
   let s = '';
   const X = (x) => x;
   const Y = (z) => z;
+  const bc = cm(g.back);
+  const bk = skin(uid, resolveMat(p, null, 'back'), opt);
+  const dk = skin(uid, resolveMat(p, null, 'drawer'), opt);
   s += `<rect x="${X(0)}" y="${Y(0)}" width="${g.L}" height="${g.P}" fill="${bs.top}" stroke="${bs.ink}" stroke-width="0.28"/>`;
   mods.forEach((m) => {
     s += `<rect x="${X(m.x1)}" y="${Y(0)}" width="${cm(g.panel)}" height="${g.P}" fill="${bs.side}" stroke="${bs.ink}" stroke-width="0.2"/>`;
   });
-  s += `<path d="M0 ${g.P - 10}H${g.L}" stroke="#8a8a8e" stroke-width="0.2" stroke-dasharray="2 2"/>`;
+  // The fond is the last bc of the depth; every plateau stops BACK_RECESS before it.
+  s += `<rect x="${X(0)}" y="${Y(g.P - bc)}" width="${g.L}" height="${bc}" fill="${bk.side}" stroke="${bs.ink}" stroke-width="0.18"/>`;
+  s += `<path d="M0 ${g.P - BACK_RECESS}H${g.L}" stroke="#8a8a8e" stroke-width="0.2" stroke-dasharray="2 2"/>`;
+  mods.forEach((m) => {
+    const src = (p.modules.find((x) => x.id === m.id) || {}).rows || [];
+    const depth = m.rows
+      .filter((r) => r.type === 'drawer')
+      .reduce((a, r) => Math.max(a, drawerBox(g, m, r, { sideT: board(resolveMat(p, null, 'drawer')).t }).depth), 0);
+    if (depth) {
+      s += `<rect x="${X(m.x0)}" y="${Y(0)}" width="${m.w}" height="${depth}" fill="${dk.inner}" stroke="${dk.ink}" stroke-width="0.22"/>`;
+      s += `<path d="M${X(m.x0)} ${Y(depth)}H${X(m.x1)}" stroke="${dk.ink}" stroke-width="0.5"/>`;
+      if (opt.labels) s += `<text x="${(m.x0 + m.x1) / 2}" y="${depth / 2}" text-anchor="middle" ${TXT}>درج ${fmt(depth)}</text>`;
+    }
+    if (src.some((r) => r.type === 'hanging')) {
+      const z = g.P - 16;
+      s += `<circle cx="${m.x0 + 4}" cy="${Y(z)}" r="1.2" fill="${bs.ink}"/><circle cx="${m.x1 - 4}" cy="${Y(z)}" r="1.2" fill="${bs.ink}"/>`;
+      s += `<path d="M${X(m.x0 + 4)} ${Y(z)}H${X(m.x1 - 4)}" stroke="${bs.ink}" stroke-width="0.9"/>`;
+    }
+  });
   if (opt.dims) {
     s += dimH(0, g.L, -g.P, fmt(g.L), { above: true, off: 0 });
     s += `<path d="M${g.L + 6} 0V${g.P}" ${DIM}/><text x="${g.L + 8}" y="${g.P / 2}" ${DTXT}>${fmt(g.P)}</text>`;

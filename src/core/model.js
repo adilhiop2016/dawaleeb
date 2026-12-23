@@ -110,7 +110,9 @@ export function defaultProject() {
         ],
       },
     ],
-    view: { base: true, doors: true, dims: true, labels: true, shade: false, quality: 'shaded', contents: false, seed: 'dlo-1' },
+    // The working canvas is the carcass: leaves are a preview you switch on, the way the
+    // reference prancha keeps "Base" ticked and "Portas" free.
+    view: { base: true, doors: false, dims: true, labels: true, shade: false, quality: 'shaded', contents: true, seed: 'dlo-1' },
     matPrices: {},
     stock: [],
     flexRow: 'r2',

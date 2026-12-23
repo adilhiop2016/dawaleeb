@@ -28,13 +28,7 @@ export const T = {
   dims: { ar: 'القياسات', fr: 'Cotes' },
   labels: { ar: 'التسميات', fr: 'Textes' },
 
-  front_view: { ar: 'الواجهة', fr: 'Vue de face' },
-  section: { ar: 'قطع A', fr: 'Coupe A-A' },
-  plan: { ar: 'مسقط أفقي', fr: 'Plan' },
-  axo: { ar: 'منظور', fr: 'Perspective isométrique' },
   warnings: { ar: 'تنبيهات', fr: 'Avis' },
-  with_doors: { ar: 'بالأبواب', fr: 'Avec portes' },
-  without_doors: { ar: 'بلا أبواب', fr: 'Sans portes' },
 
   cutlist: { ar: 'لائحة القص', fr: 'Nomenclature / Débit' },
   nesting: { ar: 'توزيع على الألواح', fr: 'Optimisation de débit' },

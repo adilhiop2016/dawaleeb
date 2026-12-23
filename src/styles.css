@@ -96,17 +96,25 @@ ul.rows li.sel { border-color: var(--red); background: #fff5f6; }
 .chip { font-size: 11px; color: var(--mut); }
 .canvas { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 10px; }
 .canvas svg { max-height: 68vh; }
-.fig svg { max-height: 46vh; }
 .canvas svg [data-sel] { cursor: pointer; }
 .canvas svg [data-sel]:hover { fill: rgba(208, 2, 27, 0.08); }
 .toolbar { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 10px; }
 .toggles { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 10px; }
 .toggles label { display: flex; gap: 5px; align-items: center; font-size: 12px; cursor: pointer; }
 .sheet { background: #fff; border: 1px solid var(--line); border-radius: 12px; padding: 14px; }
-.grid2 { display: grid; grid-template-columns: 2fr 1fr; gap: 12px; }
+.grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
 .grid3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; }
+/* A prancha row is sized so its figures land at the same height: the elevation and the coupe
+   share a row because the section is a narrow strip, not a second elevation. */
+.figrow { display: grid; gap: 12px; margin-top: 12px; align-items: start; }
+.figrow.ortho { grid-template-columns: 1fr 1fr .36fr; }
+.figrow.mid { grid-template-columns: 1.9fr 1fr; }
+.figrow.hero { grid-template-columns: 1.6fr 1fr; }
+.figrow.hero .tblock { margin-top: 0; grid-template-columns: 1fr 1fr; align-content: center; }
 .fig { border: 1px solid var(--line); border-radius: 10px; padding: 8px; background: #fff; }
+.fig svg { display: block; width: 100%; height: auto; }
 .fig h4 { margin: 0 0 6px; font-size: 12px; color: var(--mut); display: flex; justify-content: space-between; gap: 8px; }
+.fig .cap { margin-top: 4px; text-align: center; font-size: 11px; color: var(--mut); font-variant-numeric: tabular-nums; }
 .avis { border-right: 3px solid var(--red); background: #fff8f8; padding: 7px 10px; border-radius: 6px; font-size: 13px; margin-top: 6px; }
 .avis.info { border-color: #b58900; background: #fffdf5; }
 table { width: 100%; border-collapse: collapse; font-size: 13px; }
@@ -143,7 +151,7 @@ tfoot td { font-weight: 700; }
   .tab { flex: 1; text-align: center; padding: 9px 6px; }
   .canvas svg { max-height: 48vh; }
   .fig svg { max-height: 36vh; }
-  .grid2, .grid3 { grid-template-columns: 1fr; }
+  .grid2, .grid3, .figrow { grid-template-columns: 1fr; }
   .tblock { grid-template-columns: repeat(2, 1fr); }
   .dtot { grid-template-columns: repeat(2, 1fr); }
   .scroll { max-height: 52vh; }
@@ -164,6 +172,9 @@ tfoot td { font-weight: 700; }
   .sheet, .card, .fig { border: none; }
   body { background: #fff; }
   .card { break-inside: avoid; }
+  .fig, .figrow, .tblock { break-inside: avoid; }
+  .sheet { padding: 6px; }
+  .fig { padding: 6px; }
   .scroll { max-height: none; overflow: visible; }
   .canvas svg, .fig svg { max-height: none; }
   body.print-devis section > .card:not(.devis) { display: none !important; }

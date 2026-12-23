@@ -6,3 +6,4 @@ dev.err
 *.local
 .DS_Store
 dist-offline/
+scratch/

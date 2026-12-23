@@ -135,12 +135,13 @@ const set = (path, value) => {
 };
 const get = (path) => path.split('.').reduce((o, k) => (o == null ? o : o[k]), state);
 const L = (k) => t(k, lang);
+const bi = (ar, fr) => (lang === 'ar' ? ar : fr);
 const lbl = (type) => (lang === 'ar' ? TYPE_LABEL[type][0] : TYPE_LABEL[type][1]);
 const esc = (v) => String(v ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 const UNIT_KEYS = { edge: 'mad_ml', hinge: 'mad', slide: 'mad', slideRail: 'mad_ml', slideRoller: 'mad', handle: 'mad', rail: 'mad', foot: 'mad', labor_m2: 'mad' };
 const unitKey = (k) => UNIT_KEYS[k] || 'mad_m2';
 
-const MUTATING = new Set(['preset', 'reset', 'add-module', 'del-module', 'add-row', 'ins', 'del-row', 'up', 'down', 'flex', 'org', 'doors', 'new', 'open', 'import-json', 'mat', 'quality', 'seed', 'open-all', 'close-all', 'animate', 'stock-add', 'stock-del', 'stock-clear', 'stock-harvest']);
+const MUTATING = new Set(['preset', 'reset', 'add-module', 'del-module', 'add-row', 'ins', 'del-row', 'up', 'down', 'flex', 'org', 'new', 'open', 'import-json', 'mat', 'quality', 'seed', 'open-all', 'close-all', 'animate', 'stock-add', 'stock-del', 'stock-clear', 'stock-harvest']);
 
 function render() {
   persist();
@@ -160,7 +161,8 @@ function render() {
       if (caret != null) { try { again.setSelectionRange(caret, caret); } catch (e) { void e; } }
     }
   }
-  const hit = document.querySelector(`[data-sel="${sel.m}-${sel.r}"]`);
+  // Only the working canvas carries the selection: the prancha must print without the red marker.
+  const hit = document.querySelector(`#axoHost [data-sel="${sel.m}-${sel.r}"]`);
   if (hit) {
     hit.setAttribute('fill', 'rgba(208,2,27,.14)');
     hit.setAttribute('stroke', '#d0021b');
@@ -384,6 +386,16 @@ function sheetTab() {
   const avis = advisories(state);
   const v = state.view;
   const g = state.global;
+  // The reference prancha draws the elevation twice — with and without leaves — and signs every
+  // view with the scale it prints at. V.SHEET_PAPER is the same band the grid gives each figure.
+  const PAPER = V.SHEET_PAPER;
+  const fig = (title, html, paper) =>
+    `<div class="fig"><h4>${title}</h4>${html}<div class="cap">${bi('مقياس', 'Échelle')} 1:${V.scaleOf(paper, V.vbSpan(html))}</div></div>`;
+  const frontDoors = V.front(state, { ...v, doors: g.doorType !== 'none' });
+  const frontBare = V.front(state, { ...v, doors: false });
+  const coupe = V.section(state, state.sections[0], v);
+  const planView = V.plan(state, v);
+  const axoView = V.axo(state, { ...v, doors: false });
   return `<div class="sheet">
     <div class="row" style="justify-content:space-between;margin-bottom:10px">
       <div><strong>${esc(state.meta.name)}</strong> <span class="mut">${g.L}×${g.H}×${g.P} cm</span></div>
@@ -392,19 +404,22 @@ function sheetTab() {
         <button class="btn" data-act="org">${lang === 'ar' ? 'ترتيب تلقائي' : 'Organiser'}</button>
       </div>
     </div>
-    <div class="grid2">
-      <div class="fig"><h4>${L('front_view')} <span class="row noprint">${[['false', 'without_doors'], ['true', 'with_doors']].map(([d, k]) => `<button class="mini" data-act="doors" data-v="${d}" style="width:auto">${L(k)}</button>`).join('')}</span></h4>${V.front(state, { ...v, doors: v.doors })}</div>
-      <div class="fig"><h4>${L('section')} <span>a ${state.sections[0]} cm</span></h4>${V.section(state, state.sections[0], v)}</div>
+    <div class="figrow ortho">
+      ${fig(bi('الواجهة بأبواب', 'Vue avec portes'), frontDoors, PAPER.elev)}
+      ${fig(bi('الواجهة بلا أبواب', 'Vue sans portes'), frontBare, PAPER.elev)}
+      ${fig(`${bi('قطع', 'Coupe')} A-A · ${state.sections[0]} ${bi('سم', 'cm')}`, coupe, PAPER.coupe)}
     </div>
-    <div class="grid2" style="margin-top:12px">
-      <div class="fig"><h4>${L('plan')}</h4>${V.plan(state, v)}</div>
-      <div class="fig"><h4>${L('axo')}</h4>${V.axo(state, { ...v, doors: false })}</div>
+    <div class="figrow mid">
+      ${fig(bi('مسقط أفقي', 'Plan'), planView, PAPER.plan)}
+      <div class="fig">
+        <h4>${L('warnings')}</h4>
+        ${avis.length ? avis.map((a) => `<div class="avis ${a.level === 'info' ? 'info' : ''}">${lang === 'ar' ? a.ar : a.fr}</div>`).join('') : `<div class="mut">${lang === 'ar' ? 'لا تنبيهات — التصميم سليم.' : 'Aucune alerte — projet conforme.'}</div>`}
+      </div>
     </div>
-    <div class="fig" style="margin-top:12px">
-      <h4>${L('warnings')}</h4>
-      ${avis.length ? avis.map((a) => `<div class="avis ${a.level === 'info' ? 'info' : ''}">${lang === 'ar' ? a.ar : a.fr}</div>`).join('') : `<div class="mut">${lang === 'ar' ? 'لا تنبيهات — التصميم سليم.' : 'Aucune alerte — projet conforme.'}</div>`}
+    <div class="figrow hero">
+      ${fig(bi('منظور', 'Perspective'), axoView, PAPER.axo)}
+      ${titleBlock()}
     </div>
-    ${titleBlock()}
   </div>`;
 }
 
@@ -647,7 +662,6 @@ document.getElementById('app').addEventListener('click', async (e) => {
     render();
   }
   else if (act === 'flex') { state.flexRow = state.modules[i].rows[j].id; render(); }
-  else if (act === 'doors') { state.view.doors = v === 'true'; render(); }
   else if (act === 'mat') { setMat(el.dataset.role, v); }
   else if (act === 'quality') { snapshot('quality'); state.view.quality = v; render(); }
   else if (act === 'seed') { snapshot('seed'); state.view.seed = 'dlo-' + Math.random().toString(36).slice(2, 7); render(); }
