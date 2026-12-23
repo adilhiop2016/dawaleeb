@@ -76,6 +76,8 @@ button.btn {
 }
 button.btn:hover { border-color: var(--ink); }
 button.btn.red { background: var(--red); color: #fff; border-color: var(--red); }
+button.btn:disabled { opacity: 0.4; cursor: default; }
+:focus-visible { outline: 2px solid var(--red); outline-offset: 2px; }
 button.mini { border: 1px solid var(--line); background: #fff; border-radius: 6px; width: 26px; height: 26px; cursor: pointer; }
 ul.rows { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
 ul.rows li {
@@ -151,12 +153,18 @@ tfoot td { font-weight: 700; }
 @media (max-width: 980px) and (orientation: landscape) {
   .canvas svg { max-height: 60vh; }
 }
+@page { size: A4 landscape; margin: 8mm; }
+@page devis { size: A4 portrait; margin: 12mm; }
+.devis { page: devis; }
 @media print {
   header.top, aside, .toolbar, .toggles, .noprint { display: none !important; }
   main { grid-template-columns: 1fr; padding: 0; }
   .sheet, .card, .fig { border: none; }
   body { background: #fff; }
-  .pagebreak { break-before: page; }
+  .card { break-inside: avoid; }
+  .scroll { max-height: none; overflow: visible; }
+  .canvas svg, .fig svg { max-height: none; }
   body.print-devis section > .card:not(.devis) { display: none !important; }
   .devis input, .devis textarea { border-bottom: none; }
+  .pagebreak { break-before: page; }
 }

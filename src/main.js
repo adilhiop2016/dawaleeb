@@ -82,7 +82,44 @@ function persist() {
   localStorage.setItem(KEY, JSON.stringify(state));
 }
 
+let past = [];
+let future = [];
+let mark = { key: null, at: 0 };
+
+function snapshot(key = '') {
+  const now = Date.now();
+  if (key && mark.key === key && now - mark.at < 800 && past.length) {
+    mark.at = now;
+    return;
+  }
+  past.push(JSON.stringify(state));
+  if (past.length > 60) past.shift();
+  mark = { key, at: now };
+  future = [];
+}
+function clampSel() {
+  if (!state.modules[sel.m]) sel = { m: 0, r: 0 };
+  else if (!state.modules[sel.m].rows[sel.r]) sel = { m: sel.m, r: 0 };
+}
+function undo() {
+  if (!past.length) return;
+  future.unshift(JSON.stringify(state));
+  state = JSON.parse(past.pop());
+  mark = { key: null, at: 0 };
+  clampSel();
+  render();
+}
+function redo() {
+  if (!future.length) return;
+  past.push(JSON.stringify(state));
+  state = JSON.parse(future.shift());
+  mark = { key: null, at: 0 };
+  clampSel();
+  render();
+}
+
 const set = (path, value) => {
+  snapshot(path);
   const keys = path.split('.');
   let o = state;
   for (let i = 0; i < keys.length - 1; i++) o = o[keys[i]];
@@ -95,6 +132,8 @@ const lbl = (type) => (lang === 'ar' ? TYPE_LABEL[type][0] : TYPE_LABEL[type][1]
 const esc = (v) => String(v ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 const UNIT_KEYS = { edge: 'mad_ml', hinge: 'mad', slide: 'mad', handle: 'mad', rail: 'mad', foot: 'mad', labor_m2: 'mad' };
 const unitKey = (k) => UNIT_KEYS[k] || 'mad_m2';
+
+const MUTATING = new Set(['preset', 'reset', 'add-module', 'del-module', 'add-row', 'ins', 'del-row', 'up', 'down', 'flex', 'org', 'doors', 'new', 'open', 'import-json']);
 
 function render() {
   persist();
@@ -130,6 +169,8 @@ function header() {
       ${['editor', 'sheet', 'prod'].map((k) => `<button class="tab" data-act="tab" data-v="${k}" aria-selected="${tab === k}">${k === 'editor' ? L('tab_editor') : k === 'sheet' ? L('tab_sheet') : L('tab_prod')}</button>`).join('')}
     </nav>
     <div class="spacer"></div>
+    <button class="btn" data-act="undo" ${past.length ? '' : 'disabled'} title="Ctrl+Z">↶</button>
+    <button class="btn" data-act="redo" ${future.length ? '' : 'disabled'} title="Ctrl+Y">↷</button>
     <button class="btn" data-act="lang">${lang === 'ar' ? 'FR' : 'عربي'}</button>
     <button class="btn" data-act="csv">CSV</button>
     <button class="btn red" data-act="print">${L('print')}</button>
@@ -252,6 +293,7 @@ function selectedCard() {
   return `<div class="card" style="margin-top:12px">
     <h3>${lang === 'ar' ? 'العنصر المحدّد' : 'Élément sélectionné'} — ${lbl(r.type)} (${lang === 'ar' ? 'الوحدة' : 'Col.'} ${sel.m + 1})</h3>
     <div class="row">
+      <label class="f">${lang === 'ar' ? 'النوع' : 'Type'}<select data-bind="modules.${sel.m}.rows.${sel.r}.type">${Object.keys(TYPE_LABEL).map((ty) => `<option value="${ty}" ${r.type === ty ? 'selected' : ''}>${lbl(ty)}</option>`).join('')}</select></label>
       <label class="f">${lang === 'ar' ? 'الارتفاع' : 'Hauteur'}<input type="number" data-bind="modules.${sel.m}.rows.${sel.r}.h" value="${r.h}"></label>
       ${r.type === 'drawer' ? `<label class="f">${lang === 'ar' ? 'العدد' : 'Quantité'}<input type="number" min="1" max="6" data-bind="modules.${sel.m}.rows.${sel.r}.qty" value="${r.qty || 1}"></label>` : ''}
       <label class="f"><input type="radio" name="flex" data-act="flex" data-m="${sel.m}" data-r="${sel.r}" ${state.flexRow === r.id ? 'checked' : ''}>${lang === 'ar' ? 'عنصر مرن (يمتص الفرق)' : 'Élément flexible'}</label>
@@ -446,7 +488,10 @@ document.getElementById('app').addEventListener('click', async (e) => {
   const i = Number(el.dataset.m);
   const j = Number(el.dataset.r);
   const v = el.dataset.v;
+  if (MUTATING.has(act)) snapshot();
   if (act === 'tab') { tab = v; render(); }
+  else if (act === 'undo') undo();
+  else if (act === 'redo') redo();
   else if (act === 'lang') { lang = lang === 'ar' ? 'fr' : 'ar'; document.documentElement.dir = lang === 'ar' ? 'rtl' : 'ltr'; render(); }
   else if (act === 'print') printPage();
   else if (act === 'print-devis') printDevis();
@@ -501,6 +546,18 @@ document.getElementById('app').addEventListener('input', (e) => {
   } else if (el.dataset.act === 'margin') {
     margin = Number(el.value) || 0;
     render();
+  }
+});
+
+document.addEventListener('keydown', (e) => {
+  if (!(e.ctrlKey || e.metaKey) || e.altKey) return;
+  const k = e.key.toLowerCase();
+  if (k === 'z') {
+    e.preventDefault();
+    if (e.shiftKey) redo(); else undo();
+  } else if (k === 'y') {
+    e.preventDefault();
+    redo();
   }
 });
 
