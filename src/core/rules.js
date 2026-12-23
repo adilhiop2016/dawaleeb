@@ -1,4 +1,4 @@
-import { buildLayout, doorLeaves, doorSwing, drawerFrontH } from './geometry.js';
+import { buildLayout, doorCount, doorLeafW, doorLeaves, doorSwing, drawerFrontH } from './geometry.js';
 import { board, resolveMat } from './materials.js';
 
 export function advisories(p) {
@@ -30,8 +30,8 @@ export function advisories(p) {
   if (g.doorType === 'hinged') {
     const dh = g.H - g.plinth;
     mods.forEach((m, i) => {
-      const n = Math.max(1, m.doors || 1);
-      const dw = (m.outerW + 6 - 3 * (n - 1)) / n;
+      const n = doorCount(g, m);
+      const dw = doorLeafW(g, m, n);
       if (dw > 60) push('warn', `باب الوحدة ${i + 1} عرضه ${Math.round(dw)} سم: غادي يضرّب الجار. خليه ما يفوتش 50 سم.`,
         `Porte de ${Math.round(dw)} cm : butée dans la voisine, limiter à 50 cm.`);
       if (dh > 240) push('warn', `ارتفاع الباب ${Math.round(dh)} سم: 4 مفصلات على الأقل ولا قسّمو.`,
@@ -58,6 +58,22 @@ export function advisories(p) {
       if (th > 45 && leaves.some((lf, k) => k && lf.hingeLeft === leaves[k - 1].hingeLeft))
         push('warn', `بابين مجاورين فالوحدة ${i + 1} مفصلتهم فنفس الجهة: فوق 45° كيقعوا فبعضيات. عكس جهة المفصلة.`,
           `Deux portes adjacentes de la colonne ${i + 1} charnées du même côté : au-delà de 45° elles se heurtent.`);
+    });
+  }
+  if (g.doorType === 'sliding') {
+    mods.forEach((m, i) => {
+      const n = doorCount(g, m);
+      const dw = doorLeafW(g, m, n);
+      if (dw > 110)
+        push('warn', `باب جرار فالوحدة ${i + 1} عرضه ${Math.round(dw)} سم: تقيل على السكة و غادي يهرّب. خليه ما يفوتش 110 سم ولا زيد وحدة.`,
+          `Coulissant de ${Math.round(dw)} cm (colonne ${i + 1}) : trop lourd pour deux rails — limiter à 110 cm ou ajouter une colonne.`);
+      if (n > 3)
+        push('info', `${n} أبواب جرّارة فالوحدة ${i + 1} فوق سكتين: الباب الثالث غادي يبان منقّص. فضّل 2 ولا 3 أبواب كحدّ أقصى.`,
+          `${n} portes sur 2 rails (colonne ${i + 1}) : prévoir 2 à 3 portes maximum par colonne.`);
+      const doorMat = board(resolveMat(p, (p.modules || []).find((x) => x.id === m.id), 'door'));
+      if (doorMat.t < 16)
+        push('warn', `باب جرار سميك ${doorMat.t} mm: غادي يتعرّج و يعلّق فالسكة. استعمل 18mm للجرار.`,
+          `Porte coulissante en ${doorMat.t} mm : voilage et frottement sur le rail — utiliser du 18 mm.`);
     });
   }
   if (g.doorType === 'sliding' && g.P < 60)

@@ -20,8 +20,13 @@ export function quote(p, marginPct = 25) {
 
   const edgeTotal = Math.round(stats.ml * M.edge.mad_ml);
   const hw = hardware(p).map((h) => {
-    const unit = M[h.key]?.mad ?? 0;
-    return { ar: M[h.key]?.ar ?? h.ar, fr: M[h.key]?.fr ?? h.fr, qty: h.qty, unit, total: Math.round(unit * h.qty) };
+    const m = M[h.key];
+    const unit = (h.perMl ? m?.mad_ml : m?.mad) ?? 0;
+    return {
+      key: h.key, ar: m?.ar ?? h.ar, fr: m?.fr ?? h.fr, qty: h.qty,
+      unitLabel: h.perMl ? 'ml' : 'pc',
+      unit, total: Math.round(unit * h.qty),
+    };
   });
   const labor = Math.round(stats.m2 * M.labor_m2.mad);
   const subtotal = boardLines.reduce((s, v) => s + v.total, 0) + edgeTotal + hw.reduce((s, v) => s + v.total, 0) + labor;

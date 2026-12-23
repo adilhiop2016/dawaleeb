@@ -198,3 +198,18 @@ test('every gradient and pattern a view paints with is emitted in that view', ()
     });
   });
 });
+
+test('sliding columns draw closed and never inherit the swing angle', () => {
+  const p = base();
+  p.global.doorType = 'sliding';
+  p.modules.forEach((m) => { m.open = 95; });
+  p.view.contents = false;
+  const { g, mods } = buildLayout(p);
+  const svg = [V.axo(p, p.view), V.front(p, p.view), V.plan(p, p.view), V.section(p, 60, p.view)];
+  svg.forEach((s, i) => {
+    assert.ok(s.startsWith('<svg'), `view #${i}`);
+    assert.ok(!/NaN|undefined|Infinity/.test(s), `no broken numbers in view #${i}`);
+  });
+  const leaves = doorLeaves(g, mods[0]);
+  assert.ok(leaves.every((lf) => lf.slide && lf.track != null), 'leaves are marked for the sliding kinematics');
+});

@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { defaultProject, clone } from '../src/core/model.js';
-import { normalize, buildLayout, cutList, hardware, doorHinges, drawerStack, drawerFrontH } from '../src/core/geometry.js';
+import { normalize, buildLayout, cutList, hardware, doorHinges, doorLeaves, doorSpan, drawerStack, drawerFrontH } from '../src/core/geometry.js';
 import { advisories } from '../src/core/rules.js';
 import { nest, nestSummary } from '../src/core/nest.js';
 import { quote } from '../src/core/price.js';
@@ -135,4 +135,63 @@ test('a bank too thin for slides is reported per drawer', () => {
   p.global.plinth = 0;
   const avis = advisories(p);
   assert.ok(avis.some((a) => /minimum 12 cm/.test(a.fr)));
+});
+
+const sliding = () => {
+  const p = clone(defaultProject());
+  p.global.L = 300;
+  p.global.H = 250;
+  p.global.P = 65;
+  p.global.plinth = 10;
+  p.global.doorType = 'sliding';
+  p.modules = [
+    { id: 'm1', w: 150, doors: 2, mat: {}, rows: [{ id: 'a', type: 'reserve', h: 50 }, { id: 'b', type: 'hanging', h: 150 }] },
+    { id: 'm2', w: 150, doors: 2, mat: {}, rows: [{ id: 'c', type: 'shelf', h: 120 }, { id: 'd', type: 'drawer', h: 60, qty: 3 }] },
+  ];
+  p.flexRow = 'b';
+  return normalize(p);
+};
+
+test('sliding leaves cover their own column, never the whole wardrobe', () => {
+  const p = sliding();
+  const { g, mods } = buildLayout(p);
+  const doors = cutList(p).panels.filter((x) => x.kind === 'door');
+  mods.forEach((m) => {
+    const leaves = doorLeaves(g, m);
+    assert.equal(leaves.length, 2, `column ${m.id} leaves`);
+    assert.ok(Math.abs(leaves.at(-1).x1 - leaves[0].x0 - m.outerW) < 0.6, `leaves span ${m.outerW}, got ${leaves.at(-1).x1 - leaves[0].x0}`);
+    assert.ok(leaves[0].dw < 110, `leaf of ${leaves[0].dw} cm is too wide for a two-track kit`);
+    assert.ok(leaves.every((lf) => lf.x0 >= 0 && lf.x1 <= g.L), `leaf ${leaves[0].x0}..${leaves.at(-1).x1} outside 0..${g.L}`);
+    const billed = doors.find((x) => x.moduleId === m.id);
+    assert.equal(billed.w, leaves[0].dw, 'the billed leaf is the drawn leaf');
+    assert.equal(billed.qty, leaves.length);
+    assert.equal(billed.h, doorSpan(g).h, 'the billed height is the drawn height');
+  });
+});
+
+test('a column left with one door still gets the two-leaf sliding minimum', () => {
+  const p = sliding();
+  p.modules[0].doors = 1;
+  const { g, mods } = buildLayout(p);
+  const leaves = doorLeaves(g, mods[0]);
+  assert.equal(leaves.length, 2);
+  assert.equal(cutList(p).panels.find((x) => x.kind === 'door' && x.moduleId === 'm1').qty, 2);
+});
+
+test('sliding hardware bills rails per metre and one roller set per leaf', () => {
+  const hw = Object.fromEntries(hardware(sliding()).map((h) => [h.key, h]));
+  assert.equal(hw.hinge, undefined, 'no hinge on a sliding door');
+  assert.equal(hw.slideRail.qty, 6, 'two 3 m tracks');
+  assert.equal(hw.slideRail.perMl, true);
+  assert.equal(hw.slideRoller.qty, 4);
+  assert.equal(hw.handle.qty, 7);
+});
+
+test('sliding leaves are too wide when a column is too wide', () => {
+  const p = sliding();
+  p.modules = [{ id: 'm1', w: 264, doors: 2, mat: {}, rows: [{ id: 'a', type: 'shelf', h: 200 }] }];
+  p.flexRow = 'a';
+  normalize(p);
+  const avis = advisories(p);
+  assert.ok(avis.some((a) => /trop lourd pour deux rails/.test(a.fr)), 'a 135 cm leaf is flagged');
 });

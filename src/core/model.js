@@ -9,6 +9,8 @@ export const DEFAULT_MATERIALS = {
   edge: { ar: 'حافة PVC 2mm', fr: 'Chant PVC 2mm', mad_ml: 9 },
   hinge: { ar: 'مفصلة 35mm', fr: 'Charnière 35mm', mad: 19 },
   slide: { ar: 'سكة درج (زوج)', fr: 'Glisse (paire)', mad: 130 },
+  slideRail: { ar: 'سكة باب جرار علوية + سفلية (متر)', fr: 'Rail coulissant haut + bas (ml)', mad_ml: 95 },
+  slideRoller: { ar: 'طقم عجلات + أوقفات (لكل باب)', fr: 'Roulettes + arrêtoirs (par porte)', mad: 140 },
   handle: { ar: 'مقبض', fr: 'Poignée', mad: 28 },
   rail: { ar: 'أنبوب معلّقة + مساندات', fr: 'Tube penderie + supports', mad: 65 },
   foot: { ar: 'رجل قابل للضبط', fr: 'Pied réglable', mad: 11 },

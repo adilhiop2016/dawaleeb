@@ -2,6 +2,7 @@ const r1 = (n) => Math.round(n * 10) / 10;
 const BACK_RECESS = 10;
 const FRONT_REVEAL = 3;
 const DRAWER_GAP = 0.6;
+const SLIDE_OVERLAP = 6;
 const clone = (o) => JSON.parse(JSON.stringify(o));
 
 import { board, resolveMat } from './materials.js';
@@ -139,25 +140,24 @@ export function cutList(p) {
 
   if (g.doorType === 'hinged') {
     mods.forEach((m) => {
-      const n = Math.max(1, m.doors || 1);
-      const dw = r1((m.outerW + 6 - 3 * (n - 1)) / n);
-      const dh = r1(g.H - g.plinth + 3);
+      const [leaf] = doorLeaves(g, m);
+      const dh = doorLeafH(g);
       const hinges = doorHinges(dh);
       const dk = doorOf(m);
       add({
-        kind: 'door', fr: 'Porte', ar: 'باب', moduleId: m.id, qty: n, w: dw, h: dh, t: dk.t, mat: dk.key,
+        kind: 'door', fr: 'Porte', ar: 'باب', moduleId: m.id, qty: doorCount(g, m), w: leaf.dw, h: dh, t: dk.t, mat: dk.key,
         edges: { top: true, bottom: true, left: true, right: true }, holes: hinges * 4, hinges,
       });
     });
   } else if (g.doorType === 'sliding') {
+    const dh = doorLeafH(g);
     mods.forEach((m) => {
-      const n = Math.max(2, m.doors || 2);
-      const dw = r1((g.L + 30) / n);
+      const leaves = doorLeaves(g, m);
       const dk = doorOf(m);
       add({
-        kind: 'door', fr: 'Porte coulissante', ar: 'باب جرار', moduleId: m.id, qty: n,
-        w: dw, h: r1(g.H - g.plinth), t: dk.t, mat: dk.key, edges: { top: true, bottom: true, left: true, right: true },
-        note: 'ferrure coulissante en sus',
+        kind: 'door', fr: 'Porte coulissante', ar: 'باب جرار', moduleId: m.id, qty: leaves.length,
+        w: leaves[0].dw, h: dh, t: dk.t, mat: dk.key, edges: { top: true, bottom: true, left: true, right: true },
+        note: `تداخل ${SLIDE_OVERLAP} سم بين الأبواب · recouvrement ${SLIDE_OVERLAP} cm`,
       });
     });
   }
@@ -196,12 +196,43 @@ function edgeLength(item) {
   return (ml / 100) * item.qty;
 }
 
+export function doorCount(g, m) {
+  return Math.max(g.doorType === 'sliding' ? 2 : 1, m.doors || 1);
+}
+
+// Hinged leaves overlie the carcass by FRONT_REVEAL; sliding leaves are inset
+// inside the column and overlap each other so no gap is left on the front.
+export function doorLeafW(g, m, n = doorCount(g, m)) {
+  return g.doorType === 'sliding'
+    ? r1((m.outerW + (n - 1) * SLIDE_OVERLAP) / n)
+    : r1((m.outerW + 2 * FRONT_REVEAL - FRONT_REVEAL * (n - 1)) / n);
+}
+
+export function doorSpan(g) {
+  const yBot = g.plinth;
+  const yTop = g.doorType === 'sliding' ? g.H : g.H + FRONT_REVEAL;
+  return { yTop, yBot, h: r1(yTop - yBot) };
+}
+
+export function doorLeafH(g) {
+  return doorSpan(g).h;
+}
+
 export function doorLeaves(g, m) {
-  const n = Math.max(1, m.doors || 1);
-  const dw = (m.outerW + 6 - 3 * (n - 1)) / n;
+  const n = doorCount(g, m);
+  const dw = doorLeafW(g, m, n);
+  if (g.doorType === 'sliding') {
+    const step = dw - SLIDE_OVERLAP;
+    const left = m.x0 - g.panel / 2;
+    return Array.from({ length: n }, (_, k) => {
+      const x0 = r1(left + k * step);
+      const track = k % 2;
+      return { k, x0, x1: r1(x0 + dw), dw, track, slide: true, handleX: track ? r1(x0 + 3) : r1(x0 + dw - 3) };
+    });
+  }
   const leaves = [];
   for (let k = 0; k < n; k++) {
-    const x0 = m.x0 - g.panel / 2 - 3 + k * (dw + 3);
+    const x0 = m.x0 - g.panel / 2 - FRONT_REVEAL + k * (dw + FRONT_REVEAL);
     const hingeLeft = n === 1 ? m.hingeSide !== 'right' : k * 2 < n;
     leaves.push({ k, x0, x1: x0 + dw, dw, hingeLeft, hx: hingeLeft ? x0 : x0 + dw, dir: hingeLeft ? 1 : -1 });
   }
@@ -255,15 +286,19 @@ function panelStats(panels) {
 export function hardware(p) {
   const L = buildLayout(p);
   const { g, mods } = L;
-  const doors = g.doorType === 'none' ? 0 : mods.reduce((s, m) => s + Math.max(1, m.doors || 1), 0);
-  const hinges = g.doorType === 'sliding' ? 0 : mods.reduce((s, m) => s + Math.max(1, m.doors || 1) * doorHinges(r1(g.H - g.plinth + 3)), 0);
+  const doors = g.doorType === 'none' ? 0 : mods.reduce((s, m) => s + doorCount(g, m), 0);
+  const hinged = g.doorType === 'hinged';
+  const hinges = hinged ? mods.reduce((s, m) => s + doorCount(g, m) * doorHinges(doorLeafH(g)), 0) : 0;
   const slides = mods.reduce((s, m) => s + m.rows.filter((r) => r.type === 'drawer').reduce((a, r) => a + (r.qty || 1), 0), 0);
   const rails = mods.reduce((s, m) => s + m.rows.filter((r) => r.type === 'hanging').length, 0);
   const handles = doors + slides;
   const feet = g.plinth > 0 ? Math.max(4, Math.ceil(g.L / 60) * 2) : 0;
+  // Two tracks span the whole carcass: the upper one carries the leaves, the lower guides them.
+  const trackMl = r1((2 * g.L) / 100);
   return [
     hinges && { key: 'hinge', ar: 'مفصلة 35mm + embase', fr: 'Charnière 35mm + embase', qty: hinges },
-    g.doorType === 'sliding' && { key: 'slideDoor', ar: 'سكة باب جرار (2m)', fr: 'Coulissant rail 2m', qty: Math.max(1, doors / 2) },
+    g.doorType === 'sliding' && { key: 'slideRail', ar: 'سكة باب جرار علوية + سفلية (متر)', fr: 'Rail coulissant haut + bas (ml)', qty: trackMl, perMl: true },
+    g.doorType === 'sliding' && { key: 'slideRoller', ar: 'طقم عجلات + أوقفات (لكل باب)', fr: 'Roulettes + arrêtoirs (par porte)', qty: doors },
     slides && { key: 'slide', ar: 'سكة درج (زوج)', fr: 'Glisse (paire)', qty: slides },
     handles && { key: 'handle', ar: 'مقبض', fr: 'Poignée', qty: handles },
     rails && { key: 'rail', ar: 'أنبوب معلّقة + مساندات', fr: 'Tube penderie + supports', qty: rails },

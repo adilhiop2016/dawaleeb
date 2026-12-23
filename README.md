@@ -10,7 +10,7 @@ Concepteur paramétrique d'armoires : modèle 3D, planche technique, débit, opt
 ```bash
 npm install
 npm run dev      # http://127.0.0.1:5178/
-npm test         # 34 tests du moteur
+npm test         # 42 tests du moteur
 npm run build    # dist/ (site) + dist-offline/index.html (fichier unique)
 npm run preview
 ```
@@ -71,14 +71,21 @@ le bouton 🎲 mélange.
 - Bank de tiroirs : la hauteur saisie est celle du **rangée complète**, répartie en `qty` façades
   avec jeu de 3 mm ; chaque façade ≥ 12 cm sinon le moteur d'avis le signale (glisse).
 - Chant de fond : **10 mm** ; profondeur des plateaux = `P − 10`.
-- Portes à recouvrement : jeu de **3 mm**, dépassement de **3 mm** en hauteur.
+- Portes à recouvrement (**battant**) : jeu de **3 mm**, dépassement de **3 mm** en hauteur.
+- Portes **coulissantes** : vantail **noyé** dans la colonne — largeur `(outerW + 6·(n−1)) / n`
+  avec un **recouvrement de 6 cm** entre vantaux, hauteur `H − socle`, **2 vantaux minimum** par colonne.
+  `doorLeaves()` / `doorLeafW()` / `doorSpan()` sont la **seule source** : la planche dessinée et la
+  nomenclature facturent le même vantail (avant, un coulissant 300 sortait des panneaux de 165 cm).
 - Charnières : 2 (≤ 160 cm), 3 (≤ 240 cm), 4 (> 240 cm) · fraisage ⌀35 à **22,5 mm** du bord de porte,
   **12 mm** du bord de caisse, à **100 mm** des extrémités.
+- Ferrure coulissante **chiffrée** : `2 × L` de **rail au mètre** (haut + bas) + **un jeu de roulettes
+  et d'arrêtoirs par vantail** ; aucune charnière n'est facturée sur un coulissant.
 - Chevilles ⌀5 : rangs tous les **32 mm**, premier à **64 mm**, à **37 mm** des bords.
 - Guillotine : coupe **3 mm**, marge **2 cm** sur plateau **280 × 207 cm**.
 - Prix par défaut (MAD) : 195/m² mélaminé blanc 18 · 245 chêne · 268 noyer · 250 béton · 145 aggloméré ·
   340 massif · 320 laqué · 165/m² 15 mm · 95/m² MDF 3 mm · 9/ml chant PVC ·
-  19 charnière · 130 glisse · 28 poignée · 70/m² main d'œuvre · marge 25 %.
+  19 charnière · 130 glisse · **95/ml rail coulissant · 140 roulettes+arrêtoirs par vantail** ·
+  28 poignée · 65 tube penderie · 11 pied · 70/m² main d'œuvre · marge 25 %.
   Chaque code du catalogue a son prix éditable (onglet **القص والثمن**), et une surcharge locale est
   mémorisée dans `matPrices` sans toucher au catalogue.
 
@@ -102,7 +109,8 @@ de rendu, et les colonnes reçoivent `open`, `hingeSide`, `mat` et le `fill` du 
 ## Limites connues
 
 - Le glouton guillotine n'est pas optimal ; l'ordre de tri est surface décroissante.
-- Les ferrures de porte coulissante et les fonds de tiroir personnalisés ne sont pas chiffrés.
+- Le kit coulissant est facturé **au forfait** (rail au ml + roulettes par vantail) : joints,
+  brosses, grillottes et serrures ne sont pas chiffrés, pas plus que les fonds de tiroir sur mesure.
 - Le rendu « واقعي » reste de la SVG procédurale (pas de three.js, pas de textures externes) :
   le veinage est un bruit fractif apparié par face, pas une photographie de panneau.
 - Le linge est cosmétique : il ne réduit pas le volume utile ni ne change le devis.

@@ -1,4 +1,4 @@
-import { buildLayout, doorLeaves, doorSwing, drawerStack } from './geometry.js';
+import { buildLayout, doorLeaves, doorSpan, doorSwing, drawerStack } from './geometry.js';
 import { board, resolveMat } from './materials.js';
 import { rowProps } from './props.js';
 
@@ -127,7 +127,7 @@ function groundDefs(uid) {
       <stop offset="0" stop-color="#ffffff" stop-opacity="0.55"/><stop offset="1" stop-color="#ffffff" stop-opacity="0"/></linearGradient>`;
 }
 
-const openOf = (m) => Math.min(125, Math.max(0, Number(m.open) || 0));
+const openOf = (m, g) => (g.doorType === 'hinged' ? Math.min(125, Math.max(0, Number(m.open) || 0)) : 0);
 
 const blend = (a, b, t) => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
 
@@ -273,7 +273,7 @@ export function axo(p, opt = {}) {
     const doorMat = resolveMat(p, mod, 'door');
     const ms = skin(uid, doorMat, opt);
     const bms = skin(uid, resolveMat(p, mod, 'body'), opt);
-    const open = openOf(mod);
+    const open = openOf(mod, g);
     const revealed = !showDoors || open > 1;
     if (revealed) {
       const yTop = m.rows.length ? m.rows[0].y1 : g.H - g.panel / 10;
@@ -352,15 +352,15 @@ export function axo(p, opt = {}) {
     mods.forEach((m) => {
       const mod = p.modules.find((x) => x.id === m.id) || {};
       const ms = skin(uid, resolveMat(p, mod, 'door'), opt);
-      const th = openOf(mod);
+      const th = openOf(mod, g);
       doorLeaves(g, m).forEach((lf) => {
-        const yTop = g.H + 3;
-        const yBot = g.plinth;
+        const { yTop, yBot } = doorSpan(g);
         if (th < 1) {
-          s += `<polygon points="${pts([pr(lf.x0, yTop), pr(lf.x1, yTop), pr(lf.x1, yBot), pr(lf.x0, yBot)])}" fill="${ms.front}" stroke="${ms.ink}" stroke-width="0.3"/>`;
-          if (q === 'real' && ms.sheen > 0.5) s += `<polygon points="${pts([pr(lf.x0 + 1, yTop), pr(lf.x0 + lf.dw * 0.34, yTop), pr(lf.x0 + lf.dw * 0.18, yBot), pr(lf.x0 + 1, yBot)])}" fill="url(#${uid}sh)" opacity="0.45"/>`;
-          const hx = lf.hingeLeft ? lf.x1 - 3 : lf.x0 + 3;
-          const hp = pr(hx, yBot + (yTop - yBot) * 0.45);
+          const zLeaf = lf.slide && !lf.track ? 3 : 0;
+          s += `<polygon points="${pts([pr(lf.x0, yTop, zLeaf), pr(lf.x1, yTop, zLeaf), pr(lf.x1, yBot, zLeaf), pr(lf.x0, yBot, zLeaf)])}" fill="${ms.front}" stroke="${ms.ink}" stroke-width="0.3"/>`;
+          if (q === 'real' && ms.sheen > 0.5) s += `<polygon points="${pts([pr(lf.x0 + 1, yTop, zLeaf), pr(lf.x0 + lf.dw * 0.34, yTop, zLeaf), pr(lf.x0 + lf.dw * 0.18, yBot, zLeaf), pr(lf.x0 + 1, yBot, zLeaf)])}" fill="url(#${uid}sh)" opacity="0.45"/>`;
+          const hx = lf.slide ? lf.handleX : lf.hingeLeft ? lf.x1 - 3 : lf.x0 + 3;
+          const hp = pr(hx, yBot + (yTop - yBot) * 0.45, zLeaf);
           s += `<path d="M${hp[0]} ${hp[1]}v6" stroke="${ms.ink}" stroke-width="0.6"/>`;
         } else {
           const sw = doorSwing(lf, th);
@@ -443,7 +443,7 @@ export function axo(p, opt = {}) {
   let maxY = Math.max(...ys) + 10;
   if (showDoors) {
     mods.forEach((m) => {
-      const th = openOf(p.modules.find((x) => x.id === m.id) || {});
+      const th = openOf(p.modules.find((x) => x.id === m.id) || {}, g);
       if (th < 1) return;
       doorLeaves(g, m).forEach((lf) => {
         const sw = doorSwing(lf, th);
@@ -562,18 +562,20 @@ export function front(p, opt = {}) {
 
   mods.forEach((m) => {
     const mod = p.modules.find((x) => x.id === m.id) || {};
-    const th = openOf(mod);
+    const th = openOf(mod, g);
     const ms = skin(uid, resolveMat(p, mod, 'body'), opt);
     const ds = skin(uid, resolveMat(p, mod, 'door'), opt);
     const interior = !withDoors || th > 1;
     if (interior) s += interiorFront(p, g, m, opt, uid, ms, ds);
     if (!withDoors) return;
     doorLeaves(g, m).forEach((lf) => {
-      const yTop = -(g.H + 3);
-      const hh = g.H - g.plinth + 3;
+      const span = doorSpan(g);
+      const yTop = -span.yTop;
+      const hh = span.h;
       if (th < 1) {
         s += `<rect x="${X(lf.x0)}" y="${yTop}" width="${lf.dw}" height="${hh}" fill="${ds.front}" stroke="${ds.ink}" stroke-width="0.3"/>`;
-        s += `<rect x="${X(lf.x1 - (lf.hingeLeft ? 6 : -4.4))}" y="${-(g.H * 0.55)}" width="1.6" height="10" fill="${ds.ink}"/>`;
+        const grip = lf.slide ? lf.handleX - 0.8 : lf.x1 - (lf.hingeLeft ? 6 : -4.4);
+        s += `<rect x="${X(grip)}" y="${-(g.H * 0.55)}" width="1.6" height="10" fill="${ds.ink}"/>`;
       } else {
         const sw = doorSwing(lf, th);
         const rx = Math.min(lf.hx, sw.fx);
@@ -628,7 +630,7 @@ export function plan(p, opt = {}) {
   let swing = '';
   if (opt.doors && g.doorType === 'hinged') {
     mods.forEach((m) => {
-      const th = openOf(p.modules.find((x) => x.id === m.id) || {});
+      const th = openOf(p.modules.find((x) => x.id === m.id) || {}, g);
       doorLeaves(g, m).forEach((lf) => {
         const hx = lf.hingeLeft ? lf.x0 : lf.x1;
         const dir = lf.hingeLeft ? 1 : -1;
@@ -651,7 +653,7 @@ export function plan(p, opt = {}) {
   const xs = [0, g.L];
   const ys = [0, g.P];
   mods.forEach((m) => {
-    const th = openOf(p.modules.find((x) => x.id === m.id) || {});
+    const th = openOf(p.modules.find((x) => x.id === m.id) || {}, g);
     if (th < 1) return;
     doorLeaves(g, m).forEach((lf) => {
       const sw = doorSwing(lf, Math.max(6, th));

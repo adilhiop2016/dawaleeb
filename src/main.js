@@ -1,5 +1,5 @@
 import { defaultProject, clone, hydrate } from './core/model.js';
-import { cutList } from './core/geometry.js';
+import { cutList, doorCount } from './core/geometry.js';
 import { advisories } from './core/rules.js';
 import { nest, nestSummary } from './core/nest.js';
 import { quote, invoice } from './core/price.js';
@@ -137,7 +137,7 @@ const get = (path) => path.split('.').reduce((o, k) => (o == null ? o : o[k]), s
 const L = (k) => t(k, lang);
 const lbl = (type) => (lang === 'ar' ? TYPE_LABEL[type][0] : TYPE_LABEL[type][1]);
 const esc = (v) => String(v ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
-const UNIT_KEYS = { edge: 'mad_ml', hinge: 'mad', slide: 'mad', handle: 'mad', rail: 'mad', foot: 'mad', labor_m2: 'mad' };
+const UNIT_KEYS = { edge: 'mad_ml', hinge: 'mad', slide: 'mad', slideRail: 'mad_ml', slideRoller: 'mad', handle: 'mad', rail: 'mad', foot: 'mad', labor_m2: 'mad' };
 const unitKey = (k) => UNIT_KEYS[k] || 'mad_m2';
 
 const MUTATING = new Set(['preset', 'reset', 'add-module', 'del-module', 'add-row', 'ins', 'del-row', 'up', 'down', 'flex', 'org', 'doors', 'new', 'open', 'import-json', 'mat', 'quality', 'seed', 'open-all', 'close-all', 'animate']);
@@ -284,7 +284,7 @@ function moduleCard(m, i) {
       <button class="mini" data-act="del-module" data-m="${i}" title="supprimer">×</button></h3>
     <div class="row">
       <label class="f">${lang === 'ar' ? 'العرض' : 'Largeur'}<input type="number" data-bind="modules.${i}.w" value="${m.w}"></label>
-      <label class="f">${lang === 'ar' ? 'أبواب' : 'Portes'}<input type="number" min="1" max="4" data-bind="modules.${i}.doors" value="${m.doors}"></label>
+      <label class="f">${lang === 'ar' ? 'أبواب' : 'Portes'}<input type="number" min="${state.global.doorType === 'sliding' ? 2 : 1}" max="4" data-bind="modules.${i}.doors" value="${m.doors}"></label>
     </div>
     ${state.global.doorType === 'hinged' ? `<div class="row doorctl">
       <label class="f">${L('door_open')}<input type="range" min="0" max="110" step="5" data-bind="modules.${i}.open" value="${m.open || 0}"><span class="chip">${m.open || 0}°</span></label>
@@ -411,8 +411,10 @@ function devisCard() {
   const A = (ar, fr) => (lang === 'ar' ? ar : fr);
   const dt = { hinged: A('مفصلي', 'battant'), sliding: A('جرّار', 'coulissant'), none: A('بدون باب', 'sans porte') }[state.global.doorType];
   const sum = state.modules
-    .map((mo, i) => `${A('وحدة', 'Col.')} ${i + 1}: ${V.fmt(mo.w)}×${V.fmt(state.global.H)} · ${mo.doors} ${A('باب', 'porte')}`)
+    .map((mo, i) => `${A('وحدة', 'Col.')} ${i + 1}: ${V.fmt(mo.w)}×${V.fmt(state.global.H)} · ${doorCount(state.global, mo)} ${A('باب', 'porte')}`)
     .join(' · ');
+  const hwPcs = q.hardware.reduce((s, h) => s + (h.unitLabel === 'ml' ? 0 : h.qty), 0);
+  const hwMl = q.hardware.reduce((s, h) => s + (h.unitLabel === 'ml' ? h.qty : 0), 0);
   return `<div class="card devis">
     <div class="dhead">
       <div class="col">
@@ -435,7 +437,7 @@ function devisCard() {
       <tbody>
         ${q.boards.map((b) => `<tr><td>${lang === 'ar' ? b.ar : b.fr}</td><td class="n">${b.qty}</td><td class="n">${b.total}</td></tr>`).join('')}
         <tr><td>${A('حافة PVC 2mm', 'Chant PVC 2 mm')}</td><td class="n">${q.stats.ml} ml</td><td class="n">${q.edge.total}</td></tr>
-        <tr><td>${A('تجهيزات', 'Quincaillerie')}</td><td class="n">${q.hardware.reduce((s, h) => s + h.qty, 0)} ${A('قطعة', 'pc')}</td><td class="n">${q.hardware.reduce((s, h) => s + h.total, 0)}</td></tr>
+        <tr><td>${A('تجهيزات', 'Quincaillerie')}</td><td class="n">${hwPcs} ${A('قطعة', 'pc')}${hwMl ? ` + ${hwMl} ml` : ''}</td><td class="n">${q.hardware.reduce((s, h) => s + h.total, 0)}</td></tr>
         <tr><td>${A('صناعة وتركيب', 'Fabrication et pose')}</td><td class="n">${q.stats.m2} m²</td><td class="n">${q.labor.total}</td></tr>
       </tbody>
     </table>
@@ -497,7 +499,7 @@ function prodTab() {
         <tbody>
           ${q.boards.map((b) => `<tr><td>${lang === 'ar' ? b.ar : b.fr}</td><td class="n">${b.qty}</td><td class="n">${b.unit}</td><td class="n">${b.total}</td></tr>`).join('')}
           <tr><td>${lang === 'ar' ? q.edge.ar : q.edge.fr}</td><td class="n">${q.edge.qty}</td><td class="n">${q.edge.unit}</td><td class="n">${q.edge.total}</td></tr>
-          ${q.hardware.map((h) => `<tr><td>${lang === 'ar' ? h.ar : h.fr}</td><td class="n">${h.qty}</td><td class="n">${h.unit}</td><td class="n">${h.total}</td></tr>`).join('')}
+          ${q.hardware.map((h) => `<tr><td>${lang === 'ar' ? h.ar : h.fr}</td><td class="n">${h.qty}${h.unitLabel === 'ml' ? ' ml' : ''}</td><td class="n">${h.unit}</td><td class="n">${h.total}</td></tr>`).join('')}
           <tr><td>${lang === 'ar' ? q.labor.ar : q.labor.fr}</td><td class="n">${q.labor.qty}</td><td class="n">${q.labor.unit}</td><td class="n">${q.labor.total}</td></tr>
         </tbody>
         <tfoot>
@@ -521,7 +523,7 @@ function prodTab() {
       </div>
       <div class="matlbl" style="margin-top:10px">${lang === 'ar' ? 'العتاد والتجهيز' : 'Ferrures et façonnage'}</div>
       <div class="row">
-        ${[['edge', 'حافة ml'], ['hinge', 'مفصلة'], ['slide', 'سكة'], ['handle', 'مقبض'], ['rail', 'أنبوب'], ['foot', 'رجل'], ['labor_m2', 'يد العمل م²']]
+        ${[['edge', 'حافة ml'], ['hinge', 'مفصلة'], ['slide', 'سكة درج'], ['slideRail', 'سكة جرار م'], ['slideRoller', 'عجلات جرار'], ['handle', 'مقبض'], ['rail', 'أنبوب'], ['foot', 'رجل'], ['labor_m2', 'يد العمل م²']]
           .map(([k, name]) => { const u = unitKey(k); return `<label class="f">${name}<input type="number" data-bind="materials.${k}.${u}" value="${state.materials[k][u]}"></label>`; }).join('')}
       </div>
     </div>
