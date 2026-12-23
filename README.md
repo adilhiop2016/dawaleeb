@@ -119,9 +119,21 @@ le bouton 🎲 mélange.
 - `JSON` — sauvegarde du projet, transférable entre machines.
 - **Devis client** — fiche imprimable isolée à l’atelier : en-tête (nom, téléphone, ville), n° et date, validité, TVA %, acompte %, reste dû, conditions et deux cadres de signature.
 - `Imprimer / PDF` — planche A4 **paysage** vectorielle : élévation avec portes, élévation sans portes,
-  coupe A-A, plan, perspective, avis et cartouche. Chaque figure est signée de l’échelle où elle
-  tombe vraiment sur le papier (1:25 pour l’élévation et sa coupe, 1:15 au plan, 1:20 en perspective) ;
-  la coupe a sa propre colonne étroite, sinon elle montait à 529 mm et découpait la planche en 12 pages.
+  coupe A-A, plan, perspective, avis, **nomenclature par panneau** et cartouche. Chaque figure est
+  signée de l’échelle où elle tombe vraiment sur le papier (1:25 pour l’élévation et sa coupe, 1:15 au
+  plan, 1:20 en perspective) ; la coupe a sa propre colonne étroite, sinon elle montait à 529 mm et
+  découpait la planche en 12 pages.
+- **Nomenclature de la planche** — sous les avis, une ligne par matériau facturé : épaisseur, nom et
+  **code catalogue**, nombre de pièces, surface nette, plateaux achetés (`4 × 5,8 m²`), puis total des
+  chants et des pièces. C’est `quote().boards`, donc la planche, l’onglet القص والثمن et le devis
+  affichent les mêmes nombres. `composition()` (dans `geometry.js`) produit de même les lignes
+  **Mesures** et **Composition** du cartouche : `240,0 × 60,0 × 240,0 cm · socle 10,0` et
+  `4 porte battante · 2 réserve · 1 penderie · 2 plateau · 3 tiroir · 1 casier`, comptées sur le même
+  layout que la nomenclature.
+- **Un seul formatage des nombres** : `fmt()` vit dans `geometry.js` (réexporté par `views.js`) et
+  écrit la virgule décimale. `price.js` construit ses chaînes `qty` avec, `rules.js` appelle `fmt()`
+  sur chaque cote d'un avis — sinon la planche montrait `117.3 سم` dans les avis à côté de `117,3`
+  sur le dessin, et l'atelier mesurait le panneau sur le mauvais nombre.
 
 ## Modèles intégrés · النماذج الجاهزة
 

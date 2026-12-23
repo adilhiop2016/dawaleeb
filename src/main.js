@@ -1,5 +1,5 @@
 import { defaultProject, clone, hydrate, cleanStock } from './core/model.js';
-import { buildLayout, cutList, doorCount, drawerBox } from './core/geometry.js';
+import { buildLayout, cutList, doorCount, drawerBox, composition } from './core/geometry.js';
 import { advisories } from './core/rules.js';
 import { nest, nestSummary, harvestOffcuts, stockArea } from './core/nest.js';
 import { quote, invoice } from './core/price.js';
@@ -396,6 +396,8 @@ function sheetTab() {
   const coupe = V.section(state, state.sections[0], v);
   const planView = V.plan(state, { ...v, cut: state.sections[0] });
   const axoView = V.axo(state, { ...v, doors: false });
+  // One quote for the whole sheet: nesting twelve strategies twice would show as a stall on print.
+  const q = quote(state, margin);
   return `<div class="sheet">
     <div class="row" style="justify-content:space-between;margin-bottom:10px">
       <div><strong>${esc(state.meta.name)}</strong> <span class="mut">${g.L}×${g.H}×${g.P} cm</span></div>
@@ -411,29 +413,68 @@ function sheetTab() {
     </div>
     <div class="figrow mid">
       ${fig(bi('مسقط أفقي', 'Plan'), planView, PAPER.plan)}
-      <div class="fig">
-        <h4>${L('warnings')}</h4>
-        ${avis.length ? avis.map((a) => `<div class="avis ${a.level === 'info' ? 'info' : ''}">${lang === 'ar' ? a.ar : a.fr}</div>`).join('') : `<div class="mut">${lang === 'ar' ? 'لا تنبيهات — التصميم سليم.' : 'Aucune alerte — projet conforme.'}</div>`}
+      <div class="sidecol">
+        <div class="fig">
+          <h4>${L('warnings')}</h4>
+          ${avis.length ? avis.map((a) => `<div class="avis ${a.level === 'info' ? 'info' : ''}">${lang === 'ar' ? a.ar : a.fr}</div>`).join('') : `<div class="mut">${lang === 'ar' ? 'لا تنبيهات — التصميم سليم.' : 'Aucune alerte — projet conforme.'}</div>`}
+        </div>
+        ${nomenBlock(q)}
       </div>
     </div>
     <div class="figrow hero">
       ${fig(bi('منظور', 'Perspective'), axoView, PAPER.axo)}
-      ${titleBlock()}
+      ${titleBlock(q)}
     </div>
   </div>`;
 }
 
-function titleBlock() {
-  const q = quote(state, margin);
+function titleBlock(q) {
+  const c = composition(state);
+  const dt = {
+    hinged: bi('باب مفصلي', 'porte battante'),
+    sliding: bi('باب جرّار', 'porte coulissante'),
+    none: bi('بدون باب', 'sans porte'),
+  }[c.doorType];
+  const dims = `${V.fmt(c.dims.L)} × ${V.fmt(c.dims.P)} × ${V.fmt(c.dims.H)} cm`;
+  const comp = [c.leaves ? `${c.leaves} ${dt}` : dt, ...c.rows.map((r) => `${r.qty} ${bi(...(TYPE_LABEL[r.type] || [r.type, r.type]))}`)].join(' · ');
   return `<div class="fig tblock">
     <div><div class="mut">${lang === 'ar' ? 'المشروع' : 'Projet'}</div><strong>${state.meta.name}</strong></div>
     <div><div class="mut">${lang === 'ar' ? 'الزبون' : 'Client'}</div>${esc(state.meta.client) || '—'}</div>
+    <div><div class="mut">${bi('القياسات', 'Mesures')}</div><strong>${dims}</strong>${c.dims.plinth ? ` · ${bi('قاعدة', 'socle')} ${V.fmt(c.dims.plinth)}` : ''}</div>
     <div><div class="mut">${lang === 'ar' ? 'المرجع' : 'Réf.'}</div>${esc(state.meta.ref) || '—'}</div>
+    <div class="wide"><div class="mut">${bi('التركيب', 'Composition')}</div>${comp}</div>
     <div><div class="mut">${lang === 'ar' ? 'التاريخ' : 'Date'}</div>${state.meta.date}</div>
     <div><div class="mut">${lang === 'ar' ? 'عدد القطع' : 'Pièces'}</div>${q.stats.pieces}</div>
-    <div><div class="mut">${lang === 'ar' ? 'السطح' : 'Surface'}</div>${q.stats.m2} m²</div>
-    <div><div class="mut">${lang === 'ar' ? 'الحافة' : 'Chants'}</div>${q.stats.ml} ml</div>
+    <div><div class="mut">${lang === 'ar' ? 'السطح' : 'Surface'}</div>${V.fmt(q.stats.m2)} m²</div>
+    <div><div class="mut">${lang === 'ar' ? 'الحافة' : 'Chants'}</div>${V.fmt(q.stats.ml)} ml</div>
     <div><div class="mut">${lang === 'ar' ? 'الثمن' : 'Total'}</div>${q.price} MAD</div>
+  </div>`;
+}
+
+// The reference prancha signs itself with a nomenclature block: whoever opens the sheet at the saw
+// reads the material, its thickness and what it costs in plateaux, without switching tabs. Same
+// quote object the devis bills, so the two can never disagree.
+function nomenBlock(q) {
+  const line = (cls, cells) => `<div class="nrow ${cls}">${cells}</div>`;
+  // The catalogue name already carries its thickness; the bold column says it once, for the saw.
+  const bare = (s) => String(s).replace(/\s*\d+(?:[.,]\d+)?\s*mm\s*$/i, '').trim();
+  const body = q.boards
+    .map((b) =>
+      line('', [
+        `<span class="nt">${b.t}<i>mm</i></span>`,
+        `<span class="nl">${esc(bare(lang === 'ar' ? b.ar : b.fr))}<i>${b.code}</i></span>`,
+        `<span class="nn">${b.count} ${bi('قطعة', 'pc')}</span>`,
+        `<span class="nn">${V.fmt(b.m2)} m²</span>`,
+        `<span class="nn">${esc(b.qty)}</span>`,
+      ].join('')))
+    .join('');
+  const foot = [
+    line('foot', `<span class="nl">${bi('الحافة', 'Chants PVC')}</span><span class="nn">${V.fmt(q.stats.ml)} ml</span>`),
+    line('foot', `<span class="nl">${bi('مجموع القطع', 'Total pièces')}</span><span class="nn">${q.stats.pieces}</span><span class="nn">${V.fmt(q.stats.m2)} m²</span>`),
+  ].join('');
+  return `<div class="fig nomen">
+    <h4>${bi('لائحة المواد', 'Nomenclature')}<span class="mut">${bi('حسب اللوح', 'par panneau')}</span></h4>
+    ${body}${foot}
   </div>`;
 }
 

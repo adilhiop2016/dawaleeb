@@ -1,10 +1,10 @@
-import { buildLayout, BACK_RECESS, cm, doorLeaves, doorSpan, doorSwing, drawerBox, drawerStack } from './geometry.js';
+import { buildLayout, BACK_RECESS, cm, doorLeaves, doorSpan, doorSwing, drawerBox, drawerStack, fmt } from './geometry.js';
 import { board, resolveMat } from './materials.js';
 import { rowProps } from './props.js';
 
 const KX = -0.42;
 const KY = -0.26;
-export const fmt = (n) => (Math.round(n * 10) / 10).toFixed(1).replace('.', ',');
+export { fmt };
 
 // Every figure is drawn in centimetre units and stretched to its container, so the scale it
 // lands at on paper is the container width over the viewBox span — rounded to a draughting step.

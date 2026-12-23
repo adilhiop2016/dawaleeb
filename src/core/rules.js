@@ -1,4 +1,4 @@
-import { buildLayout, doorCount, doorLeafW, doorLeaves, doorSwing, drawerBox, drawerFrontH } from './geometry.js';
+import { buildLayout, doorCount, doorLeafW, doorLeaves, doorSwing, drawerBox, drawerFrontH, fmt } from './geometry.js';
 import { board, resolveMat } from './materials.js';
 
 export function advisories(p) {
@@ -10,34 +10,34 @@ export function advisories(p) {
     const n = i + 1;
     m.rows.forEach((r) => {
       if (r.type === 'drawer' && m.w > 90)
-        push('warn', `عرض الدرج فالوحدة ${n} هو ${m.w} سم. فوق 90 سم السكة تنحني: زيد عمود ولا قلّص العرض.`,
-          `Tiroir du module ${n} : ${m.w} cm. Au-delà de 90 cm la glisse fléchit : prévoir un montant.`);
+        push('warn', `عرض الدرج فالوحدة ${n} هو ${fmt(m.w)} سم. فوق 90 سم السكة تنحني: زيد عمود ولا قلّص العرض.`,
+          `Tiroir du module ${n} : ${fmt(m.w)} cm. Au-delà de 90 cm la glisse fléchit : prévoir un montant.`);
       if (r.type === 'shelf' && m.w > 80)
-        push('warn', `الرفّ فالوحدة ${n} عرضه ${m.w} سم. فوق 80 سم يهبط مع الوقت: استعمل ميلامين 18mm ولا زيد دعامة.`,
-          `Plateau du module ${n} : ${m.w} cm. Au-delà de 80 cm, flèche — utiliser 19 mm ou une traverse.`);
+        push('warn', `الرفّ فالوحدة ${n} عرضه ${fmt(m.w)} سم. فوق 80 سم يهبط مع الوقت: استعمل ميلامين 18mm ولا زيد دعامة.`,
+          `Plateau du module ${n} : ${fmt(m.w)} cm. Au-delà de 80 cm, flèche — utiliser 19 mm ou une traverse.`);
       if (r.type === 'hanging' && r.h < 100)
-        push('info', `المعلّقة فالوحدة ${n} ارتفاعها ${r.h} سم — قليل على المعاطف (الحد المريح 130 سم).`,
-          `Penderie du module ${n} : ${r.h} cm — court pour manteaux (130 cm conseillé).`);
+        push('info', `المعلّقة فالوحدة ${n} ارتفاعها ${fmt(r.h)} سم — قليل على المعاطف (الحد المريح 130 سم).`,
+          `Penderie du module ${n} : ${fmt(r.h)} cm — court pour manteaux (130 cm conseillé).`);
       if (r.type === 'drawer' && drawerFrontH(r) < 12)
-        push('info', `كل درج فالوحدة ${n} غادي يبقى ${drawerFrontH(r)} سم: السكة تحتاج 12 سم على الأقل. قلّص العدد ولا زيد ارتفاع الرفّ.`,
-          `Façade de ${drawerFrontH(r)} cm dans le module ${n} : minimum 12 cm pour la glisse — réduire la quantité ou augmenter la hauteur.`);
+        push('info', `كل درج فالوحدة ${n} غادي يبقى ${fmt(drawerFrontH(r))} سم: السكة تحتاج 12 سم على الأقل. قلّص العدد ولا زيد ارتفاع الرفّ.`,
+          `Façade de ${fmt(drawerFrontH(r))} cm dans le module ${n} : minimum 12 cm pour la glisse — réduire la quantité ou augmenter la hauteur.`);
       if (r.type === 'drawer') {
         const box = drawerBox(g, m, r, { sideT: board(resolveMat(p, null, 'drawer')).t });
         const want = Number(r.depth);
         if (want && Math.abs(want - box.depth) > 0.6)
-          push('warn', `عمق الدرج اللي دخلتي ${want} سم ما كيديروش الدولاب (${g.P} سم): غادي يتقصّص لـ ${box.depth} سم.`,
-            `Profondeur de tiroir demandée ${want} cm impossible dans ${g.P} cm de caisse : ramenée à ${box.depth} cm.`);
+          push('warn', `عمق الدرج اللي دخلتي ${fmt(want)} سم ما كيديروش الدولاب (${fmt(g.P)} سم): غادي يتقصّص لـ ${fmt(box.depth)} سم.`,
+            `Profondeur de tiroir demandée ${fmt(want)} cm impossible dans ${fmt(g.P)} cm de caisse : ramenée à ${fmt(box.depth)} cm.`);
         if (!box.solid && box.sideH < 10)
-          push('info', `جوانب درج الوحدة ${n} غادي يبقاو ${box.sideH} سم مع ظهر 3mm: قليل على السكة القصيرة. زيد ارتفاع الواجهة ولا نقص العدد.`,
-            `Côtés de tiroir de ${box.sideH} cm avec fond de 3 mm : trop court pour une glisse — monter la façade ou réduire la quantité.`);
+          push('info', `جوانب درج الوحدة ${n} غادي يبقاو ${fmt(box.sideH)} سم مع ظهر 3mm: قليل على السكة القصيرة. زيد ارتفاع الواجهة ولا نقص العدد.`,
+            `Côtés de tiroir de ${fmt(box.sideH)} cm avec fond de 3 mm : trop court pour une glisse — monter la façade ou réduire la quantité.`);
         if (box.depth < 35)
-          push('warn', `عمق الدرج ${box.depth} سم: السكّات المعيارية كيبداو من 35 سم. غادي تحتاج سكة قصيرة ولا تقصّها.`,
-            `Tiroir de ${box.depth} cm : les glisses standard commencent à 35 cm — prévoir une glisse courte.`);
+          push('warn', `عمق الدرج ${fmt(box.depth)} سم: السكّات المعيارية كيبداو من 35 سم. غادي تحتاج سكة قصيرة ولا تقصّها.`,
+            `Tiroir de ${fmt(box.depth)} cm : les glisses standard commencent à 35 cm — prévoir une glisse courte.`);
       }
     });
     if (m.w > 120)
-      push('warn', `الوحدة ${n} عرضها ${m.w} سم: القاع (3mm) غادي يتقلّع. قسّمها بوحدتين.`,
-        `Colonne de ${m.w} cm : le fond de 3 mm travaillera — diviser en deux.`);
+      push('warn', `الوحدة ${n} عرضها ${fmt(m.w)} سم: القاع (3mm) غادي يتقلّع. قسّمها بوحدتين.`,
+        `Colonne de ${fmt(m.w)} cm : le fond de 3 mm travaillera — diviser en deux.`);
   });
 
   if (g.doorType === 'hinged') {
@@ -90,26 +90,26 @@ export function advisories(p) {
     });
   }
   if (g.doorType === 'sliding' && g.P < 60)
-    push('warn', `الباب الجارّ يحتاج عمق ${60} سم على الأقل (10 سم للسكة). العمق الحالي ${g.P} سم.`,
-      `Coulissant : Profondeur mini 60 cm (10 cm pour la rail). Actuel : ${g.P} cm.`);
+    push('warn', `الباب الجارّ يحتاج عمق ${60} سم على الأقل (10 سم للسكة). العمق الحالي ${fmt(g.P)} سم.`,
+      `Coulissant : Profondeur mini 60 cm (10 cm pour la rail). Actuel : ${fmt(g.P)} cm.`);
   if (g.doorType !== 'none' && g.P < 55)
-    push('warn', `العمق ${g.P} سم قليل: الثياب تخرج من الباب و تتكلّص.`,
-      `Profondeur ${g.P} cm insuffisante : le linge gêne la porte.`);
-  if (g.H > 275) push('info', `الارتفاع ${g.H} سم: غادي تحتاج تركيب فالمكان وتثبيت فالحيطة.`,
-      `Hauteur ${g.H} cm : montage sur place et fixation murale obligatoires.`);
-  if (g.L > 320) push('info', `العرض الجملي ${g.L} سم: قسّمو على كتلتين للنقل.`,
-      `Largeur ${g.L} cm : prévoir deux blocs pour le transport.`);
+    push('warn', `العمق ${fmt(g.P)} سم قليل: الثياب تخرج من الباب و تتكلّص.`,
+      `Profondeur ${fmt(g.P)} cm insuffisante : le linge gêne la porte.`);
+  if (g.H > 275) push('info', `الارتفاع ${fmt(g.H)} سم: غادي تحتاج تركيب فالمكان وتثبيت فالحيطة.`,
+      `Hauteur ${fmt(g.H)} cm : montage sur place et fixation murale obligatoires.`);
+  if (g.L > 320) push('info', `العرض الجملي ${fmt(g.L)} سم: قسّمو على كتلتين للنقل.`,
+      `Largeur ${fmt(g.L)} cm : prévoir deux blocs pour le transport.`);
   if (g.plinth > 0 && g.plinth < 8)
-    push('info', `القاعدة ${g.plinth} سم منخفضة على الكفّة (10 سم مريح).`,
-      `Socle de ${g.plinth} cm : bas pour le plinthe murale (10 cm conseillé).`);
+    push('info', `القاعدة ${fmt(g.plinth)} سم منخفضة على الكفّة (10 سم مريح).`,
+      `Socle de ${fmt(g.plinth)} cm : bas pour le plinthe murale (10 cm conseillé).`);
 
   const bodyMat = board(resolveMat(p, null, 'body'));
   if (bodyMat.code.startsWith('AGG') && g.H > 250)
-    push('warn', `اللوح الحبيبات ما يمسكش المسامير مزيان على ${g.H} سم: فضّل ميلامين 18mm ولا استعمل مسامير خاصة.`,
+    push('warn', `اللوح الحبيبات ما يمسكش المسامير مزيان على ${fmt(g.H)} سم: فضّل ميلامين 18mm ولا استعمل مسامير خاصة.`,
       `Le panneau aggloméré tient mal les tourillons au-delà de 250 cm : préférer un mélaminé 18 mm.`);
   if (bodyMat.t < 18 && g.H > 220)
-    push('warn', `سماكة ${bodyMat.t} mm لارتفاع ${g.H} سم ضعيفة: الرفوف غادي تهبط.`,
-      `Épaisseur ${bodyMat.t} mm pour ${g.H} cm de haut : les plateaux fléchiront.`);
+    push('warn', `سماكة ${bodyMat.t} mm لارتفاع ${fmt(g.H)} سم ضعيفة: الرفوف غادي تهبط.`,
+      `Épaisseur ${bodyMat.t} mm pour ${fmt(g.H)} cm de haut : les plateaux fléchiront.`);
   if (board(resolveMat(p, null, 'back')).t > 8)
     push('info', `الظهر سميك (${board(resolveMat(p, null, 'back')).t} mm): غادي يبنج العلات. استعمل 3-5mm.`,
       `Fond de ${board(resolveMat(p, null, 'back')).t} mm : rigide, l'assemblage en rainure devient difficile.`);

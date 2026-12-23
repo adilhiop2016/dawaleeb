@@ -1,7 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { defaultProject, clone, hydrate } from '../src/core/model.js';
-import { buildLayout, cutList, drawerBox, cm, BACK_RECESS, BACK_REVEAL, FRONT_REVEAL, DRAWER_CLEAR } from '../src/core/geometry.js';
+import { buildLayout, cutList, drawerBox, composition, hardware, cm, BACK_RECESS, BACK_REVEAL, FRONT_REVEAL, DRAWER_CLEAR } from '../src/core/geometry.js';
+import { quote } from '../src/core/price.js';
 import { front, plan, section, axo, scaleOf, vbSpan, paperBox, SHEET_PAPER, fmt } from '../src/core/views.js';
 import { board, resolveMat } from '../src/core/materials.js';
 
@@ -296,4 +297,54 @@ test('no prancha figure draws a cote outside its own box', () => {
       .filter(([x, y]) => x < vx || x > vx + vw || y < vy || y > vy + vh);
     assert.deepEqual(out, [], `${name} puts ${out.length} labels off the paper: ${JSON.stringify(out.slice(0, 4))}`);
   });
+});
+
+// The cartouche states what the piece is before the drawings show how it is cut. Counted on its own,
+// it disagrees with the ferrures in front of the client.
+test('the cartouche composition counts what the ferrures bill', () => {
+  const p = base();
+  const c = composition(p);
+  const { g, mods } = buildLayout(p);
+  assert.deepEqual(c.dims, { L: g.L, P: g.P, H: g.H, plinth: g.plinth }, 'the sheet prints other dimensions than the engine moves');
+  assert.equal(c.columns, mods.length);
+  const hw = Object.fromEntries(hardware(p).map((h) => [h.key, h.qty]));
+  const of = (t) => (c.rows.find((r) => r.type === t) || {}).qty || 0;
+  assert.equal(c.leaves, mods.reduce((s, m) => s + (m.doors || 1), 0), 'the leaves are not the ones doorCount hangs');
+  assert.equal(of('drawer'), hw.slide, 'the cartouche counts tiroirs, the glisses bill another');
+  assert.equal(of('hanging'), hw.rail, 'the cartouche counts penderies, the tubes bill another');
+  const bank = mods.flatMap((m) => m.rows).find((r) => r.type === 'drawer');
+  assert.equal(of('drawer'), bank.qty || 1, 'a bank of façades is counted as one row');
+  assert.deepEqual(c.rows.map((r) => r.type), [...new Set(mods.flatMap((m) => m.rows.map((r) => r.type)))], 'the rows lost their drawn order');
+
+  const bare = base();
+  bare.global.doorType = 'none';
+  assert.equal(composition(bare).leaves, 0, 'a bureau has no leaves to letter');
+});
+
+// The block is the only place the saw reads the materials: a panel billed by the nomenclature and
+// absent from the sheet is cut on a plateau nobody ordered.
+test('the prancha nomenclature covers every material the cut list bills', () => {
+  const p = base();
+  const { panels } = cutList(p);
+  const q = quote(p, 25);
+  const mats = [...new Set(panels.map((pv) => pv.mat || 'blanc18'))];
+  assert.deepEqual(q.boards.map((b) => b.mat).sort(), mats.sort(), 'a material is missing from the sheet block');
+  assert.equal(q.boards.reduce((s, b) => s + b.count, 0), q.stats.pieces, 'the block counts fewer pieces than the nomenclature bills');
+  q.boards.forEach((b) => {
+    assert.ok(b.code, `${b.mat} has no catalogue code to print`);
+    assert.ok(b.t >= 3, `${b.code} prints a ${b.t} mm board`);
+    assert.equal(b.count, panels.filter((pv) => (pv.mat || 'blanc18') === b.mat).reduce((s, pv) => s + pv.qty, 0), `${b.code} counts the wrong pieces`);
+    assert.ok(b.qty.includes('×') || b.qty.includes('m²'), `${b.code} shows no quantity to buy`);
+  });
+});
+
+// One separator on the whole sheet: an avis writing 117.3 beside a cote writing 117,3 reads as two
+// different measurements, and the shop measures the panel off the wrong one.
+test('the advisories write the numbers the way the drawings do', async () => {
+  const { advisories } = await import('../src/core/rules.js');
+  const p = base();
+  p.modules[1].rows[2].depth = 33;
+  const words = advisories(p).flatMap((a) => [a.ar, a.fr]);
+  assert.ok(words.length >= 2, `only ${words.length} advisories on the default wardrobe`);
+  words.forEach((t) => assert.ok(!/\d\.\d/.test(t), `a dot crept into: ${t}`));
 });

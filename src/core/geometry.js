@@ -2,6 +2,9 @@ const r1 = (n) => Math.round(n * 10) / 10;
 // global.panel / global.back and every board thickness come from the catalogue in
 // MILLIMETRES; every dimension the engine moves around is in CENTIMETRES. Convert once.
 export const cm = (mm) => mm / 10;
+// The shop writes a comma. One formatter for every printed number — cotes, devis, nomenclature —
+// so a sheet never shows "17,3 m²" beside "5.8 m²" and lets the reader doubt which figure is metric.
+export const fmt = (n) => r1(n).toFixed(1).replace('.', ',');
 export const BACK_RECESS = 1; // 10 mm de recouvrement du fond : plateau = P − 1
 export const BACK_REVEAL = 2; // 20 mm au total, en haut et en bas du fond de caisse
 export const FRONT_REVEAL = 0.3; // jeu de 3 mm entre deux façades / recouvrement de porte
@@ -300,6 +303,29 @@ function panelStats(panels) {
   Object.values(byT).forEach((v) => (v.m2 = r1(v.m2)));
   Object.values(byMat).forEach((v) => (v.m2 = r1(v.m2)));
   return { byT, byMat, m2: r1(m2), ml: r1(ml), pieces: panels.reduce((s, v) => s + v.qty, 0) };
+}
+
+// The prancha states what the piece IS before it shows how it is cut: the overall dimensions, how
+// many leaves hang on it, and how many of each row type. Counted off the same layout the nomenclature
+// bills, so the cartouche cannot drift away from the cut list. Rows keep the order they were drawn in.
+export function composition(p) {
+  const { g, mods } = buildLayout(p);
+  const leaves = g.doorType === 'none' ? 0 : mods.reduce((s, m) => s + doorCount(g, m), 0);
+  const order = [];
+  const counts = {};
+  mods.forEach((m) =>
+    m.rows.forEach((r) => {
+      if (!(r.type in counts)) order.push(r.type);
+      counts[r.type] = (counts[r.type] || 0) + (r.qty || 1);
+    }),
+  );
+  return {
+    dims: { L: g.L, P: g.P, H: g.H, plinth: g.plinth },
+    doorType: g.doorType,
+    leaves,
+    columns: mods.length,
+    rows: order.map((type) => ({ type, qty: counts[type] })),
+  };
 }
 
 export function hardware(p) {

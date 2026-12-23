@@ -1,4 +1,4 @@
-import { cutList, hardware } from './geometry.js';
+import { cutList, hardware, fmt } from './geometry.js';
 import { board, matPrice } from './materials.js';
 import { nest } from './nest.js';
 
@@ -30,8 +30,8 @@ export function quote(p, marginPct = 25, opts = {}) {
         ar: b.ar, fr: b.fr,
         m2: v.m2, count: v.count, sheets, sheetM2, oversize, reuseM2, saved, billed,
         qty: bySheet
-          ? `${sheets} × ${sheetM2} m²${oversize ? ` + ${oversize} m²` : ''}`
-          : `${v.m2} m² · ${v.count} pc`,
+          ? `${sheets} × ${fmt(sheetM2)} m²${oversize ? ` + ${fmt(oversize)} m²` : ''}`
+          : `${fmt(v.m2)} m² · ${v.count} pc`,
         unit, total: Math.round(billed * unit),
       };
     });
@@ -61,9 +61,9 @@ export function quote(p, marginPct = 25, opts = {}) {
     reuseM2,
     savedSheets,
     savedMAD,
-    edge: { ar: M.edge.ar, fr: M.edge.fr, qty: `${stats.ml} ml`, unit: M.edge.mad_ml, total: edgeTotal },
+    edge: { ar: M.edge.ar, fr: M.edge.fr, qty: `${fmt(stats.ml)} ml`, unit: M.edge.mad_ml, total: edgeTotal },
     hardware: hw,
-    labor: { ar: M.labor_m2.ar, fr: M.labor_m2.fr, qty: `${stats.m2} m²`, unit: M.labor_m2.mad, total: labor },
+    labor: { ar: M.labor_m2.ar, fr: M.labor_m2.fr, qty: `${fmt(stats.m2)} m²`, unit: M.labor_m2.mad, total: labor },
     stats,
     cost: subtotal,
     marginPct,
