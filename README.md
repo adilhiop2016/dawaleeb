@@ -10,10 +10,18 @@ Concepteur paramétrique d'armoires : modèle 3D, planche technique, débit, opt
 ```bash
 npm install
 npm run dev      # http://127.0.0.1:5178/
-npm test         # 14 tests du moteur
+npm test         # 17 tests du moteur
 npm run build    # dist/ (statique, hébergeable partout)
 npm run preview
 ```
+
+## Hors atelier · خارج الورشة
+
+`npm run build` produit un dossier autonome : copier `dist/` (ou une archive ZIP de son contenu)
+sur une clé USB, puis double-cliquer `index.html`. Chrome autorise l'ouverture du module
+enregistré en `file://`, donc l'éditeur, la nomenclature, le devis et l'impression PDF fonctionnent
+sans serveur ni internet ; les projets restent dans le `localStorage` du poste, et un dossier
+`START-HERE.txt` (contenu en arabe) explique les étapes à l'atelier.
 
 ## Organisation
 

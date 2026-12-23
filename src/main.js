@@ -289,7 +289,7 @@ function sheetTab() {
 
 function titleBlock() {
   const q = quote(state, margin);
-  return `<div class="fig" style="margin-top:12px;display:grid;grid-template-columns:repeat(4,1fr);gap:8px;font-size:12px">
+  return `<div class="fig tblock">
     <div><div class="mut">${lang === 'ar' ? 'المشروع' : 'Projet'}</div><strong>${state.meta.name}</strong></div>
     <div><div class="mut">${lang === 'ar' ? 'الزبون' : 'Client'}</div>${esc(state.meta.client) || '—'}</div>
     <div><div class="mut">${lang === 'ar' ? 'المرجع' : 'Réf.'}</div>${esc(state.meta.ref) || '—'}</div>
@@ -525,6 +525,6 @@ function exportCsv() {
 
 render();
 
-if (import.meta.env?.PROD && 'serviceWorker' in navigator) {
+if (import.meta.env?.PROD && location.protocol.startsWith('http') && 'serviceWorker' in navigator) {
   navigator.serviceWorker.register(new URL('sw.js', document.baseURI).href).catch(() => {});
 }
