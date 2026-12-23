@@ -41,6 +41,8 @@ export function axo(p, opt = {}) {
   const { g, mods } = buildLayout(p);
   const showDoors = opt.doors && g.doorType !== 'none';
   const P = g.P;
+  const zRoof = P * 0.55;
+  const zOut = P + 20;
   const uid = 'g' + ++gid;
   const sh = opt.shade
     ? {
@@ -141,17 +143,31 @@ export function axo(p, opt = {}) {
   );
 
   if (opt.dims) {
-    s += dimH(0, g.L, -g.H, fmt(g.L), { above: true, off: 0 });
     s += dimV(0, 0, -g.H, fmt(g.H), { side: 'left', off: P * 0.45 + 3 });
     const a = pr(g.L, g.H, 0);
     const b = pr(g.L, g.H, P);
     s += `<path d="M${a[0]} ${a[1]}L${b[0]} ${b[1]}" ${DIM}/><text x="${(a[0] + b[0]) / 2 + 5}" y="${(a[1] + b[1]) / 2}" ${DTXT}>${fmt(g.P)}</text>`;
+
+    const o0 = pr(0, g.H, zOut);
+    const o1 = pr(g.L, g.H, zOut);
+    const r0 = pr(0, g.H, P);
+    const r1p = pr(g.L, g.H, P);
+    s += `<path d="M${r0[0]} ${r0[1]}L${o0[0]} ${o0[1]}M${r1p[0]} ${r1p[1]}L${o1[0]} ${o1[1]}" stroke="#d0021b" stroke-width="0.12" stroke-dasharray="1.6 1.3"/>`;
+    s += `<path d="M${o0[0]} ${o0[1]}L${o1[0]} ${o1[1]}" ${DIM}/>`;
+    s += `<path d="M${o0[0]} ${o0[1] - 1.6}v3.2M${o1[0]} ${o1[1] - 1.6}v3.2" stroke="#d0021b" stroke-width="0.2"/>`;
+    s += `<text x="${(o0[0] + o1[0]) / 2}" y="${o0[1] - 2}" text-anchor="middle" ${DTXT}>${fmt(g.L)}</text>`;
+
     mods.forEach((m) => {
-      const yTop = -g.H - 8;
-      s += `<path d="M${pr(m.x0, g.H)[0]} ${yTop}v6" stroke="#d0021b" stroke-width="0.2"/>`;
-      s += `<path d="M${pr(m.x1, g.H)[0]} ${yTop}v6" stroke="#d0021b" stroke-width="0.2"/>`;
-      s += `<path d="M${pr(m.x0, g.H)[0]} ${yTop + 3}H${pr(m.x1, g.H)[0]}" ${DIM}/>`;
-      s += `<text x="${(pr(m.x0, g.H)[0] + pr(m.x1, g.H)[0]) / 2}" y="${yTop + 1.6}" text-anchor="middle" ${DTXT}>${fmt(m.w)}</text>`;
+      const p0 = pr(m.x0, g.H, zRoof);
+      const p1 = pr(m.x1, g.H, zRoof);
+      const tick = (x) => {
+        const u = pr(x, g.H, zRoof - 3);
+        const v = pr(x, g.H, zRoof + 3);
+        return `M${u[0]} ${u[1]}L${v[0]} ${v[1]}`;
+      };
+      s += `<path d="${tick(m.x0)}${tick(m.x1)}" stroke="#d0021b" stroke-width="0.2"/>`;
+      s += `<path d="M${p0[0]} ${p0[1]}L${p1[0]} ${p1[1]}" ${DIM}/>`;
+      s += `<text x="${(p0[0] + p1[0]) / 2}" y="${(p0[1] + p1[1]) / 2 - 1.8}" text-anchor="middle" ${DTXT}>${fmt(m.w)}</text>`;
     });
     const m0 = mods[0];
     m0.rows.forEach((r) => {
@@ -160,11 +176,11 @@ export function axo(p, opt = {}) {
     });
   }
 
-  const xs = [pr(0, 0)[0], pr(g.L, 0)[0], pr(0, g.H)[0], pr(g.L + KX * P, g.H)[0]];
-  const ys = [pr(0, 0)[1], pr(0, g.H)[1], pr(g.L, KX * 0)[1], pr(0, 0, P)[1]];
-  const minX = Math.min(...xs) - 46;
+  const xs = [pr(0, 0)[0], pr(g.L, 0)[0], pr(0, g.H)[0], pr(g.L + KX * P, g.H)[0], pr(0, g.H, zOut)[0]];
+  const ys = [pr(0, 0)[1], pr(0, g.H)[1], pr(0, 0, P)[1], pr(0, g.H, zOut)[1]];
+  const minX = Math.min(...xs) - 12;
   const maxX = Math.max(...xs) + 10;
-  const minY = Math.min(...ys) - 26;
+  const minY = Math.min(...ys) - 9;
   const maxY = Math.max(...ys) + 10;
   return svg(`<defs>${sh.defs}</defs>${s}`, `${minX} ${minY} ${maxX - minX} ${maxY - minY}`);
 }
