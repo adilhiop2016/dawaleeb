@@ -224,3 +224,20 @@ test('the prancha figures land inside the paper they print on', () => {
     'the elevation and its coupe must be measured with one scale rule',
   );
 });
+
+// The overall width cote and the column cotes are two rails, one above the other: stacked on the
+// same line the 240 lands on the plateau band and the elevation stops reading.
+test('the elevation stacks its width cotes on two rails', () => {
+  const s = base();
+  const svg = String(front(s, OPT({ doors: false })));
+  const overall = [...svg.matchAll(/<path d="M([-\d.]+) ([-\d.]+)L([-\d.]+) \2"[^>]*\/>.*?<text[^>]*>([-\d.,]+)<\/text>/gs)].filter(
+    (m) => m[4] === fmt(s.global.L) && Math.abs(Number(m[3]) - Number(m[1])) > 50,
+  );
+  const cols = [...svg.matchAll(/<path d="M([-\d.]+) ([-\d.]+)H([-\d.]+)"[^>]*\/><text[^>]*>([-\d.,]+)<\/text>/g)].filter((m) => m[4] !== fmt(s.global.L));
+  assert.equal(overall.length, 1, `${overall.length} overall width rails`);
+  assert.ok(cols.length >= s.modules.length, `only ${cols.length} column rails for ${s.modules.length} columns`);
+  const y = Number(overall[0][2]);
+  cols.forEach((c) =>
+    assert.ok(y <= Number(c[2]) - 5, `the ${fmt(s.global.L)} cote at ${y} sits on the ${c[4]} rail at ${c[2]}`),
+  );
+});

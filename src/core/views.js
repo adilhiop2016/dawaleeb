@@ -626,10 +626,12 @@ export function front(p, opt = {}) {
   );
 
   if (opt.dims) {
-    s += dimH(0, g.L, -g.H, fmt(g.L), { above: false, off: 0 });
+    // Two rails, never one: the column widths sit close to the carcass, the overall width clears
+    // them. Drawn on the same line, the 240 cote lands on the plateau band and reads as a smudge.
+    s += dimH(0, g.L, -g.H, fmt(g.L), { above: true, off: 8 });
     s += dimV(0, 0, -g.H, fmt(g.H), { side: 'left', off: 0 });
     mods.forEach((m) => {
-      const y = -g.H - 10;
+      const y = -g.H - 5;
       s += `<path d="M${m.x0} ${y}H${m.x1}" ${DIM}/><text x="${(m.x0 + m.x1) / 2}" y="${y - 1.4}" text-anchor="middle" ${DTXT}>${fmt(m.outerW)}</text>`;
     });
     const m0 = mods[0];
