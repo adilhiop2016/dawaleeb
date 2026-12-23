@@ -21,11 +21,16 @@ if (!inlineStyle) throw new Error('build: no stylesheet <link href="assets/…">
 const css = readFileSync(join(src, inlineStyle[1]), 'utf8').replace(/<\/style/gi, '<\\/style');
 
 page = page
-  .replace(inlineScript[0], `<script type="module">\n${js}\n</script>`)
-  .replace(inlineStyle[0], `<style>\n${css}\n</style>`)
+  // Replacement strings go through $&/$1 expansion, and minified code contains `$&&`
+  // comparisons — a function replacement keeps the asset bytes verbatim.
+  .replace(inlineScript[0], () => `<script type="module">\n${js}\n</script>`)
+  .replace(inlineStyle[0], () => `<style>\n${css}\n</style>`)
   // a manifest and a service worker both need an http(s) origin; keep the file clean
   .replace(/<link[^>]*rel="manifest"[^>]*>\s*/g, '')
   .replace(/<link[^>]*apple-touch-icon[^>]*>\s*/g, '');
+
+if ((page.match(/<\/script/gi) || []).length !== 1) throw new Error('offline: an inlined asset closed its <script> early');
+if ((page.match(/<\/style/gi) || []).length !== 1) throw new Error('offline: an inlined asset closed its <style> early');
 
 rmSync(out, { recursive: true, force: true });
 mkdirSync(out, { recursive: true });

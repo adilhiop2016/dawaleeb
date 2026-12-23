@@ -71,7 +71,7 @@ function skin(uid, key, opt) {
   const L = b.look;
   const id = `${uid}-${key}`;
   if (q === 'line') {
-    return { defs: '', front: '#ffffff', top: '#f7f6f3', side: '#eceae6', inner: '#fbfaf8', back: '#f2f1ee', ink: '#1d1d1f', sheen: 0, quality: q, key };
+    return { defs: '', front: '#ffffff', top: '#f7f6f3', side: '#eceae6', inner: '#fbfaf8', back: '#f2f1ee', ink: '#1d1d1f', edge: '#efece6', sheen: 0, quality: q, key };
   }
   const light = mix(L.base, '#ffffff', 0.16);
   const soft = mix(L.base, L.dark, 0.45);
@@ -115,7 +115,7 @@ function skin(uid, key, opt) {
     paint = { front: `url(#${id}pf)`, top: `url(#${id}pt)`, side: `url(#${id}ps)`, inner: `url(#${id}I)` };
   }
   registerDefs(uid, key, defs);
-  return { defs, ...paint, back: mix(L.base, '#000000', q === 'real' ? 0.3 : 0.14), ink: q === 'real' ? mix(L.dark, '#000000', 0.5) : '#1d1d1f', sheen: L.sheen || 0, quality: q, key };
+  return { defs, ...paint, back: mix(L.base, '#000000', q === 'real' ? 0.3 : 0.14), ink: q === 'real' ? mix(L.dark, '#000000', 0.5) : '#1d1d1f', edge: L.edge || mix(L.base, L.dark, 0.35), sheen: L.sheen || 0, quality: q, key };
 }
 
 function groundDefs(uid) {
@@ -265,7 +265,7 @@ export function axo(p, opt = {}) {
 
   mods.forEach((m) => {
     const ms = skin(uid, resolveMat(p, p.modules.find((x) => x.id === m.id), 'body'), opt);
-    s += `<polygon points="${pts([pr(m.x1, g.H), pr(m.x1 + g.panel, g.H), pr(m.x1 + g.panel, g.plinth), pr(m.x1, g.plinth)])}" fill="${ms.side}" stroke="${ms.ink}" stroke-width="0.2"/>`;
+    s += `<polygon points="${pts([pr(m.x1, g.H), pr(m.x1 + g.panel / 10, g.H), pr(m.x1 + g.panel / 10, g.plinth), pr(m.x1, g.plinth)])}" fill="${ms.side}" stroke="${ms.ink}" stroke-width="0.2"/>`;
   });
 
   mods.forEach((m) => {
@@ -276,17 +276,20 @@ export function axo(p, opt = {}) {
     const open = openOf(mod);
     const revealed = !showDoors || open > 1;
     if (revealed) {
-      const yTop = m.rows.length ? m.rows[0].y1 : g.H - g.panel;
+      const yTop = m.rows.length ? m.rows[0].y1 : g.H - g.panel / 10;
       const yBot = m.rows.length ? m.rows[m.rows.length - 1].y0 : g.plinth;
       s += `<polygon points="${pts([pr(m.x0, yTop, P), pr(m.x1, yTop, P), pr(m.x1, yBot, P), pr(m.x0, yBot, P)])}" fill="${bk.inner}" stroke="${bs.ink}" stroke-width="0.16"/>`;
     }
     m.rows.forEach((r, i) => {
       if (i === 0) return;
-      const t = g.panel;
+      const t = g.panel / 10;
       s += `<polygon points="${pts([pr(m.x0, r.y1), pr(m.x1, r.y1), pr(m.x1, r.y1 - t, P), pr(m.x0, r.y1 - t, P)])}" fill="${bms.top}" stroke="${bms.ink}" stroke-width="0.22"/>`;
     });
     if (revealed && opt.contents) s += propFace(propsFor(p, g, m, opt), P - 9);
     m.rows.forEach((r) => {
+      if (revealed && q === 'real') {
+        s += `<polygon points="${pts([pr(m.x0, r.y1), pr(m.x1, r.y1), pr(m.x1, r.y0), pr(m.x0, r.y0)])}" fill="url(#${uid}ao)" opacity="${opt.contents ? 0.5 : 0.8}"/>`;
+      }
       if (r.type === 'hanging') {
         const zy = r.y1 - 12;
         const a = pr(m.x0 + 4, zy, P - 8);
@@ -307,7 +310,7 @@ export function axo(p, opt = {}) {
           const x1 = m.x1 - 1;
           const z = 1.6;
           s += `<polygon points="${pts([pr(x0 - 0.8, f.y1 + 0.8), pr(x1 + 0.8, f.y1 + 0.8), pr(x1 + 0.8, f.y0 - 0.8), pr(x0 - 0.8, f.y0 - 0.8)])}" fill="${bms.inner}"/>`;
-          s += `<polygon points="${pts([pr(x0, f.y1, z), pr(x1, f.y1, z), pr(x1, f.y1), pr(x0, f.y1)])}" fill="${ms.top}" stroke="${ms.ink}" stroke-width="0.14"/>`;
+          s += `<polygon points="${pts([pr(x0, f.y1, z), pr(x1, f.y1, z), pr(x1, f.y1), pr(x0, f.y1)])}" fill="${ms.edge}" stroke="${ms.ink}" stroke-width="0.14"/>`;
           s += `<polygon points="${pts([pr(x0, f.y1, z), pr(x1, f.y1, z), pr(x1, f.y0, z), pr(x0, f.y0, z)])}" fill="${ms.front}" stroke="${ms.ink}" stroke-width="0.26"/>`;
           const p0 = pr(x0, f.y1, z);
           const p1 = pr(x1, f.y1, z);
@@ -325,10 +328,17 @@ export function axo(p, opt = {}) {
         const y = r.y0 + 2;
         s += `<polygon points="${pts([pr(m.x0, y), pr(m.x1, y), pr(m.x1, y + 3, P * 0.5), pr(m.x0, y + 3, P * 0.5)])}" fill="${bms.top}" stroke="${bms.ink}" stroke-width="0.22"/>`;
       }
-      if (revealed && q === 'real') {
-        s += `<polygon points="${pts([pr(m.x0, r.y1), pr(m.x1, r.y1), pr(m.x1, r.y0), pr(m.x0, r.y0)])}" fill="url(#${uid}ao)" opacity="${opt.contents ? 0.5 : 0.8}"/>`;
-      }
     });
+    if (revealed && q !== 'line') {
+      // The chant PVC is a different tone than the face: without it every shelf reads as a single flat colour.
+      // g.panel is in millimetres while the drawing is in centimetres, hence the /10.
+      const t = g.panel / 10;
+      m.rows.forEach((r, i) => {
+        if (!i) return;
+        if (r.type === 'drawer' || m.rows[i - 1].type === 'drawer') return;
+        s += `<polygon points="${pts([pr(m.x0, r.y1, 0), pr(m.x1, r.y1, 0), pr(m.x1, r.y1 - t, 0), pr(m.x0, r.y1 - t, 0)])}" fill="${bms.edge}" stroke="${bms.ink}" stroke-width="0.12"/>`;
+      });
+    }
     if (revealed && !showDoors && opt.labels) {
       m.rows.forEach((r) => {
         const [cx, cy] = pr(m.x0 + m.w / 2, (r.y0 + r.y1) / 2, 0);
@@ -367,7 +377,7 @@ export function axo(p, opt = {}) {
           if (Math.abs(sw.fx - lf.hx) > 2) s += `<polygon points="${pts([A2, B2, B, A])}" fill="${ms.top}" stroke="${ms.ink}" stroke-width="0.18"/>`;
           s += `<polygon points="${pts([A, B, C, D])}" fill="${th < 90 ? ms.front : ms.side}" stroke="${ms.ink}" stroke-width="0.3"/>`;
           if (q === 'real' && ms.sheen > 0.5) s += `<polygon points="${pts([A, blend(A, B, 0.3), blend(D, C, 0.3), D])}" fill="url(#${uid}sh)" opacity="0.38"/>`;
-          s += `<polygon points="${pts([B, C, C2, B2])}" fill="${ms.side}" stroke="${ms.ink}" stroke-width="0.18"/>`;
+          s += `<polygon points="${pts([B, C, C2, B2])}" fill="${ms.edge}" stroke="${ms.ink}" stroke-width="0.18"/>`;
           s += `<path d="M${B[0]} ${B[1]}L${C[0]} ${C[1]}" stroke="${ms.ink}" stroke-width="0.8"/>`;
           const hy = yBot + (yTop - yBot) * 0.45;
           const hp = pr(lf.hx + (sw.fx - lf.hx) * 0.86, hy, zOut + sw.fz * 0.86);
@@ -453,7 +463,7 @@ export function axo(p, opt = {}) {
 function interiorFront(p, g, m, opt, uid, ms, ds) {
   let s = '';
   m.rows.forEach((r, i) => {
-    if (i) s += `<rect x="${m.x0}" y="${-r.y1}" width="${m.w}" height="${g.panel}" fill="${ms.top}" stroke="${ms.ink}" stroke-width="0.2"/>`;
+    if (i) s += `<rect x="${m.x0}" y="${-r.y1}" width="${m.w}" height="${g.panel / 10}" fill="${ms.edge}" stroke="${ms.ink}" stroke-width="0.2"/>`;
     if (r.type === 'hanging') {
       s += `<path d="M${m.x0 + 6} ${-(r.y1 - 12)}H${m.x1 - 6}" stroke="${ms.ink}" stroke-width="0.7"/>`;
       if (!opt.contents) {
@@ -544,10 +554,10 @@ export function front(p, opt = {}) {
 
   s += `<rect x="${X(0)}" y="${Y(g.H)}" width="${g.L}" height="${g.H - g.plinth}" fill="${bk.inner}" stroke="${bs.ink}" stroke-width="0.28"/>`;
   if (g.plinth > 0) s += `<rect x="${X(0)}" y="${Y(g.plinth)}" width="${g.L}" height="${g.plinth}" fill="${bs.side}" stroke="${bs.ink}" stroke-width="0.22"/>`;
-  s += `<rect x="${X(0)}" y="${Y(g.H)}" width="${g.L}" height="${g.panel}" fill="${bs.top}" stroke="${bs.ink}" stroke-width="0.2"/>`;
-  s += `<rect x="${X(0)}" y="${Y(g.plinth + g.panel)}" width="${g.L}" height="${g.panel}" fill="${bs.top}" stroke="${bs.ink}" stroke-width="0.2"/>`;
+  s += `<rect x="${X(0)}" y="${Y(g.H)}" width="${g.L}" height="${g.panel / 10}" fill="${bs.edge}" stroke="${bs.ink}" stroke-width="0.2"/>`;
+  s += `<rect x="${X(0)}" y="${Y(g.plinth + g.panel / 10)}" width="${g.L}" height="${g.panel / 10}" fill="${bs.edge}" stroke="${bs.ink}" stroke-width="0.2"/>`;
   mods.forEach((m) => {
-    s += `<rect x="${X(m.x1)}" y="${Y(g.H)}" width="${g.panel}" height="${g.H - g.plinth}" fill="${bs.side}" stroke="${bs.ink}" stroke-width="0.2"/>`;
+    s += `<rect x="${X(m.x1)}" y="${Y(g.H)}" width="${g.panel / 10}" height="${g.H - g.plinth}" fill="${bs.side}" stroke="${bs.ink}" stroke-width="0.2"/>`;
   });
 
   mods.forEach((m) => {
@@ -607,7 +617,7 @@ export function plan(p, opt = {}) {
   const Y = (z) => z;
   s += `<rect x="${X(0)}" y="${Y(0)}" width="${g.L}" height="${g.P}" fill="${bs.top}" stroke="${bs.ink}" stroke-width="0.28"/>`;
   mods.forEach((m) => {
-    s += `<rect x="${X(m.x1)}" y="${Y(0)}" width="${g.panel}" height="${g.P}" fill="${bs.side}" stroke="${bs.ink}" stroke-width="0.2"/>`;
+    s += `<rect x="${X(m.x1)}" y="${Y(0)}" width="${g.panel / 10}" height="${g.P}" fill="${bs.side}" stroke="${bs.ink}" stroke-width="0.2"/>`;
   });
   s += `<path d="M0 ${g.P - 10}H${g.L}" stroke="#8a8a8e" stroke-width="0.2" stroke-dasharray="2 2"/>`;
   if (opt.dims) {
@@ -664,11 +674,14 @@ export function section(p, offset, opt = {}) {
   let s = '';
   const X = (z) => z;
   const Y = (y) => -y;
+  // g.panel and g.back arrive in millimetres; the drawing runs in centimetres.
+  const pc = g.panel / 10;
+  const bc = g.back / 10;
   s += `<rect x="${X(0)}" y="${Y(g.H)}" width="${g.P}" height="${g.H - g.plinth}" fill="${bs.inner}" stroke="${bs.ink}" stroke-width="0.28"/>`;
   s += `<rect x="${X(0)}" y="${Y(g.plinth)}" width="${g.P}" height="${g.plinth}" fill="${bs.side}" stroke="${bs.ink}" stroke-width="0.2"/>`;
-  s += `<rect x="${X(g.P - g.back)}" y="${Y(g.H)}" width="${g.back}" height="${g.H - g.plinth}" fill="${bk.side}" stroke="${bs.ink}" stroke-width="0.18"/>`;
+  s += `<rect x="${X(g.P - bc)}" y="${Y(g.H)}" width="${bc}" height="${g.H - g.plinth}" fill="${bk.side}" stroke="${bs.ink}" stroke-width="0.18"/>`;
   m.rows.forEach((r, i) => {
-    if (i) s += `<rect x="${X(0)}" y="${Y(r.y1)}" width="${g.P - g.back}" height="${g.panel}" fill="${bs.top}" stroke="${bs.ink}" stroke-width="0.2"/>`;
+    if (i) s += `<rect x="${X(0)}" y="${Y(r.y1)}" width="${g.P - bc}" height="${pc}" fill="${bs.edge}" stroke="${bs.ink}" stroke-width="0.2"/>`;
     const cy = Y((r.y0 + r.y1) / 2);
     if (opt.labels) {
       const lab = { shelf: 'رفّ', hanging: 'معلّقة', drawer: 'درج', shoe: 'أحذية', reserve: 'فوقاني' }[r.type];
@@ -677,7 +690,7 @@ export function section(p, offset, opt = {}) {
     if (r.type === 'hanging') s += `<circle cx="${X(g.P - 16)}" cy="${Y(r.y1 - 12)}" r="1.6" fill="${bs.ink}"/>`;
     if (r.type === 'drawer') {
       drawerStack(r).forEach((f) => {
-        s += `<path d="M${X(2)} ${Y(f.y0 + 1)}H${X(g.P - g.back - 2)}" ${THIN}/>`;
+        s += `<path d="M${X(2)} ${Y(f.y0 + 1)}H${X(g.P - bc - 2)}" ${THIN}/>`;
       });
     }
   });
