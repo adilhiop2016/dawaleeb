@@ -1,4 +1,5 @@
-import { buildLayout } from './geometry.js';
+import { buildLayout, doorLeaves, doorSwing, drawerFrontH } from './geometry.js';
+import { board, resolveMat } from './materials.js';
 
 export function advisories(p) {
   const { g, mods } = buildLayout(p);
@@ -17,9 +18,9 @@ export function advisories(p) {
       if (r.type === 'hanging' && r.h < 100)
         push('info', `المعلّقة فالوحدة ${n} ارتفاعها ${r.h} سم — قليل على المعاطف (الحد المريح 130 سم).`,
           `Penderie du module ${n} : ${r.h} cm — court pour manteaux (130 cm conseillé).`);
-      if (r.type === 'drawer' && r.h < 14)
-        push('info', `ارتفاع الدرج ${r.h} سم صغير: السكة تحتاج 12 سم على الأقل.`,
-          `Tiroir de ${r.h} cm : minimum 12 cm pour la glisse.`);
+      if (r.type === 'drawer' && drawerFrontH(r) < 12)
+        push('info', `كل درج فالوحدة ${n} غادي يبقى ${drawerFrontH(r)} سم: السكة تحتاج 12 سم على الأقل. قلّص العدد ولا زيد ارتفاع الرفّ.`,
+          `Façade de ${drawerFrontH(r)} cm dans le module ${n} : minimum 12 cm pour la glisse — réduire la quantité ou augmenter la hauteur.`);
     });
     if (m.w > 120)
       push('warn', `الوحدة ${n} عرضها ${m.w} سم: القاع (3mm) غادي يتقلّع. قسّمها بوحدتين.`,
@@ -35,6 +36,28 @@ export function advisories(p) {
         `Porte de ${Math.round(dw)} cm : butée dans la voisine, limiter à 50 cm.`);
       if (dh > 240) push('warn', `ارتفاع الباب ${Math.round(dh)} سم: 4 مفصلات على الأقل ولا قسّمو.`,
         `Porte de ${Math.round(dh)} cm : prévoir 4 charnières.`);
+      const doorMat = board(resolveMat(p, (p.modules || []).find((x) => x.id === m.id), 'door'));
+      if (doorMat.t < 16 && dh > 180)
+        push('warn', `باب ${doorMat.fr} سمك ${doorMat.t} mm على ارتفاع ${Math.round(dh)} سم: غادي يتعوّج. استعمل 18mm.`,
+          `Porte ${doorMat.fr} en ${doorMat.t} mm sur ${Math.round(dh)} cm : risque de voilage, passer en 18 mm.`);
+
+      const mod = (p.modules || []).find((x) => x.id === m.id) || {};
+      const th = Math.min(125, Math.max(0, Number(mod.open) || 0));
+      if (th < 1) return;
+      const leaves = doorLeaves(g, m);
+      const reach = Math.max(...leaves.map((lf) => doorSwing(lf, th).reach));
+      if (reach > 55)
+        push('info', `الباب مفتوح على ${Math.round(th)}° يحتاج ${Math.round(reach)} سم خلاص قدام الوحدة ${i + 1}.`,
+          `Porte ouverte à ${Math.round(th)}° : ${Math.round(reach)} cm de débattement devant la colonne ${i + 1}.`);
+      leaves.forEach((lf) => {
+        const sw = doorSwing(lf, th);
+        if (sw.fx < -0.5 || sw.fx > g.L + 0.5)
+          push('warn', `باب الوحدة ${i + 1} فالزاوية ${Math.round(th)}° خارج الدولاب (x=${Math.round(sw.fx)} سم) — غادي يصطدم بالجار ولا الحيط.`,
+            `Porte de la colonne ${i + 1} à ${Math.round(th)}° hors emprise (x = ${Math.round(sw.fx)} cm) : collision avec la colonne voisine.`);
+      });
+      if (th > 45 && leaves.some((lf, k) => k && lf.hingeLeft === leaves[k - 1].hingeLeft))
+        push('warn', `بابين مجاورين فالوحدة ${i + 1} مفصلتهم فنفس الجهة: فوق 45° كيقعوا فبعضيات. عكس جهة المفصلة.`,
+          `Deux portes adjacentes de la colonne ${i + 1} charnées du même côté : au-delà de 45° elles se heurtent.`);
     });
   }
   if (g.doorType === 'sliding' && g.P < 60)
@@ -50,6 +73,17 @@ export function advisories(p) {
   if (g.plinth > 0 && g.plinth < 8)
     push('info', `القاعدة ${g.plinth} سم منخفضة على الكفّة (10 سم مريح).`,
       `Socle de ${g.plinth} cm : bas pour le plinthe murale (10 cm conseillé).`);
+
+  const bodyMat = board(resolveMat(p, null, 'body'));
+  if (bodyMat.code.startsWith('AGG') && g.H > 250)
+    push('warn', `اللوح الحبيبات ما يمسكش المسامير مزيان على ${g.H} سم: فضّل ميلامين 18mm ولا استعمل مسامير خاصة.`,
+      `Le panneau aggloméré tient mal les tourillons au-delà de 250 cm : préférer un mélaminé 18 mm.`);
+  if (bodyMat.t < 18 && g.H > 220)
+    push('warn', `سماكة ${bodyMat.t} mm لارتفاع ${g.H} سم ضعيفة: الرفوف غادي تهبط.`,
+      `Épaisseur ${bodyMat.t} mm pour ${g.H} cm de haut : les plateaux fléchiront.`);
+  if (board(resolveMat(p, null, 'back')).t > 8)
+    push('info', `الظهر سميك (${board(resolveMat(p, null, 'back')).t} mm): غادي يبنج العلات. استعمل 3-5mm.`,
+      `Fond de ${board(resolveMat(p, null, 'back')).t} mm : rigide, l'assemblage en rainure devient difficile.`);
 
   const uniq = [];
   const seen = new Set();

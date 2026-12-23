@@ -1,4 +1,6 @@
-import { buildLayout } from './geometry.js';
+import { buildLayout, doorLeaves, doorSwing, drawerStack } from './geometry.js';
+import { board, resolveMat } from './materials.js';
+import { rowProps } from './props.js';
 
 const KX = -0.42;
 const KY = -0.26;
@@ -6,6 +8,7 @@ export const fmt = (n) => (Math.round(n * 10) / 10).toFixed(1).replace('.', ',')
 
 const pr = (x, y, z = 0) => [x + KX * z, -y + KY * z];
 const pts = (arr) => arr.map(([a, b]) => `${a.toFixed(2)},${b.toFixed(2)}`).join(' ');
+const rad = (d) => (d * Math.PI) / 180;
 
 const LINE = 'stroke="#1d1d1f" stroke-width="0.28" fill="none" stroke-linecap="round"';
 const THIN = 'stroke="#8a8a8e" stroke-width="0.16" fill="none"';
@@ -13,9 +16,8 @@ const DIM = 'stroke="#d0021b" stroke-width="0.2" fill="none"';
 const TXT = 'font-family="system-ui,sans-serif" font-size="3.8" fill="#1d1d1f"';
 const DTXT = 'font-family="system-ui,sans-serif" font-size="3.4" fill="#d0021b" font-weight="600"';
 const FACE = 'fill="#ffffff" stroke="#1d1d1f" stroke-width="0.28"';
-const SHELF = 'fill="#f2efe9" stroke="#1d1d1f" stroke-width="0.22"';
-let gid = 0;
 void LINE;
+let gid = 0;
 
 function svg(inner, vb, h) {
   return `<svg viewBox="${vb}" preserveAspectRatio="xMidYMid meet" style="width:100%;height:${h || 'auto'};display:block" direction="ltr">${inner}</svg>`;
@@ -37,6 +39,159 @@ function dimV(x, y0, y1, label, { side = 'left', off = 0 } = {}) {
     <text x="${xx - 1.2}" y="${mid}" text-anchor="middle" transform="rotate(-90 ${xx - 1.2} ${mid})" ${DTXT}>${label}</text>`;
 }
 
+function hex2rgb(c) {
+  const n = parseInt(String(c).slice(1), 16);
+  return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+}
+
+function mix(a, b, t) {
+  const x = hex2rgb(a);
+  const y = hex2rgb(b);
+  return '#' + x.map((v, i) => Math.round(v + (y[i] - v) * t).toString(16).padStart(2, '0')).join('');
+}
+
+const qualityOf = (opt) => (opt.quality === 'line' || opt.quality === 'real' || opt.quality === 'shaded' ? opt.quality : opt.shade ? 'shaded' : 'line');
+
+function skin(uid, key, opt) {
+  const q = qualityOf(opt);
+  const b = board(key);
+  const L = b.look;
+  const id = `${uid}-${key}`;
+  if (q === 'line') {
+    return { defs: '', front: '#ffffff', top: '#f7f6f3', side: '#eceae6', inner: '#fbfaf8', back: '#f2f1ee', ink: '#1d1d1f', sheen: 0, quality: q, key };
+  }
+  const light = mix(L.base, '#ffffff', 0.16);
+  const soft = mix(L.base, L.dark, 0.45);
+  const deep = mix(L.base, L.dark, 0.75);
+  const sideA = mix(L.dark, '#000000', 0.22);
+  const sideB = mix(L.dark, '#ffffff', 0.22);
+  let defs = `<linearGradient id="${id}F" x1="0" y1="0" x2="0.18" y2="1">
+      <stop offset="0" stop-color="${light}"/><stop offset="0.5" stop-color="${L.base}"/><stop offset="1" stop-color="${soft}"/></linearGradient>
+    <linearGradient id="${id}T" x1="0" y1="0" x2="0.7" y2="1">
+      <stop offset="0" stop-color="${mix(L.base, '#ffffff', 0.22)}"/><stop offset="1" stop-color="${mix(L.base, L.dark, 0.4)}"/></linearGradient>
+    <linearGradient id="${id}S" x1="0" y1="0" x2="1" y2="0.3">
+      <stop offset="0" stop-color="${sideA}"/><stop offset="1" stop-color="${sideB}"/></linearGradient>
+    <linearGradient id="${id}I" x1="0" y1="0" x2="0.25" y2="1">
+      <stop offset="0" stop-color="${mix(L.base, '#000000', 0.42)}"/><stop offset="0.45" stop-color="${deep}"/><stop offset="1" stop-color="${soft}"/></linearGradient>`;
+  let paint = { front: `url(#${id}F)`, top: `url(#${id}T)`, side: `url(#${id}S)`, inner: `url(#${id}I)` };
+  if (q === 'real' && L.kind !== 'solid') {
+    const [r, gg, bl] = hex2rgb(L.vein || L.dark).map((v) => (v / 255).toFixed(3));
+    defs += `<filter id="${id}N" x="-2%" y="-2%" width="104%" height="104%" color-interpolation-filters="sRGB">
+        <feTurbulence type="fractalNoise" baseFrequency="${L.freq}" numOctaves="${L.oct}" seed="${L.seed}" result="n"/>
+        <feColorMatrix in="n" type="matrix" values="0 0 0 0 ${r} 0 0 0 0 ${gg} 0 0 0 0 ${bl} 0.9 0.6 0.4 0 -0.62"/></filter>`;
+    const tile = (tr, grad, pat) => `<pattern id="${id}${pat}" width="130" height="130" patternUnits="userSpaceOnUse" patternTransform="${tr}">
+        <rect width="130" height="130" fill="url(#${id}${grad})"/><rect width="130" height="130" filter="url(#${id}N)" opacity="${L.kind === 'stone' ? 0.75 : 0.5}"/></pattern>`;
+    defs += tile('rotate(90)', 'F', 'pf') + tile('rotate(4)', 'T', 'pt') + tile('rotate(83) skewY(-14)', 'S', 'ps');
+    paint = { front: `url(#${id}pf)`, top: `url(#${id}pt)`, side: `url(#${id}ps)`, inner: `url(#${id}I)` };
+  }
+  return { defs, ...paint, back: mix(L.base, '#000000', q === 'real' ? 0.3 : 0.14), ink: q === 'real' ? mix(L.dark, '#000000', 0.5) : '#1d1d1f', sheen: L.sheen || 0, quality: q, key };
+}
+
+function groundDefs(uid) {
+  return `<radialGradient id="${uid}gs" cx="0.5" cy="0.5" r="0.5">
+      <stop offset="0" stop-color="#000000" stop-opacity="0.3"/><stop offset="1" stop-color="#000000" stop-opacity="0"/></radialGradient>
+    <linearGradient id="${uid}ao" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#000000" stop-opacity="0.42"/><stop offset="0.55" stop-color="#000000" stop-opacity="0.06"/><stop offset="1" stop-color="#000000" stop-opacity="0"/></linearGradient>
+    <linearGradient id="${uid}sh" x1="0" y1="0" x2="0.6" y2="1">
+      <stop offset="0" stop-color="#ffffff" stop-opacity="0.55"/><stop offset="1" stop-color="#ffffff" stop-opacity="0"/></linearGradient>`;
+}
+
+const openOf = (m) => Math.min(125, Math.max(0, Number(m.open) || 0));
+
+function propFace(list, z) {
+  if (!list.length) return '';
+  let s = '';
+  list.forEach((it) => {
+    const tone = it.tone || '#8a8a8e';
+    const dark = mix(tone, '#000000', 0.28);
+    const light = mix(tone, '#ffffff', 0.25);
+    if (it.kind === 'shirt' || it.kind === 'dress' || it.kind === 'trouser') {
+      const w = it.wid / 2;
+      const top = it.y - 3;
+      const bot = it.y - 3 - it.len;
+      const hook = pr(it.x, it.y, z);
+      s += `<path d="M${hook[0]} ${hook[1]}c0,-1.6 2.6,-1.8 2.6,0.5" stroke="#6b6b70" stroke-width="0.5" fill="none"/>`;
+      if (it.kind === 'trouser') {
+        const wL = pr(it.x - w, top, z);
+        const wR = pr(it.x + w, top, z);
+        const cL = pr(it.x - w * 0.95, bot, z);
+        const cM = pr(it.x - w * 0.12, bot + it.len * 0.16, z);
+        const cM2 = pr(it.x + w * 0.12, bot + it.len * 0.16, z);
+        const cR = pr(it.x + w * 0.95, bot, z);
+        s += `<polygon points="${pts([wL, wR, cR, cM2, cM, cL])}" fill="${tone}" stroke="${dark}" stroke-width="0.22"/>`;
+        s += `<path d="M${wL[0]} ${wL[1]}L${wR[0]} ${wR[1]}" stroke="${light}" stroke-width="0.7"/>`;
+      } else {
+        const flare = it.kind === 'dress' ? 1.45 : 1.05;
+        const a = pr(it.x - w, top, z);
+        const b = pr(it.x + w, top, z);
+        const c = pr(it.x + w * flare, bot, z);
+        const d = pr(it.x - w * flare, bot, z);
+        const sl = pr(it.x - w * 1.2, top + 1.2, z);
+        const sr = pr(it.x + w * 1.2, top + 1.2, z);
+        const sl2 = pr(it.x - w * 0.86, top - it.len * 0.3, z);
+        const sr2 = pr(it.x + w * 0.86, top - it.len * 0.3, z);
+        s += `<polygon points="${pts([a, sl, sl2])}" fill="${light}" stroke="${dark}" stroke-width="0.18"/>`;
+        s += `<polygon points="${pts([b, sr2, sr])}" fill="${mix(tone, '#000000', 0.18)}" stroke="${dark}" stroke-width="0.18"/>`;
+        s += `<polygon points="${pts([a, b, c, d])}" fill="${tone}" stroke="${dark}" stroke-width="0.22"/>`;
+        s += `<path d="M${a[0]} ${a[1]}L${b[0]} ${b[1]}" stroke="${light}" stroke-width="0.5"/>`;
+      }
+    } else if (it.kind === 'stack') {
+      const lw = it.wid;
+      for (let k = 0; k < it.layers; k++) {
+        const y0 = it.y + k * 5.2;
+        const t2 = k % 2 ? it.tone2 || tone : tone;
+        const a = pr(it.x - lw / 2, y0, z);
+        const b2 = pr(it.x + lw / 2, y0, z);
+        const c = pr(it.x + lw / 2, y0 + 4.6, z);
+        const d = pr(it.x - lw / 2, y0 + 4.6, z);
+        s += `<polygon points="${pts([a, b2, c, d])}" fill="${t2}" stroke="${mix(t2, '#000000', 0.25)}" stroke-width="0.2"/>`;
+        s += `<polygon points="${pts([pr(it.x - lw / 2, y0 + 4.6, z), pr(it.x - lw / 2, y0 + 4.6, z - 7), pr(it.x + lw / 2, y0 + 4.6, z - 7), c])}" fill="${mix(t2, '#000000', 0.2)}" stroke="none" opacity="0.55"/>`;
+        s += `<path d="M${a[0] + 1} ${((a[1] + d[1]) / 2).toFixed(2)}h${(lw - 2).toFixed(2)}" stroke="${mix(t2, '#ffffff', 0.4)}" stroke-width="0.3"/>`;
+      }
+    } else if (it.kind === 'box' || it.kind === 'basket') {
+      const w = it.wid / 2;
+      const h = it.hei || it.wid * 0.62;
+      const f = [pr(it.x - w, it.y, z), pr(it.x + w, it.y, z), pr(it.x + w, it.y + h, z), pr(it.x - w, it.y + h, z)];
+      const bk = [pr(it.x - w, it.y, z - 9), pr(it.x + w, it.y, z - 9), pr(it.x + w, it.y + h, z - 9), pr(it.x - w, it.y + h, z - 9)];
+      s += `<polygon points="${pts([f[3], f[2], bk[2], bk[3]])}" fill="${dark}" stroke="none" opacity="0.85"/>`;
+      s += `<polygon points="${pts([f[1], f[2], bk[2], bk[1]])}" fill="${mix(tone, '#000000', 0.35)}" stroke="none" opacity="0.9"/>`;
+      s += `<polygon points="${pts(f)}" fill="${tone}" stroke="${dark}" stroke-width="0.24"/>`;
+      if (it.lid) s += `<polygon points="${pts([pr(it.x - w, it.y + h, z), pr(it.x + w, it.y + h, z), pr(it.x + w, it.y + h + 1.6, z + 1), pr(it.x - w, it.y + h + 1.6, z + 1)])}" fill="${light}" stroke="${dark}" stroke-width="0.18"/>`;
+      if (it.kind === 'basket') s += `<path d="${[0.28, 0.52, 0.76].map((k) => `M${f[0][0]} ${(f[0][1] + (f[3][1] - f[0][1]) * k).toFixed(2)}L${f[1][0]} ${(f[1][1] + (f[2][1] - f[1][1]) * k).toFixed(2)}`).join('')}" stroke="${mix(tone, '#000000', 0.35)}" stroke-width="0.3"/>`;
+    } else if (it.kind === 'roll') {
+      const w = it.wid / 2;
+      const h = it.hei || it.wid * 0.5;
+      const f = [pr(it.x - w, it.y + h, z), pr(it.x + w, it.y + h, z), pr(it.x + w, it.y, z), pr(it.x - w, it.y, z)];
+      const cap = [(f[1][0] + f[2][0]) / 2, (f[1][1] + f[2][1]) / 2];
+      s += `<polygon points="${pts(f)}" fill="${tone}" stroke="${dark}" stroke-width="0.24"/>`;
+      s += `<ellipse cx="${cap[0].toFixed(2)}" cy="${cap[1].toFixed(2)}" rx="${(h * 0.26).toFixed(2)}" ry="${(h / 2).toFixed(2)}" fill="${light}" stroke="${dark}" stroke-width="0.2"/>`;
+      s += `<ellipse cx="${cap[0].toFixed(2)}" cy="${cap[1].toFixed(2)}" rx="${(h * 0.12).toFixed(2)}" ry="${(h / 6).toFixed(2)}" fill="none" stroke="${dark}" stroke-width="0.18"/>`;
+      s += `<path d="M${f[0][0]} ${((f[0][1] + f[3][1]) / 2).toFixed(2)}L${cap[0]} ${cap[1]}" stroke="${mix(tone, '#000000', 0.22)}" stroke-width="0.22" fill="none"/>`;
+    } else if (it.kind === 'shoe') {
+      const w = it.wid / 2;
+      for (const off of [-w * 0.52, w * 0.52]) {
+        const a = pr(it.x + off - w * 0.42, it.y, z);
+        const b2 = pr(it.x + off + w * 0.42, it.y, z);
+        const c = pr(it.x + off + w * 0.3, it.y + 4.4, z);
+        const d = pr(it.x + off - w * 0.2, it.y + 3.2, z);
+        s += `<polygon points="${pts([a, b2, c, d])}" fill="${tone}" stroke="${dark}" stroke-width="0.2"/>`;
+      }
+    }
+  });
+  return s;
+}
+
+export function propsFor(p, g, m, opt) {
+  if (!opt.contents) return [];
+  const out = [];
+  const src = (p.modules.find((x) => x.id === m.id) || {}).rows || [];
+  m.rows.forEach((r) => {
+    const raw = src.find((x) => x.id === r.id) || {};
+    rowProps(g, m, r, { seed: opt.seed || p.meta?.ref || 'dlo', fill: r.fill == null ? raw.fill : r.fill }).forEach((it) => out.push(it));
+  });
+  return out;
+}
+
 export function axo(p, opt = {}) {
   const { g, mods } = buildLayout(p);
   const showDoors = opt.doors && g.doorType !== 'none';
@@ -44,87 +199,131 @@ export function axo(p, opt = {}) {
   const zRoof = P * 0.55;
   const zOut = P + 20;
   const uid = 'g' + ++gid;
-  const sh = opt.shade
-    ? {
-        front: `url(#${uid}f)`,
-        top: `url(#${uid}t)`,
-        side: `url(#${uid}s)`,
-        inner: `url(#${uid}i)`,
-        defs: `<linearGradient id="${uid}f" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#e3c9a0"/><stop offset="1" stop-color="#cfae7f"/></linearGradient>
-          <linearGradient id="${uid}t" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#f2e0bd"/><stop offset="1" stop-color="#e0c69b"/></linearGradient>
-          <linearGradient id="${uid}s" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#b28c5b"/><stop offset="1" stop-color="#c9a878"/></linearGradient>
-          <linearGradient id="${uid}i" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fbf7ef"/><stop offset="1" stop-color="#efe6d6"/></linearGradient>`,
-      }
-    : { front: '#ffffff', top: '#f2efe9', side: '#e9e6e0', inner: '#fbfaf8', defs: '' };
+  const bodyKey = resolveMat(p, null, 'body');
+  const backKey = resolveMat(p, null, 'back');
+  const bs = skin(uid, bodyKey, opt);
+  const ds = skin(uid, resolveMat(p, null, 'door'), opt);
+  const bk = skin(uid, backKey, opt);
+  const q = qualityOf(opt);
   let s = '';
 
   const box = (x0, x1, y0, y1) => {
     const f = [pr(x0, y1), pr(x1, y1), pr(x1, y0), pr(x0, y0)];
     const b = [pr(x0, y1, P), pr(x1, y1, P), pr(x1, y0, P), pr(x0, y0, P)];
     return (
-      `<polygon points="${pts(b)}" fill="${sh.inner}" stroke="#c9c9cd" stroke-width="0.18"/>` +
-      `<polygon points="${pts([f[0], f[1], b[1], b[0]])}" fill="${sh.top}" stroke="#1d1d1f" stroke-width="0.22"/>` +
-      `<polygon points="${pts([f[0], f[3], b[3], b[0]])}" fill="${sh.side}" stroke="#1d1d1f" stroke-width="0.2"/>` +
-      `<polygon points="${pts(f)}" fill="${sh.front}" stroke="#1d1d1f" stroke-width="0.28"/>`
+      `<polygon points="${pts(b)}" fill="${bk.inner}" stroke="${bs.ink}" stroke-width="0.16"/>` +
+      `<polygon points="${pts([f[0], f[1], b[1], b[0]])}" fill="${bs.top}" stroke="${bs.ink}" stroke-width="0.22"/>` +
+      `<polygon points="${pts([f[0], f[3], b[3], b[0]])}" fill="${bs.side}" stroke="${bs.ink}" stroke-width="0.2"/>` +
+      `<polygon points="${pts(f)}" fill="${bs.front}" stroke="${bs.ink}" stroke-width="0.28"/>`
     );
   };
+
+  if (q === 'real') {
+    const a = pr(g.L * 0.5, 0, P * 0.35);
+    s += `<ellipse cx="${a[0]}" cy="${a[1] + 2}" rx="${g.L * 0.62}" ry="${P * 0.28}" fill="url(#${uid}gs)"/>`;
+  }
 
   s += box(0, g.L, g.plinth, g.H);
   if (opt.base && g.plinth > 0) {
     const z0 = 5;
-    s += `<polygon points="${pts([pr(0, g.plinth, z0), pr(g.L, g.plinth, z0), pr(g.L, 0, z0), pr(0, 0, z0)])}" fill="${sh.side}" stroke="#1d1d1f" stroke-width="0.22"/>`;
-    s += `<polygon points="${pts([pr(0, g.plinth, z0), pr(0, g.plinth, P), pr(0, 0, P), pr(0, 0, z0)])}" fill="${sh.side}" stroke="#1d1d1f" stroke-width="0.2"/>`;
+    s += `<polygon points="${pts([pr(0, g.plinth, z0), pr(g.L, g.plinth, z0), pr(g.L, 0, z0), pr(0, 0, z0)])}" fill="${bs.side}" stroke="${bs.ink}" stroke-width="0.22"/>`;
+    s += `<polygon points="${pts([pr(0, g.plinth, z0), pr(0, g.plinth, P), pr(0, 0, P), pr(0, 0, z0)])}" fill="${bs.side}" stroke="${bs.ink}" stroke-width="0.2"/>`;
   }
 
   mods.forEach((m) => {
-    s += `<polygon points="${pts([pr(m.x1, g.H), pr(m.x1 + g.panel, g.H), pr(m.x1 + g.panel, g.plinth), pr(m.x1, g.plinth)])}" fill="${sh.side}" stroke="#1d1d1f" stroke-width="0.2"/>`;
+    const ms = skin(uid, resolveMat(p, p.modules.find((x) => x.id === m.id), 'body'), opt);
+    s += `<polygon points="${pts([pr(m.x1, g.H), pr(m.x1 + g.panel, g.H), pr(m.x1 + g.panel, g.plinth), pr(m.x1, g.plinth)])}" fill="${ms.side}" stroke="${ms.ink}" stroke-width="0.2"/>`;
   });
 
   mods.forEach((m) => {
+    const mod = p.modules.find((x) => x.id === m.id) || {};
+    const doorMat = resolveMat(p, mod, 'door');
+    const ms = skin(uid, doorMat, opt);
+    const open = openOf(mod);
+    const revealed = !showDoors || open > 1;
+    if (revealed) {
+      const yTop = m.rows.length ? m.rows[0].y1 : g.H - g.panel;
+      const yBot = m.rows.length ? m.rows[m.rows.length - 1].y0 : g.plinth;
+      s += `<polygon points="${pts([pr(m.x0, yTop, P), pr(m.x1, yTop, P), pr(m.x1, yBot, P), pr(m.x0, yBot, P)])}" fill="${bk.inner}" stroke="${bs.ink}" stroke-width="0.16"/>`;
+    }
     m.rows.forEach((r, i) => {
       if (i === 0) return;
       const t = g.panel;
-      s += `<polygon points="${pts([pr(m.x0, r.y1), pr(m.x1, r.y1), pr(m.x1, r.y1 - t, P), pr(m.x0, r.y1 - t, P)])}" fill="${sh.top}" stroke="#1d1d1f" stroke-width="0.22"/>`;
+      s += `<polygon points="${pts([pr(m.x0, r.y1), pr(m.x1, r.y1), pr(m.x1, r.y1 - t, P), pr(m.x0, r.y1 - t, P)])}" fill="${ms.top}" stroke="${ms.ink}" stroke-width="0.22"/>`;
     });
+    if (revealed && opt.contents) s += propFace(propsFor(p, g, m, opt), P - 9);
     m.rows.forEach((r) => {
       if (r.type === 'hanging') {
         const zy = r.y1 - 12;
         const a = pr(m.x0 + 4, zy, P - 8);
         const b = pr(m.x1 - 4, zy, P - 8);
-        s += `<path d="M${a[0]} ${a[1]}L${b[0]} ${b[1]}" stroke="#1d1d1f" stroke-width="0.5" fill="none"/>`;
-        for (let k = 0; k < 7; k++) {
-          const f = k / 6;
-          const cx = a[0] + (b[0] - a[0]) * f;
-          const cy = a[1] + (b[1] - a[1]) * f;
-          s += `<path d="M${cx} ${cy}c-1.2 1.6 1.2 2.4 0 4.4" ${THIN}/>`;
+        s += `<path d="M${a[0]} ${a[1]}L${b[0]} ${b[1]}" stroke="${ms.ink}" stroke-width="0.5" fill="none"/>`;
+        if (!opt.contents) {
+          for (let k = 0; k < 7; k++) {
+            const f = k / 6;
+            const cx = a[0] + (b[0] - a[0]) * f;
+            const cy = a[1] + (b[1] - a[1]) * f;
+            s += `<path d="M${cx} ${cy}c-1.2 1.6 1.2 2.4 0 4.4" ${THIN}/>`;
+          }
         }
       }
       if (r.type === 'drawer') {
-        const q = r.qty || 1;
-        for (let k = 0; k < q; k++) {
-          const yTop = r.y1 - k * (r.h + g.panel);
-          const yBot = yTop - r.h;
-          s += `<polygon points="${pts([pr(m.x0 + 1, yTop), pr(m.x1 - 1, yTop), pr(m.x1 - 1, yBot), pr(m.x0 + 1, yBot)])}" fill="${sh.inner}" stroke="#1d1d1f" stroke-width="0.22"/>`;
-          s += `<path d="M${pr(m.x0 + m.w * 0.35, yBot + r.h * 0.55)[0]} ${pr(m.x0 + m.w * 0.35, yBot + r.h * 0.55)[1]}h${m.w * 0.3}" stroke="#1d1d1f" stroke-width="0.4"/>`;
-        }
+        drawerStack(r).forEach((f) => {
+          s += `<polygon points="${pts([pr(m.x0 + 1, f.y1), pr(m.x1 - 1, f.y1), pr(m.x1 - 1, f.y0), pr(m.x0 + 1, f.y0)])}" fill="${ms.inner}" stroke="${ms.ink}" stroke-width="0.22"/>`;
+          const hy = pr(m.x0 + m.w * 0.35, f.y0 + f.h * 0.55);
+          s += `<path d="M${hy[0]} ${hy[1]}h${m.w * 0.3}" stroke="${ms.ink}" stroke-width="0.4"/>`;
+        });
       }
       if (r.type === 'shoe') {
         const y = r.y0 + 2;
-        s += `<polygon points="${pts([pr(m.x0, y), pr(m.x1, y), pr(m.x1, y + 3, P * 0.5), pr(m.x0, y + 3, P * 0.5)])}" fill="${sh.top}" stroke="#1d1d1f" stroke-width="0.22"/>`;
+        s += `<polygon points="${pts([pr(m.x0, y), pr(m.x1, y), pr(m.x1, y + 3, P * 0.5), pr(m.x0, y + 3, P * 0.5)])}" fill="${ms.top}" stroke="${ms.ink}" stroke-width="0.22"/>`;
+      }
+      if (revealed && q === 'real') {
+        s += `<polygon points="${pts([pr(m.x0, r.y1), pr(m.x1, r.y1), pr(m.x1, r.y0), pr(m.x0, r.y0)])}" fill="url(#${uid}ao)" opacity="${opt.contents ? 0.5 : 0.8}"/>`;
       }
     });
+    if (revealed && !showDoors && opt.labels) {
+      m.rows.forEach((r) => {
+        const [cx, cy] = pr(m.x0 + m.w / 2, (r.y0 + r.y1) / 2, 0);
+        const lab = { shelf: 'رفّ · plateau', hanging: 'معلّقة · penderie', drawer: 'درج · tiroir', shoe: 'أحذية · casier', reserve: 'فوقاني · réserve' }[r.type];
+        if (lab) s += `<text x="${cx}" y="${cy}" text-anchor="middle" ${TXT}>${lab}</text>`;
+      });
+    }
   });
 
   if (showDoors) {
     mods.forEach((m) => {
-      const n = Math.max(1, m.doors || 1);
-      const dw = (m.outerW + 6 - 3 * (n - 1)) / n;
-      for (let k = 0; k < n; k++) {
-        const x0 = m.x0 - g.panel / 2 - 3 + k * (dw + 3);
-        const x1 = x0 + dw;
-        s += `<polygon points="${pts([pr(x0, g.H + 3), pr(x1, g.H + 3), pr(x1, g.plinth), pr(x0, g.plinth)])}" fill="${sh.front}" stroke="#1d1d1f" stroke-width="0.3"/>`;
-        s += `<path d="M${pr(x1 - 3, g.H * 0.55)[0]} ${pr(x1 - 3, g.H * 0.55)[1]}v6" stroke="#1d1d1f" stroke-width="0.6"/>`;
-      }
+      const mod = p.modules.find((x) => x.id === m.id) || {};
+      const ms = skin(uid, resolveMat(p, mod, 'door'), opt);
+      const th = openOf(mod);
+      doorLeaves(g, m).forEach((lf) => {
+        const yTop = g.H + 3;
+        const yBot = g.plinth;
+        if (th < 1) {
+          s += `<polygon points="${pts([pr(lf.x0, yTop), pr(lf.x1, yTop), pr(lf.x1, yBot), pr(lf.x0, yBot)])}" fill="${ms.front}" stroke="${ms.ink}" stroke-width="0.3"/>`;
+          if (ms.sheen > 0.5) s += `<polygon points="${pts([pr(lf.x0 + 1, yTop), pr(lf.x0 + lf.dw * 0.34, yTop), pr(lf.x0 + lf.dw * 0.18, yBot), pr(lf.x0 + 1, yBot)])}" fill="url(#${uid}sh)" opacity="0.45"/>`;
+          const hx = lf.hingeLeft ? lf.x1 - 3 : lf.x0 + 3;
+          const hp = pr(hx, yBot + (yTop - yBot) * 0.45);
+          s += `<path d="M${hp[0]} ${hp[1]}v6" stroke="${ms.ink}" stroke-width="0.6"/>`;
+        } else {
+          const sw = doorSwing(lf, th);
+          const t = board(resolveMat(p, mod, 'door')).t;
+          const zOut = -2;
+          const zIn = zOut - t * 0.3;
+          const A = pr(lf.hx, yTop, zOut);
+          const B = pr(sw.fx, yTop, sw.fz + zOut);
+          const C = pr(sw.fx, yBot, sw.fz + zOut);
+          const D = pr(lf.hx, yBot, zOut);
+          const A2 = pr(lf.hx, yTop, zIn);
+          const B2 = pr(sw.fx, yTop, sw.fz + zIn);
+          if (Math.abs(sw.fx - lf.hx) > 2) s += `<polygon points="${pts([A2, B2, B, A])}" fill="${ms.top}" stroke="${ms.ink}" stroke-width="0.18"/>`;
+          s += `<polygon points="${pts([A, B, C, D])}" fill="${th < 90 ? ms.front : ms.side}" stroke="${ms.ink}" stroke-width="0.3"/>`;
+          s += `<path d="M${B[0]} ${B[1]}L${C[0]} ${C[1]}" stroke="${ms.ink}" stroke-width="0.8"/>`;
+          const hy = yBot + (yTop - yBot) * 0.45;
+          const hp = pr(lf.hx + (sw.fx - lf.hx) * 0.86, hy, zOut + sw.fz * 0.86);
+          s += `<path d="M${hp[0]} ${hp[1]}v5" stroke="${ms.ink}" stroke-width="0.7"/>`;
+        }
+      });
     });
   } else if (opt.labels) {
     mods.forEach((m) =>
@@ -178,73 +377,148 @@ export function axo(p, opt = {}) {
 
   const xs = [pr(0, 0)[0], pr(g.L, 0)[0], pr(0, g.H)[0], pr(g.L + KX * P, g.H)[0], pr(0, g.H, zOut)[0]];
   const ys = [pr(0, 0)[1], pr(0, g.H)[1], pr(0, 0, P)[1], pr(0, g.H, zOut)[1]];
-  const minX = Math.min(...xs) - 12;
-  const maxX = Math.max(...xs) + 10;
-  const minY = Math.min(...ys) - 9;
-  const maxY = Math.max(...ys) + 10;
-  return svg(`<defs>${sh.defs}</defs>${s}`, `${minX} ${minY} ${maxX - minX} ${maxY - minY}`);
+  let minX = Math.min(...xs) - 12;
+  let maxX = Math.max(...xs) + 10;
+  let minY = Math.min(...ys) - 9;
+  let maxY = Math.max(...ys) + 10;
+  if (showDoors) {
+    mods.forEach((m) => {
+      const th = openOf(p.modules.find((x) => x.id === m.id) || {});
+      if (th < 1) return;
+      doorLeaves(g, m).forEach((lf) => {
+        const sw = doorSwing(lf, th);
+        [pr(lf.hx, g.H + 3, sw.fz), pr(sw.fx, g.H + 3, sw.fz), pr(sw.fx, g.plinth, sw.fz), pr(lf.hx, g.plinth, sw.fz)].forEach(([u, v]) => {
+          minX = Math.min(minX, u - 2);
+          maxX = Math.max(maxX, u + 2);
+          minY = Math.min(minY, v - 2);
+          maxY = Math.max(maxY, v + 2);
+        });
+      });
+    });
+  }
+  const defs = `<defs>${bs.defs}${ds.defs}${bk.defs}${q === 'real' ? groundDefs(uid) : ''}</defs>`;
+  return svg(`${defs}${s}`, `${minX} ${minY} ${maxX - minX} ${maxY - minY}`);
+}
+
+function interiorFront(p, g, m, opt, uid, ms) {
+  let s = '';
+  m.rows.forEach((r, i) => {
+    if (i) s += `<rect x="${m.x0}" y="${-r.y1}" width="${m.w}" height="${g.panel}" fill="${ms.top}" stroke="${ms.ink}" stroke-width="0.2"/>`;
+    if (r.type === 'hanging') {
+      s += `<path d="M${m.x0 + 6} ${-(r.y1 - 12)}H${m.x1 - 6}" stroke="${ms.ink}" stroke-width="0.7"/>`;
+      if (!opt.contents) {
+        const n = Math.max(4, Math.round(m.w / 9));
+        for (let k = 0; k < n; k++) {
+          const x = m.x0 + 8 + (k * (m.w - 16)) / (n - 1);
+          s += `<path d="M${x} ${-(r.y1 - 12)}c-2 3 2 4 0 9" ${THIN}/>`;
+        }
+      }
+    }
+    if (r.type === 'drawer') {
+      drawerStack(r).forEach((f) => {
+        s += `<rect x="${m.x0 + 1}" y="${-f.y1}" width="${m.w - 2}" height="${f.h}" fill="${ms.inner}" stroke="${ms.ink}" stroke-width="0.24"/>`;
+        s += `<path d="M${m.x0 + m.w * 0.4} ${-(f.y0 + f.h / 2)}h${m.w * 0.2}" stroke="${ms.ink}" stroke-width="0.6"/>`;
+      });
+    }
+    if (r.type === 'shoe') {
+      const n = Math.max(3, Math.round(m.w / 22));
+      for (let k = 0; k < n; k++) {
+        const x = m.x0 + 4 + (k * (m.w - 8)) / n;
+        s += `<path d="M${x} ${-(r.y0 + 2)}h${(m.w - 8) / n - 2}" stroke="${ms.ink}" stroke-width="0.4"/>`;
+      }
+    }
+    if (opt.labels && !opt.doors) {
+      const lab = { shelf: 'رفّ', hanging: 'معلّقة', drawer: 'درج', shoe: 'أحذية', reserve: 'فوقاني' }[r.type];
+      s += `<text x="${m.x0 + m.w / 2}" y="${-(r.y0 + r.y1) / 2}" text-anchor="middle" ${TXT}>${lab}</text>`;
+    }
+  });
+  if (opt.contents) s += propsFront(propsFor(p, g, m, opt));
+  return s;
+}
+
+function propsFront(list) {
+  let s = '';
+  list.forEach((it) => {
+    const tone = it.tone || '#8a8a8e';
+    const dark = mix(tone, '#000000', 0.3);
+    const light = mix(tone, '#ffffff', 0.22);
+    if (it.kind === 'shirt' || it.kind === 'dress' || it.kind === 'trouser') {
+      const w = it.wid / 2;
+      const top = it.y - 3;
+      const bot = it.y - 3 - it.len;
+      s += `<path d="M${it.x} ${-it.y}v-2.6" stroke="#6b6b70" stroke-width="0.5" fill="none"/>`;
+      if (it.kind === 'trouser') {
+        s += `<polygon points="${pts([[it.x - w, -top], [it.x + w, -top], [it.x + w * 0.95, -bot], [it.x + w * 0.12, -(bot + it.len * 0.16)], [it.x - w * 0.12, -(bot + it.len * 0.16)], [it.x - w * 0.95, -bot]])}" fill="${tone}" stroke="${dark}" stroke-width="0.22"/>`;
+        return;
+      }
+      const flare = it.kind === 'dress' ? 1.45 : 1.05;
+      s += `<polygon points="${pts([[it.x - w * 1.2, -(top + 1)], [it.x - w * 0.86, -(top - it.len * 0.3)], [it.x - w * 0.86, -top]])}" fill="${light}" stroke="${dark}" stroke-width="0.18"/>`;
+      s += `<polygon points="${pts([[it.x + w * 1.2, -(top + 1)], [it.x + w * 0.86, -(top - it.len * 0.3)], [it.x + w * 0.86, -top]])}" fill="${mix(tone, '#000000', 0.18)}" stroke="${dark}" stroke-width="0.18"/>`;
+      s += `<polygon points="${pts([[it.x - w, -top], [it.x + w, -top], [it.x + w * flare, -bot], [it.x - w * flare, -bot]])}" fill="${tone}" stroke="${dark}" stroke-width="0.22"/>`;
+    } else if (it.kind === 'stack') {
+      for (let k = 0; k < it.layers; k++) {
+        const t2 = k % 2 ? it.tone2 || tone : tone;
+        s += `<rect x="${it.x - it.wid / 2}" y="${-(it.y + k * 5.2 + 4.6)}" width="${it.wid}" height="4.6" fill="${t2}" stroke="${mix(t2, '#000000', 0.25)}" stroke-width="0.2"/>`;
+      }
+    } else if (it.kind === 'box' || it.kind === 'basket') {
+      const h = it.hei || it.wid * 0.62;
+      s += `<rect x="${it.x - it.wid / 2}" y="${-(it.y + h)}" width="${it.wid}" height="${h}" fill="${tone}" stroke="${dark}" stroke-width="0.24" rx="0.6"/>`;
+      if (it.lid) s += `<rect x="${it.x - it.wid / 2}" y="${-(it.y + h + 1.6)}" width="${it.wid}" height="1.6" fill="${light}" stroke="${dark}" stroke-width="0.18"/>`;
+    } else if (it.kind === 'roll') {
+      const h = it.hei || it.wid * 0.6;
+      s += `<ellipse cx="${it.x}" cy="${-(it.y + h / 2)}" rx="${it.wid / 2}" ry="${h / 2}" fill="${tone}" stroke="${dark}" stroke-width="0.24"/>`;
+    } else if (it.kind === 'shoe') {
+      const w = it.wid / 2;
+      for (const off of [-w * 0.5, w * 0.5]) {
+        s += `<polygon points="${pts([[it.x + off - w * 0.4, -it.y], [it.x + off + w * 0.4, -it.y], [it.x + off + w * 0.3, -(it.y + 4.2)], [it.x + off - w * 0.22, -(it.y + 3)]])}" fill="${tone}" stroke="${dark}" stroke-width="0.2"/>`;
+      }
+    }
+  });
+  return s;
 }
 
 export function front(p, opt = {}) {
   const { g, mods } = buildLayout(p);
   const withDoors = opt.doors && g.doorType !== 'none';
+  const uid = 'g' + ++gid;
+  const bs = skin(uid, resolveMat(p, null, 'body'), opt);
+  const bk = skin(uid, resolveMat(p, null, 'back'), opt);
   let s = '';
   const X = (x) => x;
   const Y = (y) => -y;
 
-  s += `<rect x="${X(0)}" y="${Y(g.H)}" width="${g.L}" height="${g.H - g.plinth}" ${FACE}/>`;
-  if (g.plinth > 0) s += `<rect x="${X(0)}" y="${Y(g.plinth)}" width="${g.L}" height="${g.plinth}" fill="#e9e6e0" stroke="#1d1d1f" stroke-width="0.22"/>`;
-  s += `<rect x="${X(0)}" y="${Y(g.H)}" width="${g.L}" height="${g.panel}" fill="#dcd8d2" stroke="#1d1d1f" stroke-width="0.2"/>`;
-  s += `<rect x="${X(0)}" y="${Y(g.plinth + g.panel)}" width="${g.L}" height="${g.panel}" fill="#dcd8d2" stroke="#1d1d1f" stroke-width="0.2"/>`;
+  s += `<rect x="${X(0)}" y="${Y(g.H)}" width="${g.L}" height="${g.H - g.plinth}" fill="${bk.inner}" stroke="${bs.ink}" stroke-width="0.28"/>`;
+  if (g.plinth > 0) s += `<rect x="${X(0)}" y="${Y(g.plinth)}" width="${g.L}" height="${g.plinth}" fill="${bs.side}" stroke="${bs.ink}" stroke-width="0.22"/>`;
+  s += `<rect x="${X(0)}" y="${Y(g.H)}" width="${g.L}" height="${g.panel}" fill="${bs.top}" stroke="${bs.ink}" stroke-width="0.2"/>`;
+  s += `<rect x="${X(0)}" y="${Y(g.plinth + g.panel)}" width="${g.L}" height="${g.panel}" fill="${bs.top}" stroke="${bs.ink}" stroke-width="0.2"/>`;
   mods.forEach((m) => {
-    s += `<rect x="${X(m.x1)}" y="${Y(g.H)}" width="${g.panel}" height="${g.H - g.plinth}" fill="#dcd8d2" stroke="#1d1d1f" stroke-width="0.2"/>`;
+    s += `<rect x="${X(m.x1)}" y="${Y(g.H)}" width="${g.panel}" height="${g.H - g.plinth}" fill="${bs.side}" stroke="${bs.ink}" stroke-width="0.2"/>`;
   });
 
-  if (withDoors) {
-    mods.forEach((m) => {
-      const n = Math.max(1, m.doors || 1);
-      const dw = (m.outerW + 6 - 3 * (n - 1)) / n;
-      for (let k = 0; k < n; k++) {
-        const x0 = m.x0 - g.panel / 2 - 3 + k * (dw + 3);
-        s += `<rect x="${X(x0)}" y="${Y(g.H + 3)}" width="${dw}" height="${g.H - g.plinth + 3}" fill="#ffffff" stroke="#1d1d1f" stroke-width="0.3"/>`;
-        s += `<rect x="${X(x0 + dw - 6)}" y="${Y(g.H * 0.55)}" width="1.6" height="10" fill="#1d1d1f"/>`;
+  mods.forEach((m) => {
+    const mod = p.modules.find((x) => x.id === m.id) || {};
+    const th = openOf(mod);
+    const ms = skin(uid, resolveMat(p, mod, 'body'), opt);
+    const ds = skin(uid, resolveMat(p, mod, 'door'), opt);
+    const interior = !withDoors || th > 1;
+    if (interior) s += interiorFront(p, g, m, opt, uid, ms);
+    if (!withDoors) return;
+    doorLeaves(g, m).forEach((lf) => {
+      const yTop = -(g.H + 3);
+      const hh = g.H - g.plinth + 3;
+      if (th < 1) {
+        s += `<rect x="${X(lf.x0)}" y="${yTop}" width="${lf.dw}" height="${hh}" fill="${ds.front}" stroke="${ds.ink}" stroke-width="0.3"/>`;
+        s += `<rect x="${X(lf.x1 - (lf.hingeLeft ? 6 : -4.4))}" y="${-(g.H * 0.55)}" width="1.6" height="10" fill="${ds.ink}"/>`;
+      } else {
+        const sw = doorSwing(lf, th);
+        const rx = Math.min(lf.hx, sw.fx);
+        const w2 = Math.max(0.6, Math.abs(sw.fx - lf.hx));
+        s += `<rect x="${rx}" y="${yTop}" width="${w2}" height="${hh}" fill="${th > 90 ? ds.side : ds.front}" stroke="${ds.ink}" stroke-width="0.3"/>`;
+        s += `<path d="M${lf.hx} ${yTop}L${sw.fx} ${yTop}M${lf.hx} ${yTop + hh}L${sw.fx} ${yTop + hh}" stroke="${ds.ink}" stroke-width="0.18" stroke-dasharray="2 1.6"/>`;
+        s += `<rect x="${sw.fx - 0.8}" y="${-(g.H * 0.55)}" width="1.6" height="10" fill="${ds.ink}"/>`;
       }
     });
-  } else {
-    mods.forEach((m) =>
-      m.rows.forEach((r, i) => {
-        if (i) s += `<rect x="${X(m.x0)}" y="${Y(r.y1)}" width="${m.w}" height="${g.panel}" fill="#e9e6e0" stroke="#1d1d1f" stroke-width="0.2"/>`;
-        const cy = Y((r.y0 + r.y1) / 2);
-        if (r.type === 'hanging') {
-          s += `<path d="M${m.x0 + 6} ${Y(r.y1 - 12)}H${m.x1 - 6}" stroke="#1d1d1f" stroke-width="0.7"/>`;
-          const n = Math.max(4, Math.round(m.w / 9));
-          for (let k = 0; k < n; k++) {
-            const x = m.x0 + 8 + (k * (m.w - 16)) / (n - 1);
-            s += `<path d="M${x} ${Y(r.y1 - 12)}c-2 3 2 4 0 9" ${THIN}/>`;
-          }
-        }
-        if (r.type === 'drawer') {
-          const q = r.qty || 1;
-          for (let k = 0; k < q; k++) {
-            const yt = r.y1 - k * (r.h + g.panel);
-            s += `<rect x="${X(m.x0 + 1)}" y="${Y(yt)}" width="${m.w - 2}" height="${r.h}" fill="#f7f5f1" stroke="#1d1d1f" stroke-width="0.24"/>`;
-            s += `<path d="M${m.x0 + m.w * 0.4} ${Y(yt - r.h / 2)}h${m.w * 0.2}" stroke="#1d1d1f" stroke-width="0.6"/>`;
-          }
-        }
-        if (r.type === 'shoe') {
-          const n = Math.max(3, Math.round(m.w / 22));
-          for (let k = 0; k < n; k++) {
-            const x = m.x0 + 4 + (k * (m.w - 8)) / n;
-            s += `<path d="M${x} ${Y(r.y0 + 2)}h${(m.w - 8) / n - 2}" stroke="#1d1d1f" stroke-width="0.4"/>`;
-          }
-        }
-        if (opt.labels) {
-          const lab = { shelf: 'رفّ', hanging: 'معلّقة', drawer: 'درج', shoe: 'أحذية', reserve: 'فوقاني' }[r.type];
-          s += `<text x="${m.x0 + m.w / 2}" y="${cy}" text-anchor="middle" ${TXT}>${lab}</text>`;
-        }
-      })
-    );
-  }
+  });
 
   mods.forEach((m) =>
     m.rows.forEach((r, j) => {
@@ -265,17 +539,20 @@ export function front(p, opt = {}) {
       s += `<path d="M${x} ${Y(r.y1)}V${Y(r.y0)}" ${DIM}/><text x="${x + 1.6}" y="${Y((r.y0 + r.y1) / 2)}" ${DTXT}>${fmt(r.h)}</text>`;
     });
   }
-  return svg(s, `${-16} ${-g.H - 20} ${g.L + 36} ${g.H + 34}`);
+  return svg(`${`<defs>${bs.defs}${bk.defs}</defs>`}${s}`, `${-16} ${-g.H - 20} ${g.L + 36} ${g.H + 34}`);
 }
 
 export function plan(p, opt = {}) {
   const { g, mods } = buildLayout(p);
+  const uid = 'g' + ++gid;
+  const bs = skin(uid, resolveMat(p, null, 'body'), opt);
+  const ds = skin(uid, resolveMat(p, null, 'door'), opt);
   let s = '';
   const X = (x) => x;
   const Y = (z) => z;
-  s += `<rect x="${X(0)}" y="${Y(0)}" width="${g.L}" height="${g.P}" ${FACE}/>`;
+  s += `<rect x="${X(0)}" y="${Y(0)}" width="${g.L}" height="${g.P}" fill="${bs.top}" stroke="${bs.ink}" stroke-width="0.28"/>`;
   mods.forEach((m) => {
-    s += `<rect x="${X(m.x1)}" y="${Y(0)}" width="${g.panel}" height="${g.P}" fill="#dcd8d2" stroke="#1d1d1f" stroke-width="0.2"/>`;
+    s += `<rect x="${X(m.x1)}" y="${Y(0)}" width="${g.panel}" height="${g.P}" fill="${bs.side}" stroke="${bs.ink}" stroke-width="0.2"/>`;
   });
   s += `<path d="M0 ${g.P - 10}H${g.L}" stroke="#8a8a8e" stroke-width="0.2" stroke-dasharray="2 2"/>`;
   if (opt.dims) {
@@ -283,56 +560,79 @@ export function plan(p, opt = {}) {
     s += `<path d="M${g.L + 6} 0V${g.P}" ${DIM}/><text x="${g.L + 8}" y="${g.P / 2}" ${DTXT}>${fmt(g.P)}</text>`;
     mods.forEach((m) => (s += `<text x="${(m.x0 + m.x1) / 2}" y="${g.P / 2}" text-anchor="middle" ${DTXT}>${fmt(m.w)}</text>`));
   }
+  let swing = '';
   if (opt.doors && g.doorType === 'hinged') {
     mods.forEach((m) => {
-      const n = Math.max(1, m.doors || 1);
-      const dw = (m.outerW + 6 - 3 * (n - 1)) / n;
-      for (let k = 0; k < n; k++) {
-        const x0 = m.x0 - g.panel / 2 - 3 + k * (dw + 3);
-        const hinge = k === 0 ? x0 : x0 + dw;
-        const dir = k === 0 ? 1 : -1;
-        s += `<path d="M${hinge} ${g.P} a${dw} ${dw} 0 0 ${dir > 0 ? 1 : 0} ${dir * dw} 0" ${THIN} stroke-dasharray="3 2"/>`;
-        s += `<path d="M${hinge} ${g.P}l${dir * dw} 0" stroke="#1d1d1f" stroke-width="0.3"/>`;
-      }
+      const th = openOf(p.modules.find((x) => x.id === m.id) || {});
+      doorLeaves(g, m).forEach((lf) => {
+        const hx = lf.hingeLeft ? lf.x0 : lf.x1;
+        const dir = lf.hingeLeft ? 1 : -1;
+        const ang = Math.max(6, th);
+        let arc = `M${hx + dir * lf.dw} ${g.P}`;
+        for (let a = 10; a <= ang; a += 10) {
+          const sw = doorSwing(lf, a);
+          arc += `L${sw.fx.toFixed(2)} ${(g.P - sw.fz).toFixed(2)}`;
+        }
+        swing += `<path d="${arc}" ${THIN} stroke-dasharray="3 2"/>`;
+        const sw = doorSwing(lf, ang);
+        swing += `<path d="M${hx} ${g.P}L${sw.fx.toFixed(2)} ${(g.P - sw.fz).toFixed(2)}" fill="none" stroke="${ds.ink}" stroke-width="1.6" stroke-linecap="round"/>`;
+        if (th > 1) {
+          const other = hx + dir * lf.dw;
+          swing += `<path d="M${other} ${g.P}L${hx} ${g.P}" stroke="#8a8a8e" stroke-width="0.2" stroke-dasharray="2 2"/>`;
+        }
+      });
     });
   }
-  return svg(s, `${-14} ${-14} ${g.L + 34} ${g.P + 26}`);
+  const xs = [0, g.L];
+  const ys = [0, g.P];
+  mods.forEach((m) => {
+    const th = openOf(p.modules.find((x) => x.id === m.id) || {});
+    if (th < 1) return;
+    doorLeaves(g, m).forEach((lf) => {
+      const sw = doorSwing(lf, Math.max(6, th));
+      xs.push(sw.fx, lf.hingeLeft ? lf.x0 : lf.x1);
+      ys.push(g.P - sw.fz);
+    });
+  });
+  const minX = Math.min(...xs) - 14;
+  const maxX = Math.max(...xs) - Math.min(...xs) + 34;
+  const maxY = Math.max(...ys) - Math.min(...ys) + 32;
+  return svg(`<defs>${bs.defs}${ds.defs}</defs>${s}${swing}`, `${minX} ${-14} ${maxX} ${maxY}`);
 }
 
 export function section(p, offset, opt = {}) {
   const { g, mods } = buildLayout(p);
   const m = mods.find((x) => offset >= x.x0 - g.panel && offset <= x.x1) || mods[0];
+  const uid = 'g' + ++gid;
+  const bs = skin(uid, resolveMat(p, null, 'body'), opt);
+  const bk = skin(uid, resolveMat(p, null, 'back'), opt);
   let s = '';
   const X = (z) => z;
   const Y = (y) => -y;
-  s += `<rect x="${X(0)}" y="${Y(g.H)}" width="${g.P}" height="${g.H - g.plinth}" ${FACE}/>`;
-  s += `<rect x="${X(0)}" y="${Y(g.plinth)}" width="${g.P}" height="${g.plinth}" fill="#e9e6e0" stroke="#1d1d1f" stroke-width="0.2"/>`;
-  s += `<rect x="${X(g.P - g.back)}" y="${Y(g.H)}" width="${g.back}" height="${g.H - g.plinth}" fill="#c9c9cd" stroke="#1d1d1f" stroke-width="0.18"/>`;
+  s += `<rect x="${X(0)}" y="${Y(g.H)}" width="${g.P}" height="${g.H - g.plinth}" fill="${bs.inner}" stroke="${bs.ink}" stroke-width="0.28"/>`;
+  s += `<rect x="${X(0)}" y="${Y(g.plinth)}" width="${g.P}" height="${g.plinth}" fill="${bs.side}" stroke="${bs.ink}" stroke-width="0.2"/>`;
+  s += `<rect x="${X(g.P - g.back)}" y="${Y(g.H)}" width="${g.back}" height="${g.H - g.plinth}" fill="${bk.side}" stroke="${bs.ink}" stroke-width="0.18"/>`;
   m.rows.forEach((r, i) => {
-    if (i) s += `<rect x="${X(0)}" y="${Y(r.y1)}" width="${g.P - g.back}" height="${g.panel}" fill="#dcd8d2" stroke="#1d1d1f" stroke-width="0.2"/>`;
+    if (i) s += `<rect x="${X(0)}" y="${Y(r.y1)}" width="${g.P - g.back}" height="${g.panel}" fill="${bs.top}" stroke="${bs.ink}" stroke-width="0.2"/>`;
     const cy = Y((r.y0 + r.y1) / 2);
     if (opt.labels) {
       const lab = { shelf: 'رفّ', hanging: 'معلّقة', drawer: 'درج', shoe: 'أحذية', reserve: 'فوقاني' }[r.type];
       s += `<text x="${g.P / 2}" y="${cy}" text-anchor="middle" ${TXT}>${lab}</text>`;
     }
-    if (r.type === 'hanging') s += `<circle cx="${X(g.P - 16)}" cy="${Y(r.y1 - 12)}" r="1.6" fill="#1d1d1f"/>`;
+    if (r.type === 'hanging') s += `<circle cx="${X(g.P - 16)}" cy="${Y(r.y1 - 12)}" r="1.6" fill="${bs.ink}"/>`;
     if (r.type === 'drawer') {
-      const q = r.qty || 1;
-      for (let k = 0; k < q; k++) {
-        const yt = r.y1 - k * (r.h + g.panel);
-        s += `<path d="M${X(2)} ${Y(yt - 2)}H${X(g.P - g.back - 2)}" ${THIN}/>`;
-      }
+      drawerStack(r).forEach((f) => {
+        s += `<path d="M${X(2)} ${Y(f.y0 + 1)}H${X(g.P - g.back - 2)}" ${THIN}/>`;
+      });
     }
   });
   if (opt.dims) {
     s += dimV(0, 0, -g.H, fmt(g.H), { side: 'left', off: 0 });
-    const m0 = m.rows[0];
     m.rows.forEach((r) => {
       const x = g.P + 6;
       s += `<path d="M${x} ${Y(r.y1)}V${Y(r.y0)}" ${DIM}/><text x="${x + 1.4}" y="${Y((r.y0 + r.y1) / 2)}" ${DTXT}>${fmt(r.h)}</text>`;
     });
     s += `<path d="M0 ${Y(-6)}H${g.P}" ${DIM}/><text x="${g.P / 2}" y="${Y(-10)}" text-anchor="middle" ${DTXT}>${fmt(g.P)}</text>`;
-    void m0;
   }
-  return svg(s, `${-16} ${-g.H - 12} ${g.P + 34} ${g.H + 26}`);
+  return svg(`<defs>${bs.defs}${bk.defs}</defs>${s}`, `${-16} ${-g.H - 12} ${g.P + 34} ${g.H + 26}`);
 }

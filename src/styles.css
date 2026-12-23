@@ -168,3 +168,24 @@ tfoot td { font-weight: 700; }
   .devis input, .devis textarea { border-bottom: none; }
   .pagebreak { break-before: page; }
 }
+
+/* Matériaux, rendu et portes */
+.matrole { margin-bottom: 9px; }
+.matlbl { font-size: 11px; font-weight: 700; color: var(--mut); margin-bottom: 4px; display: flex; gap: 6px; align-items: center; }
+.matcur { font-size: 11px; }
+.swatches { display: flex; flex-wrap: wrap; gap: 5px; }
+.sw-btn { display: inline-flex; align-items: center; gap: 4px; padding: 3px 5px; border: 1px solid var(--line); border-radius: 7px; background: #fff; cursor: pointer; }
+.sw-btn b { font-size: 10px; color: var(--mut); }
+.sw-btn.on { border-color: var(--ink); box-shadow: 0 0 0 1.5px var(--ink) inset; }
+.sw { width: 20px; height: 20px; border-radius: 5px; border: 1.5px solid #bbb; display: inline-block; }
+.seg { display: inline-flex; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+.seg button { border: 0; border-radius: 0; width: auto; padding: 4px 9px; background: #fff; cursor: pointer; font-size: 12px; }
+.seg button + button { border-inline-start: 1px solid var(--line); }
+.seg .mini.on { background: var(--ink); color: #fff; }
+.doorctl { margin-top: 6px; }
+.doorctl input[type="range"] { width: 108px; }
+input[type="range"].fill { width: 58px; }
+.tagdot { display: inline-block; width: 9px; height: 9px; border-radius: 3px; border: 1px solid #999; margin-inline-end: 4px; }
+label.f.price { gap: 4px; }
+label.f.price span { font-size: 10px; color: var(--mut); }
+@media print { .seg, .swatches { display: none; } }

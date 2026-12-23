@@ -1,3 +1,5 @@
+import { DEFAULT_MAT, BOARDS, board } from './materials.js';
+
 export const COMPARTMENTS = ['shelf', 'hanging', 'drawer', 'shoe', 'reserve'];
 
 export const DEFAULT_MATERIALS = {
@@ -13,15 +15,38 @@ export const DEFAULT_MATERIALS = {
   labor_m2: { ar: 'يد العمل (م² مصدوع)', fr: 'Main d’œuvre (m²)', mad: 70 },
 };
 
+function boardForThickness(t, fallback) {
+  const keys = Object.keys(BOARDS).filter((k) => BOARDS[k].t === Number(t));
+  if (!keys.length) return fallback;
+  return keys.sort((a, b) => BOARDS[a].mad - BOARDS[b].mad)[0];
+}
+
 export function hydrate(p) {
   if (!p || !Array.isArray(p.modules)) return defaultProject();
   const d = defaultProject();
+  const view = { ...d.view, ...(p.view || {}) };
+  if (!view.quality) view.quality = view.shade ? 'shaded' : 'line';
+  const stored = p.global || {};
+  const mat = { ...d.global.mat, ...(stored.mat || {}) };
+  if (!stored.mat && stored.panel) {
+    mat.body = boardForThickness(stored.panel, mat.body);
+    mat.door = mat.body;
+    if (stored.back) mat.back = boardForThickness(stored.back, mat.back);
+  }
   return {
     ...p,
     meta: { ...d.meta, ...(p.meta || {}) },
-    global: { ...d.global, ...(p.global || {}) },
-    view: { ...d.view, ...(p.view || {}) },
+    global: { ...d.global, ...stored, mat, panel: board(mat.body).t, back: board(mat.back).t },
+    view,
+    matPrices: { ...d.matPrices, ...(p.matPrices || {}) },
     materials: Object.fromEntries(Object.keys(d.materials).map((k) => [k, { ...d.materials[k], ...(p.materials || {})[k] }])),
+    modules: p.modules.map((m) => ({
+      ...m,
+      open: Number.isFinite(m.open) ? Math.min(125, Math.max(0, m.open)) : 0,
+      hingeSide: m.hingeSide === 'right' ? 'right' : 'left',
+      mat: { ...(m.mat || {}) },
+      rows: (m.rows || []).map((r) => ({ ...r, fill: Number.isFinite(r.fill) ? Math.min(1, Math.max(0, r.fill)) : 1 })),
+    })),
   };
 }
 
@@ -31,31 +56,38 @@ export function defaultProject() {
       name: 'دولاب غرفة النوم', client: '', ref: '', date: new Date().toISOString().slice(0, 10),
       shop: '', phone: '', city: '', tva: 0, acompte: 30, validity: 15, notes: '',
     },
-    global: { L: 240, H: 240, P: 60, panel: 18, back: 3, plinth: 10, doorType: 'hinged' },
+    global: { L: 240, H: 240, P: 60, panel: 18, back: 3, plinth: 10, doorType: 'hinged', mat: { ...DEFAULT_MAT } },
     modules: [
       {
         id: 'm1',
         w: 120,
         doors: 2,
+        open: 0,
+        hingeSide: 'left',
+        mat: {},
         rows: [
-          { id: 'r1', type: 'reserve', h: 45 },
-          { id: 'r2', type: 'hanging', h: 150 },
-          { id: 'r3', type: 'shelf', h: 30 },
+          { id: 'r1', type: 'reserve', h: 45, fill: 1 },
+          { id: 'r2', type: 'hanging', h: 150, fill: 1 },
+          { id: 'r3', type: 'shelf', h: 30, fill: 1 },
         ],
       },
       {
         id: 'm2',
         w: 120,
         doors: 2,
+        open: 0,
+        hingeSide: 'left',
+        mat: {},
         rows: [
-          { id: 'r4', type: 'reserve', h: 45 },
-          { id: 'r5', type: 'shelf', h: 34 },
-          { id: 'r6', type: 'drawer', h: 20, qty: 3 },
-          { id: 'r7', type: 'shoe', h: 18 },
+          { id: 'r4', type: 'reserve', h: 45, fill: 1 },
+          { id: 'r5', type: 'shelf', h: 34, fill: 1 },
+          { id: 'r6', type: 'drawer', h: 60, qty: 3, fill: 1 },
+          { id: 'r7', type: 'shoe', h: 18, fill: 1 },
         ],
       },
     ],
-    view: { base: true, doors: true, dims: true, labels: true, shade: false },
+    view: { base: true, doors: true, dims: true, labels: true, shade: false, quality: 'shaded', contents: false, seed: 'dlo-1' },
+    matPrices: {},
     flexRow: 'r2',
     sections: [60],
     materials: { ...DEFAULT_MATERIALS },

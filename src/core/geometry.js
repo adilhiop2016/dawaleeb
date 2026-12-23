@@ -1,9 +1,32 @@
 const r1 = (n) => Math.round(n * 10) / 10;
 const BACK_RECESS = 10;
+const FRONT_REVEAL = 3;
+const DRAWER_GAP = 0.6;
 const clone = (o) => JSON.parse(JSON.stringify(o));
+
+import { board, resolveMat } from './materials.js';
+
+// A drawer row's h is the whole bank; each front shares it with reveals.
+export function drawerFrontH(r) {
+  const q = Math.max(1, r.qty || 1);
+  return r1(Math.max(5, (r.h - FRONT_REVEAL - (q - 1) * DRAWER_GAP) / q));
+}
+
+export function drawerStack(r) {
+  const q = Math.max(1, r.qty || 1);
+  const fh = drawerFrontH(r);
+  return Array.from({ length: q }, (_, k) => {
+    const y1 = r1(r.y1 - FRONT_REVEAL / 2 - k * (fh + DRAWER_GAP));
+    return { y0: r1(y1 - fh), y1, h: fh };
+  });
+}
 
 export function normalize(p) {
   const g = p.global;
+  if (g.mat) {
+    g.panel = board(resolveMat(p, null, 'body')).t;
+    g.back = board(resolveMat(p, null, 'back')).t;
+  }
   const t = g.panel;
   const n = p.modules.length;
   const availW = g.L - t * (n + 1);
@@ -59,48 +82,58 @@ export function cutList(p) {
   const out = [];
   const add = (item) => out.push({ edges: { top: false, bottom: false, left: false, right: false }, holes: 0, ...item });
 
+  const bodyK = resolveMat(p, null, 'body');
+  const backK = resolveMat(p, null, 'back');
+  const drawerK = resolveMat(p, null, 'drawer');
+  const td = board(drawerK).t;
+  const doorOf = (m) => {
+    const key = resolveMat(p, (p.modules || []).find((x) => x.id === m.id), 'door');
+    return { key, t: board(key).t };
+  };
+
   add({
-    kind: 'side', fr: 'Côté', ar: 'جانب', qty: 2, w: r1(g.H - g.plinth), h: g.P, t,
+    kind: 'side', fr: 'Côté', ar: 'جانب', qty: 2, w: r1(g.H - g.plinth), h: g.P, t, mat: bodyK,
     edges: { front: true }, holeNote: 'perçage 32mm', holes: 24,
   });
   mods.slice(1).forEach((m) =>
     add({
-      kind: 'upright', fr: 'Montant', ar: 'عمود', qty: 1, w: r1(g.H - g.plinth), h: g.P, t,
+      kind: 'upright', fr: 'Montant', ar: 'عمود', qty: 1, w: r1(g.H - g.plinth), h: g.P, t, mat: bodyK,
       edges: { front: true }, holes: 24,
     })
   );
   add({
-    kind: 'top', fr: 'Plateau haut', ar: 'لوح علوي', qty: 1, w: r1(g.L - 2 * t), h: sd, t,
+    kind: 'top', fr: 'Plateau haut', ar: 'لوح علوي', qty: 1, w: r1(g.L - 2 * t), h: sd, t, mat: bodyK,
     edges: { front: true },
   });
   if (g.plinth > 0)
     add({
-      kind: 'bottom', fr: 'Plateau bas', ar: 'لوح سفلي', qty: 1, w: r1(g.L - 2 * t), h: sd, t,
+      kind: 'bottom', fr: 'Plateau bas', ar: 'لوح سفلي', qty: 1, w: r1(g.L - 2 * t), h: sd, t, mat: bodyK,
       edges: { front: true },
     });
 
   mods.forEach((m) => {
+    const mKey = resolveMat(p, (p.modules || []).find((x) => x.id === m.id), 'body');
     m.rows.forEach((r, i) => {
       if (i === 0) return;
       add({
-        kind: 'shelf', fr: 'Plateau', ar: 'رفّ', moduleId: m.id, qty: 1, w: r1(m.w), h: sd, t,
+        kind: 'shelf', fr: 'Plateau', ar: 'رفّ', moduleId: m.id, qty: 1, w: r1(m.w), h: sd, t, mat: mKey,
         edges: { front: true }, holes: 4, at: r.y1,
       });
     });
     m.rows.filter((r) => r.type === 'shoe').forEach((r) =>
       add({
         kind: 'shoe', fr: 'Casier chaussure', ar: 'رفّ أحذية', moduleId: m.id, qty: 1,
-        w: r1(m.w), h: r1(sd * 0.6), t, edges: { front: true }, holes: 4, at: r.y0,
+        w: r1(m.w), h: r1(sd * 0.6), t, mat: mKey, edges: { front: true }, holes: 4, at: r.y0,
       })
     );
     add({
       kind: 'back', fr: 'Fond', ar: 'الظهر', moduleId: m.id, qty: 1, w: r1(m.outerW), h: r1(g.H - g.plinth - 20),
-      t: g.back, edges: {},
+      t: g.back, mat: resolveMat(p, (p.modules || []).find((x) => x.id === m.id), 'back'), edges: {},
     });
     if (g.plinth > 0)
       add({
         kind: 'plinth', fr: 'Socle', ar: 'قاعدة', moduleId: m.id, qty: 1, w: r1(m.outerW), h: r1(g.plinth),
-        t: g.back === 3 ? 15 : t, edges: { front: true },
+        t: g.back === 3 ? td : t, mat: g.back === 3 ? drawerK : mKey, edges: { front: true },
       });
   });
 
@@ -110,8 +143,9 @@ export function cutList(p) {
       const dw = r1((m.outerW + 6 - 3 * (n - 1)) / n);
       const dh = r1(g.H - g.plinth + 3);
       const hinges = doorHinges(dh);
+      const dk = doorOf(m);
       add({
-        kind: 'door', fr: 'Porte', ar: 'باب', moduleId: m.id, qty: n, w: dw, h: dh, t,
+        kind: 'door', fr: 'Porte', ar: 'باب', moduleId: m.id, qty: n, w: dw, h: dh, t: dk.t, mat: dk.key,
         edges: { top: true, bottom: true, left: true, right: true }, holes: hinges * 4, hinges,
       });
     });
@@ -119,9 +153,10 @@ export function cutList(p) {
     mods.forEach((m) => {
       const n = Math.max(2, m.doors || 2);
       const dw = r1((g.L + 30) / n);
+      const dk = doorOf(m);
       add({
         kind: 'door', fr: 'Porte coulissante', ar: 'باب جرار', moduleId: m.id, qty: n,
-        w: dw, h: r1(g.H - g.plinth), t, edges: { top: true, bottom: true, left: true, right: true },
+        w: dw, h: r1(g.H - g.plinth), t: dk.t, mat: dk.key, edges: { top: true, bottom: true, left: true, right: true },
         note: 'ferrure coulissante en sus',
       });
     });
@@ -131,12 +166,13 @@ export function cutList(p) {
     m.rows.filter((r) => r.type === 'drawer').forEach((r) => {
       const q = r.qty || 1;
       const fw = r1(m.outerW - 3);
-      const fh = r1(r.h - 3);
+      const fh = drawerFrontH(r);
       const bd = r1(Math.max(28, g.P - 100));
-      const bh = r1(Math.max(10, r.h - 8));
-      add({ kind: 'drawerFront', fr: 'Façade de tiroir', ar: 'واجهة درج', moduleId: m.id, qty: q, w: fw, h: fh, t, edges: { top: true, bottom: true, left: true, right: true } });
-      add({ kind: 'drawerSide', fr: 'Côté de tiroir', ar: 'جانب درج', moduleId: m.id, qty: q * 2, w: bd, h: bh, t: 15, edges: { top: true } });
-      add({ kind: 'drawerBottom', fr: 'Fond de tiroir', ar: 'قاع درج', moduleId: m.id, qty: q, w: r1(fw - 2 * 15), h: r1(bd), t: g.back, edges: {} });
+      const bh = r1(Math.max(10, fh - 8));
+      const dk = doorOf(m);
+      add({ kind: 'drawerFront', fr: 'Façade de tiroir', ar: 'واجهة درج', moduleId: m.id, qty: q, w: fw, h: fh, t: dk.t, mat: dk.key, edges: { top: true, bottom: true, left: true, right: true } });
+      add({ kind: 'drawerSide', fr: 'Côté de tiroir', ar: 'جانب درج', moduleId: m.id, qty: q * 2, w: bd, h: bh, t: td, mat: drawerK, edges: { top: true } });
+      add({ kind: 'drawerBottom', fr: 'Fond de tiroir', ar: 'قاع درج', moduleId: m.id, qty: q, w: r1(fw - 2 * td), h: r1(bd), t: g.back, mat: backK, edges: {} });
     })
   );
 
@@ -160,6 +196,32 @@ function edgeLength(item) {
   return (ml / 100) * item.qty;
 }
 
+export function doorLeaves(g, m) {
+  const n = Math.max(1, m.doors || 1);
+  const dw = (m.outerW + 6 - 3 * (n - 1)) / n;
+  const leaves = [];
+  for (let k = 0; k < n; k++) {
+    const x0 = m.x0 - g.panel / 2 - 3 + k * (dw + 3);
+    const hingeLeft = n === 1 ? m.hingeSide !== 'right' : k * 2 < n;
+    leaves.push({ k, x0, x1: x0 + dw, dw, hingeLeft, hx: hingeLeft ? x0 : x0 + dw, dir: hingeLeft ? 1 : -1 });
+  }
+  return leaves;
+}
+
+export function doorSwing(leaf, thetaDeg) {
+  const deg = Math.min(180, Math.max(0, Math.abs(thetaDeg)));
+  const th = (deg * Math.PI) / 180;
+  const hx = leaf.hx != null ? leaf.hx : leaf.hingeLeft ? leaf.x0 : leaf.x1;
+  const dir = leaf.dir || (leaf.hingeLeft ? 1 : -1);
+  return {
+    hx,
+    fx: hx + dir * leaf.dw * Math.cos(th),
+    fz: -leaf.dw * Math.sin(th),
+    reach: Math.abs(leaf.dw * Math.sin(th)),
+    deg,
+  };
+}
+
 export function doorHinges(doorH) {
   if (doorH > 240) return 4;
   if (doorH > 200) return 3;
@@ -169,6 +231,7 @@ export function doorHinges(doorH) {
 
 function panelStats(panels) {
   const byT = {};
+  const byMat = {};
   let m2 = 0;
   let ml = 0;
   panels.forEach((pv) => {
@@ -176,11 +239,17 @@ function panelStats(panels) {
     byT[key] = byT[key] || { t: pv.t, m2: 0, count: 0 };
     byT[key].m2 += (pv.w / 100) * (pv.h / 100) * pv.qty;
     byT[key].count += pv.qty;
+    const mk = pv.mat || 'blanc18';
+    byMat[mk] = byMat[mk] || { mat: mk, t: pv.t, m2: 0, count: 0, kinds: {} };
+    byMat[mk].m2 += (pv.w / 100) * (pv.h / 100) * pv.qty;
+    byMat[mk].count += pv.qty;
+    byMat[mk].kinds[pv.kind] = (byMat[mk].kinds[pv.kind] || 0) + pv.qty;
     m2 += (pv.w / 100) * (pv.h / 100) * pv.qty;
     ml += edgeLength(pv);
   });
   Object.values(byT).forEach((v) => (v.m2 = r1(v.m2)));
-  return { byT, m2: r1(m2), ml: r1(ml), pieces: panels.reduce((s, v) => s + v.qty, 0) };
+  Object.values(byMat).forEach((v) => (v.m2 = r1(v.m2)));
+  return { byT, byMat, m2: r1(m2), ml: r1(ml), pieces: panels.reduce((s, v) => s + v.qty, 0) };
 }
 
 export function hardware(p) {

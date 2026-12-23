@@ -5,3 +5,4 @@ dev.err
 .vite/
 *.local
 .DS_Store
+dist-offline/

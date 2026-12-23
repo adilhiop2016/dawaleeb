@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { defaultProject, clone } from '../src/core/model.js';
-import { normalize, buildLayout, cutList, hardware, doorHinges } from '../src/core/geometry.js';
+import { normalize, buildLayout, cutList, hardware, doorHinges, drawerStack, drawerFrontH } from '../src/core/geometry.js';
 import { advisories } from '../src/core/rules.js';
 import { nest, nestSummary } from '../src/core/nest.js';
 import { quote } from '../src/core/price.js';
@@ -107,4 +107,32 @@ test('quote is cost + margin in MAD', () => {
   const q = quote(clone(defaultProject()), 25);
   assert.equal(q.price, q.cost + q.margin);
   assert.ok(q.cost > 1000 && q.cost < 20000, `cost=${q.cost}`);
+});
+
+test('drawer bank splits its row height across the fronts', () => {
+  const p = clone(defaultProject());
+  p.global.L = 116;
+  p.global.H = 100;
+  p.modules = [{ id: 'm1', w: 80, doors: 1, rows: [{ id: 'a', type: 'drawer', h: 60, qty: 3 }] }];
+  p.flexRow = 'a';
+  const row = buildLayout(p).mods[0].rows[0];
+  const fronts = drawerStack(row);
+  assert.equal(fronts.length, 3);
+  fronts.forEach((f) => {
+    assert.ok(f.y1 <= row.y1 + 1e-6 && f.y0 >= row.y0 - 1e-6, `front ${f.y0}..${f.y1} inside ${row.y0}..${row.y1}`);
+    assert.ok(f.h >= 12, `each drawer gets ${f.h} cm of slide room`);
+  });
+  assert.ok(fronts[1].y1 < fronts[0].y0, 'fronts are stacked with a reveal between them');
+  const df = cutList(p).panels.find((x) => x.kind === 'drawerFront');
+  assert.equal(df.h, drawerFrontH(row));
+  assert.ok(advisories(p).every((a) => !/glisse/.test(a.fr)), 'a sane bank raises no slide warning');
+});
+
+test('a bank too thin for slides is reported per drawer', () => {
+  const p = clone(defaultProject());
+  p.modules = [{ id: 'm1', w: 80, doors: 1, rows: [{ id: 'a', type: 'drawer', h: 20, qty: 3 }] }];
+  p.global.H = 40;
+  p.global.plinth = 0;
+  const avis = advisories(p);
+  assert.ok(avis.some((a) => /minimum 12 cm/.test(a.fr)));
 });

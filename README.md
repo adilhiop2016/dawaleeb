@@ -10,50 +10,76 @@ Concepteur paramétrique d'armoires : modèle 3D, planche technique, débit, opt
 ```bash
 npm install
 npm run dev      # http://127.0.0.1:5178/
-npm test         # 17 tests du moteur
-npm run build    # dist/ (statique, hébergeable partout)
+npm test         # 33 tests du moteur
+npm run build    # dist/ (site) + dist-offline/index.html (fichier unique)
 npm run preview
 ```
 
 ## Hors atelier · خارج الورشة
 
-`npm run build` produit un dossier autonome : copier `dist/` (ou une archive ZIP de son contenu)
-sur une clé USB, puis double-cliquer `index.html`. Chrome autorise l'ouverture du module
-enregistré en `file://`, donc l'éditeur, la nomenclature, le devis et l'impression PDF fonctionnent
-sans serveur ni internet ; les projets restent dans le `localStorage` du poste, et un dossier
-`START-HERE.txt` (contenu en arabe) explique les étapes à l'atelier.
+`npm run build` produit deux sorties : `dist/` pour l'hébergement (GitHub Pages) et
+**`dist-offline/index.html`**, un **fichier unique** où le JS et le CSS sont intégrés
+(`scripts/offline.mjs`). C'est nécessaire car Chrome refuse, en `file://`, de charger un
+`<script type="module">` externe (origine `null` → CORS) : sans inlining, la page double-cliquée
+reste vide. Copier ce fichier (avec `icons/` et `START-HERE.txt`, ou l'archive ZIP du dossier)
+sur une clé USB et double-cliquer `index.html` : éditeur, planche, nomenclature, devis et
+impression PDF fonctionnent sans serveur ni internet ; les projets restent dans le
+`localStorage` du poste. Le service worker et le manifest ne s'activent qu'en `http(s)`.
 
 ## Organisation
 
 | Fichier | Rôle |
 | --- | --- |
-| `src/core/model.js` | arborescence du projet + catalogue matériaux (MAD) |
-| `src/core/geometry.js` | normalisation, implantation, **nomenclature/débit**, ferrures |
-| `src/core/views.js` | isométrique, vue de face, coupe A-A, plan (SVG) |
+| `src/core/model.js` | arborescence du projet, valeurs par défaut et `hydrate()` des anciens fichiers |
+| `src/core/materials.js` | **catalogue de 15 panneaux** : code, épaisseur, prix MAD/m², aspect (uni / bois / pierre) |
+| `src/core/geometry.js` | normalisation, implantation, **nomenclature/débit**, ferrures, cinématique des portes |
+| `src/core/props.js` | placement déterministe du linge (penderie, piles, paniers, réserves, chaussures) |
+| `src/core/views.js` | isométrique, vue de face, coupe A-A, plan (SVG) + rendu procédural |
 | `src/core/rules.js` | moteur d'avis (tiroir > 90 cm, plateau > 80 cm, porte > 240 cm…) |
-| `src/core/nest.js` | placement guillotine 280×207 cm, remplissage et perte |
+| `src/core/nest.js` | placement guillotine 280×207 cm, **par matériau**, remplissage et perte |
 | `src/core/cnc.js` | perçages 32 mm et fraisages ⌀35, export XML + points |
-| `src/core/price.js` | coût matière, marge, prix client |
+| `src/core/price.js` | coût matière par panneau, marge, prix client |
 | `src/core/storage.js` | projets multiples (localStorage), import/export JSON |
+
+## Rendu · الرسم
+
+Trois niveaux dans la barre de l'éditeur (تقني · مظلّل · واقعي) :
+
+- **تقني / Trait** — aplats blancs, aucun dégradé : pour la planche imprimée.
+- **مظلّل / Ombré** — un dégradé linéaire par face (recto, dessus, chant, intérieur).
+- **واقعي / Réaliste** — ajoute le veinage procédural (`feTurbulence` dans un `<pattern>` tourné
+  par orientation de face), l'ombre de contact au sol, l'occlusion de fond et le brillant des
+  laqués. Les panneaux *unis* restent en dégradé, seuls les bois et les pierres reçoivent le veinage.
+
+Le linge (الثياب) et l'ouverture des portes (فتح الباب, 0–110° avec sens de charnière par colonne,
+boutons ouvrir / fermer / تحريك) sont **purement cosmétiques** : la nomenclature, le débit et le devis
+ne bougent pas, comme le vérifie le test `opening doors and toggling contents never moves the cut list`.
+Le tirage est déterministe (graine `seed|module|rangée`), donc la même maquette donne le même dessin ;
+le bouton 🎲 mélange.
 
 ## Hypothèses de calcul (à ajuster par atelier)
 
 - Unités de saisie **cm**, export CNC en **mm**, origine = angle avant-gauche de la face recto.
+- **Les épaisseurs viennent des matériaux** : `global.panel` et `global.back` sont déduits du panneau
+  choisi pour la caisse et le fond ; une colonne peut prendre sa propre matière de porte.
+- Bank de tiroirs : la hauteur saisie est celle du **rangée complète**, répartie en `qty` façades
+  avec jeu de 3 mm ; chaque façade ≥ 12 cm sinon le moteur d'avis le signale (glisse).
 - Chant de fond : **10 mm** ; profondeur des plateaux = `P − 10`.
 - Portes à recouvrement : jeu de **3 mm**, dépassement de **3 mm** en hauteur.
 - Charnières : 2 (≤ 160 cm), 3 (≤ 240 cm), 4 (> 240 cm) · fraisage ⌀35 à **22,5 mm** du bord de porte,
   **12 mm** du bord de caisse, à **100 mm** des extrémités.
 - Chevilles ⌀5 : rangs tous les **32 mm**, premier à **64 mm**, à **37 mm** des bords.
 - Guillotine : coupe **3 mm**, marge **2 cm** sur plateau **280 × 207 cm**.
-- Prix par défaut (MAD) : 195/m² 18 mm · 165/m² 15 mm · 95/m² 3 mm · 9/ml chant PVC ·
+- Prix par défaut (MAD) : 195/m² mélaminé blanc 18 · 245 chêne · 268 noyer · 250 béton · 145 aggloméré ·
+  340 massif · 320 laqué · 165/m² 15 mm · 95/m² MDF 3 mm · 9/ml chant PVC ·
   19 charnière · 130 glisse · 28 poignée · 70/m² main d'œuvre · marge 25 %.
-
-Tout est modifiable dans l'onglet **القص والثمن / Débit & Devis**, ou dans `src/core/model.js`.
+  Chaque code du catalogue a son prix éditable (onglet **القص والثمن**), et une surcharge locale est
+  mémorisée dans `matPrices` sans toucher au catalogue.
 
 ## Sorties
 
-- `CSV` — nomenclature complète (L × l × épaisseur × quantité × m² × ml × perçages).
-- `CNC XML` — pièces + chants + perçages, lisible par un post-processeur.
+- `CSV` — nomenclature complète (L × l × épaisseur × **matière / code** × quantité × m² × ml × perçages).
+- `CNC XML` — pièces + chants + perçages, avec `material` / `material-name` / `thickness` par pièce.
 - `CSV points` — une ligne par perçage (repère, X, Y, outil).
 - `JSON` — sauvegarde du projet, transférable entre machines.
 - **Devis client** — fiche imprimable isolée à l’atelier : en-tête (nom, téléphone, ville), n° et date, validité, TVA %, acompte %, reste dû, conditions et deux cadres de signature.
@@ -63,10 +89,14 @@ Tout est modifiable dans l'onglet **القص والثمن / Débit & Devis**, ou
 
 Armoire 2 / 3 / 4 portes, coulissant 300, angle 260, armoire enfant 160, cuisine basse 240 (socle 15), cuisine haute 180×90×35, bureau 140 sans porte, meuble TV 180×55×42. Chaque bouton reconstruit un projet paramétrique complet ; les cotes restent modifiables ensuite.
 
-Les projets enregistrés par une version antérieure sont complétés automatiquement au chargement (`hydrate()`), donc les nouveaux champs du devis apparaissent sans perdre le dessin.
+Les projets enregistrés par une version antérieure sont complétés automatiquement au chargement
+(`hydrate()`) : un ancien `panel: 15` devient le panneau 15 mm du catalogue, `shade` devient le niveau
+de rendu, et les colonnes reçoivent `open`, `hingeSide`, `mat` et le `fill` du linge par défaut.
 
 ## Limites connues
 
 - Le glouton guillotine n'est pas optimal ; l'ordre de tri est surface décroissante.
 - Les ferrures de porte coulissante et les fonds de tiroir personnalisés ne sont pas chiffrés.
-- Pas de rendu 3D texturé (three.js), seulement l'isométrique vectorielle.
+- Le rendu « واقعي » reste de la SVG procédurale (pas de three.js, pas de textures externes) :
+  le veinage est un bruit fractif apparié par face, pas une photographie de panneau.
+- Le linge est cosmétique : il ne réduit pas le volume utile ni ne change le devis.

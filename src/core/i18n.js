@@ -47,6 +47,27 @@ export const T = {
   total: { ar: 'المجموع', fr: 'Total' },
   print: { ar: 'طباعة / PDF', fr: 'Imprimer / PDF' },
   csv: { ar: 'تصدير Excel', fr: 'Export CSV' },
+
+  materials: { ar: 'الخامات', fr: 'Matériaux' },
+  mat_body: { ar: 'الهيكل', fr: 'Caisse' },
+  mat_door: { ar: 'الأبواب', fr: 'Portes' },
+  mat_back: { ar: 'الظهر', fr: 'Fonds' },
+  mat_drawer: { ar: 'جوانب الدرج', fr: 'Côtés de tiroir' },
+  quality: { ar: 'الجودة', fr: 'Rendu' },
+  q_line: { ar: 'تقني', fr: 'Trait' },
+  q_shaded: { ar: 'مظلّل', fr: 'Ombré' },
+  q_real: { ar: 'واقعي', fr: 'Réaliste' },
+  contents: { ar: 'الثياب', fr: 'Linge' },
+  open_all: { ar: 'افتح الأبواب', fr: 'Ouvrir' },
+  close_all: { ar: 'سدّ الأبواب', fr: 'Fermer' },
+  animate: { ar: 'تحريك', fr: 'Animer' },
+  seed: { ar: 'خلط الثياب', fr: 'Mélanger' },
+  door_open: { ar: 'فتح الباب', fr: 'Ouverture' },
+  hinge_side: { ar: 'جهة المفصلة', fr: 'Côté charnière' },
+  fill: { ar: 'الملء', fr: 'Remplissage' },
+  left: { ar: 'يسار', fr: 'Gauche' },
+  right: { ar: 'يمين', fr: 'Droite' },
+  derived: { ar: 'السماكات جاية من الخامات', fr: 'Épaisseurs issues des matériaux' },
 };
 
 export const t = (key, lang = 'ar') => (T[key] ? T[key][lang] ?? T[key].ar : key);

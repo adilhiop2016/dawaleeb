@@ -1,17 +1,22 @@
 import { cutList, hardware } from './geometry.js';
+import { board, matPrice } from './materials.js';
 
 export function quote(p, marginPct = 25) {
   const { panels, stats } = cutList(p);
   const M = p.materials;
-  const priceFor = (t) => (t >= 18 ? M.panel18.mad_m2 : t >= 15 ? M.panel15.mad_m2 : M.panel3.mad_m2);
 
-  const boardLines = Object.values(stats.byT).map((v) => ({
-    ar: v.t >= 18 ? 'لوح 18mm' : v.t >= 15 ? 'لوح 15mm' : 'ظهر 3mm',
-    fr: v.t >= 18 ? 'Panneau 18 mm' : v.t >= 15 ? 'Panneau 15 mm' : 'Fond 3 mm',
-    qty: `${v.m2} m²`,
-    unit: priceFor(v.t),
-    total: Math.round(v.m2 * priceFor(v.t)),
-  }));
+  const boardLines = Object.values(stats.byMat)
+    .sort((a, b) => b.m2 - a.m2)
+    .map((v) => {
+      const b = board(v.mat);
+      const unit = matPrice(p, v.mat);
+      return {
+        mat: v.mat, code: b.code, t: v.t,
+        ar: b.ar, fr: b.fr,
+        qty: `${v.m2} m² · ${v.count} pc`,
+        unit, total: Math.round(v.m2 * unit),
+      };
+    });
 
   const edgeTotal = Math.round(stats.ml * M.edge.mad_ml);
   const hw = hardware(p).map((h) => {

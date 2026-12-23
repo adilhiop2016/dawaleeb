@@ -43,4 +43,3 @@ self.addEventListener('fetch', (e) => {
     )
   );
 });
-void stash;

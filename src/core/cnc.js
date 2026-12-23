@@ -1,4 +1,5 @@
 import { cutList, doorHinges } from './geometry.js';
+import { board } from './materials.js';
 
 const MM = 10;
 export const DRILL = {
@@ -74,6 +75,8 @@ export function cncModel(p, opts = {}) {
         kind: item.kind,
         label: `${item.fr} · ${item.ar}`,
         t: item.t,
+        mat: item.mat || 'blanc18',
+        matCode: board(item.mat).code,
         len: Math.round(item.w * MM),
         wid: Math.round(item.h * MM),
         edges: item.edges || {},
@@ -95,7 +98,7 @@ export function toXml(m) {
         .map(([k]) => `      <edge side="${k}" material="PVC 2mm"/>`)
         .join('\n');
       const perc = pc.holes.map((h) => `      <hole x="${h.x}" y="${h.y}" tool="${h.tool}" face="${h.face}"/>`).join('\n');
-      return `    <part id="${pc.id}" label="${esc(pc.label)}" thickness="${pc.t}" length="${pc.len}" width="${pc.wid}">\n${[chants, perc].filter(Boolean).join('\n')}\n    </part>`;
+      return `    <part id="${pc.id}" label="${esc(pc.label)}" material="${esc(pc.matCode)}" material-name="${esc(board(pc.mat).fr)}" thickness="${pc.t}" length="${pc.len}" width="${pc.wid}">\n${[chants, perc].filter(Boolean).join('\n')}\n    </part>`;
     })
     .join('\n');
   return `<?xml version="1.0" encoding="UTF-8"?>\n<!-- ${m.generated} · unités mm · origine = angle avant-gauche de la face recto -->\n<project unit="mm" parts="${m.pieces.length}">\n  <tools>\n${tools}\n  </tools>\n  <parts>\n${body}\n  </parts>\n</project>\n`;

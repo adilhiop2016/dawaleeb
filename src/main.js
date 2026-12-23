@@ -6,6 +6,7 @@ import { quote, invoice } from './core/price.js';
 import * as V from './core/views.js';
 import { t } from './core/i18n.js';
 import { downloadCsv, printPage, printDevis } from './core/export.js';
+import { BOARDS, board, matPrice, resolveMat } from './core/materials.js';
 import {
   listProjects, saveProject, loadProject, duplicateProject, deleteProject,
   downloadJson, downloadText, pickJson,
@@ -30,12 +31,12 @@ const TYPE_LABEL = {
 };
 
 const PRESETS = {
-  two: { label: ['دولاب 2 باب · 180', 'Armoire 2 portes · 180'], build: () => mk(180, 240, 60, [[90, 2, [['reserve', 45], ['hanging', 150], ['shelf', 30]]], [90, 2, [['reserve', 45], ['shelf', 34], ['drawer', 20, 3], ['shoe', 18]]]]) },
-  three: { label: ['دولاب 3 باب · 240', 'Armoire 3 portes · 240'], build: () => mk(240, 240, 60, [[80, 1, [['reserve', 45], ['hanging', 165]]], [80, 1, [['reserve', 45], ['shelf', 34], ['drawer', 20, 3], ['shoe', 18]]], [80, 1, [['reserve', 45], ['shelf', 30], ['hanging', 120]]]]) },
-  sliding: { label: ['باب جرّار · 300', 'Coulissant · 300'], build: () => { const p = mk(300, 250, 65, [[150, 2, [['reserve', 50], ['hanging', 150], ['shelf', 30]]], [150, 2, [['reserve', 50], ['shelf', 34], ['drawer', 22, 3], ['shoe', 20]]]]); p.global.doorType = 'sliding'; return p; } },
-  corner: { label: ['زاوية · 260', 'Angle · 260'], build: () => mk(260, 250, 65, [[65, 1, [['reserve', 50], ['shelf', 34], ['shelf', 34], ['shelf', 34]]], [130, 2, [['reserve', 50], ['hanging', 150], ['shelf', 30]]], [65, 1, [['reserve', 50], ['drawer', 22, 4]]]]) },
-  four: { label: ['4 أبواب · 320', '4 portes · 320'], build: () => mk(320, 250, 60, [[80, 1, [['reserve', 50], ['hanging', 160]]], [80, 1, [['reserve', 50], ['shelf', 34], ['drawer', 20, 3], ['shoe', 18]]], [80, 1, [['reserve', 50], ['hanging', 160]]], [80, 1, [['reserve', 50], ['shelf', 34], ['shelf', 34], ['shelf', 34]]]]) },
-  kid: { label: ['دولاب طفل · 160', 'Armoire enfant · 160'], build: () => mk(160, 200, 55, [[80, 1, [['hanging', 110], ['shelf', 30], ['shelf', 30]]], [80, 1, [['drawer', 20, 4], ['shelf', 30]]]]) },
+  two: { label: ['دولاب 2 باب · 180', 'Armoire 2 portes · 180'], build: () => mk(180, 240, 60, [[90, 2, [['reserve', 45], ['hanging', 150], ['shelf', 30]]], [90, 2, [['reserve', 45], ['shelf', 34], ['drawer', 60, 3], ['shoe', 18]]]]) },
+  three: { label: ['دولاب 3 باب · 240', 'Armoire 3 portes · 240'], build: () => mk(240, 240, 60, [[80, 1, [['reserve', 45], ['hanging', 165]]], [80, 1, [['reserve', 45], ['shelf', 34], ['drawer', 60, 3], ['shoe', 18]]], [80, 1, [['reserve', 45], ['shelf', 30], ['hanging', 120]]]]) },
+  sliding: { label: ['باب جرّار · 300', 'Coulissant · 300'], build: () => { const p = mk(300, 250, 65, [[150, 2, [['reserve', 50], ['hanging', 150], ['shelf', 30]]], [150, 2, [['reserve', 50], ['shelf', 34], ['drawer', 66, 3], ['shoe', 20]]]]); p.global.doorType = 'sliding'; return p; } },
+  corner: { label: ['زاوية · 260', 'Angle · 260'], build: () => mk(260, 250, 65, [[65, 1, [['reserve', 50], ['shelf', 34], ['shelf', 34], ['shelf', 34]]], [130, 2, [['reserve', 50], ['hanging', 150], ['shelf', 30]]], [65, 1, [['reserve', 50], ['drawer', 66, 4]]]]) },
+  four: { label: ['4 أبواب · 320', '4 portes · 320'], build: () => mk(320, 250, 60, [[80, 1, [['reserve', 50], ['hanging', 160]]], [80, 1, [['reserve', 50], ['shelf', 34], ['drawer', 60, 3], ['shoe', 18]]], [80, 1, [['reserve', 50], ['hanging', 160]]], [80, 1, [['reserve', 50], ['shelf', 34], ['shelf', 34], ['shelf', 34]]]]) },
+  kid: { label: ['دولاب طفل · 160', 'Armoire enfant · 160'], build: () => mk(160, 200, 55, [[80, 1, [['hanging', 110], ['shelf', 30], ['shelf', 30]]], [80, 1, [['drawer', 60, 4], ['shelf', 30]]]]) },
   kitchenLow: {
     label: ['كوزينة أرضية · 240', 'Cuisine basse · 240'],
     build: () => { const p = mk(240, 92, 60, [[80, 2, [['drawer', 41, 3]]], [80, 1, [['shelf', 41]]], [80, 2, [['drawer', 41, 2]]]]); p.global.plinth = 15; p.meta.name = lang === 'ar' ? 'عناصر كوزينة أرضية' : 'Élément de cuisine basse'; return p; },
@@ -118,12 +119,18 @@ function redo() {
   render();
 }
 
-const set = (path, value) => {
-  snapshot(path);
+const assign = (path, value) => {
   const keys = path.split('.');
   let o = state;
-  for (let i = 0; i < keys.length - 1; i++) o = o[keys[i]];
+  for (let i = 0; i < keys.length - 1; i++) {
+    if (!o[keys[i]]) o[keys[i]] = {};
+    o = o[keys[i]];
+  }
   o[keys.at(-1)] = value;
+};
+const set = (path, value) => {
+  snapshot(path);
+  assign(path, value);
   render();
 };
 const get = (path) => path.split('.').reduce((o, k) => (o == null ? o : o[k]), state);
@@ -133,7 +140,7 @@ const esc = (v) => String(v ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<
 const UNIT_KEYS = { edge: 'mad_ml', hinge: 'mad', slide: 'mad', handle: 'mad', rail: 'mad', foot: 'mad', labor_m2: 'mad' };
 const unitKey = (k) => UNIT_KEYS[k] || 'mad_m2';
 
-const MUTATING = new Set(['preset', 'reset', 'add-module', 'del-module', 'add-row', 'ins', 'del-row', 'up', 'down', 'flex', 'org', 'doors', 'new', 'open', 'import-json']);
+const MUTATING = new Set(['preset', 'reset', 'add-module', 'del-module', 'add-row', 'ins', 'del-row', 'up', 'down', 'flex', 'org', 'doors', 'new', 'open', 'import-json', 'mat', 'quality', 'seed', 'open-all', 'close-all', 'animate']);
 
 function render() {
   persist();
@@ -208,7 +215,7 @@ function aside() {
     <div class="card">
       <h3>${lang === 'ar' ? 'القياسات العامة (سم)' : 'Dimensions (cm)'}</h3>
       <div class="row">
-        ${[['L', 'width'], ['H', 'height'], ['P', 'depth'], ['panel', 'panel'], ['back', 'back'], ['plinth', 'plinth']]
+        ${[['L', 'width'], ['H', 'height'], ['P', 'depth'], ['plinth', 'plinth']]
           .map(([k, key]) => `<label class="f">${L(key)}<input type="number" step="1" min="1" data-bind="global.${k}" value="${g[k]}"></label>`).join('')}
       </div>
       <div class="row" style="margin-top:8px">
@@ -217,8 +224,11 @@ function aside() {
             ${[['hinged', 'hinged'], ['sliding', 'sliding'], ['none', 'none']].map(([v, k]) => `<option value="${v}" ${g.doorType === v ? 'selected' : ''}>${L(k)}</option>`).join('')}
           </select>
         </label>
+        <span class="chip">${L('derived')}: ${g.panel} / ${g.back} mm</span>
       </div>
     </div>
+
+    ${materialsCard()}
 
     <div class="card">
       <h3>${lang === 'ar' ? 'النماذج الجاهزة' : 'Modèles types'}</h3>
@@ -234,6 +244,40 @@ function aside() {
   </aside>`;
 }
 
+const MAT_ROLES = [
+  ['body', 'mat_body', (b) => b.t >= 15 && b.t <= 19],
+  ['door', 'mat_door', (b) => b.t >= 15 && b.t <= 19],
+  ['back', 'mat_back', (b) => b.t <= 5],
+  ['drawer', 'mat_drawer', (b) => b.t === 15 || b.t === 18],
+];
+
+function swatch(look) {
+  const L = look;
+  const bg = L.kind === 'solid'
+    ? `linear-gradient(150deg,${L.base},${L.dark})`
+    : `repeating-linear-gradient(${L.kind === 'stone' ? '42deg' : '88deg'},${L.base} 0 4px,${L.vein} 4px 5px,${L.base} 5px 9px,${L.dark} 9px 10px)`;
+  return `<span class="sw" style="background:${bg};border-color:${L.edge}"></span>`;
+}
+
+function materialsCard() {
+  const A = lang === 'ar';
+  return `<div class="card">
+    <h3>${L('materials')}</h3>
+    ${MAT_ROLES.map(([role, key, fit]) => {
+      const cur = resolveMat(state, null, role);
+      const opts = Object.entries(BOARDS).filter(([, b]) => fit(b));
+      return `<div class="matrole">
+        <div class="matlbl">${L(key)}<span class="chip">${board(cur).t} mm</span></div>
+        <div class="swatches">
+          ${opts.map(([k, b]) => `<button class="sw-btn ${k === cur ? 'on' : ''}" data-act="mat" data-role="${role}" data-v="${k}"
+            title="${A ? b.ar : b.fr} · ${matPrice(state, k)} MAD/m²">${swatch(b.look)}<b>${b.t}</b></button>`).join('')}
+        </div>
+        <div class="mut matcur">${A ? board(cur).ar : board(cur).fr} · ${matPrice(state, cur)} MAD/m²</div>
+      </div>`;
+    }).join('')}
+  </div>`;
+}
+
 function moduleCard(m, i) {
   return `<div class="card">
     <h3>${lang === 'ar' ? 'الوحدة' : 'Colonne'} ${i + 1}
@@ -242,6 +286,14 @@ function moduleCard(m, i) {
       <label class="f">${lang === 'ar' ? 'العرض' : 'Largeur'}<input type="number" data-bind="modules.${i}.w" value="${m.w}"></label>
       <label class="f">${lang === 'ar' ? 'أبواب' : 'Portes'}<input type="number" min="1" max="4" data-bind="modules.${i}.doors" value="${m.doors}"></label>
     </div>
+    ${state.global.doorType === 'hinged' ? `<div class="row doorctl">
+      <label class="f">${L('door_open')}<input type="range" min="0" max="110" step="5" data-bind="modules.${i}.open" value="${m.open || 0}"><span class="chip">${m.open || 0}°</span></label>
+      ${m.doors === 1 ? `<label class="f">${L('hinge_side')}<select data-bind="modules.${i}.hingeSide">${[['left', 'left'], ['right', 'right']].map(([v, k]) => `<option value="${v}" ${(m.hingeSide || 'left') === v ? 'selected' : ''}>${L(k)}</option>`).join('')}</select></label>` : ''}
+      <label class="f">${L('mat_door')}<select data-bind="modules.${i}.mat.door">
+        <option value="">${lang === 'ar' ? 'كايلي (العام)' : 'Comme le global'}</option>
+        ${Object.entries(BOARDS).filter(([, b]) => b.t >= 15 && b.t <= 19).map(([k, b]) => `<option value="${k}" ${m.mat && m.mat.door === k ? 'selected' : ''}>${lang === 'ar' ? b.ar : b.fr}</option>`).join('')}
+      </select></label>
+    </div>` : ''}
     <ul class="rows" style="margin-top:8px">
       ${m.rows.map((r, j) => rowLi(i, j, r)).join('')}
     </ul>
@@ -260,6 +312,7 @@ function rowLi(i, j, r) {
       </select>
       <input type="number" style="width:64px" data-bind="modules.${i}.rows.${j}.h" value="${r.h}">
       ${r.type === 'drawer' ? `<input type="number" style="width:52px" min="1" max="6" data-bind="modules.${i}.rows.${j}.qty" value="${r.qty || 1}">` : ''}
+      ${r.type !== 'drawer' && state.view.contents ? `<input type="range" class="fill" min="0" max="100" step="10" title="${L('fill')}" data-bind="modules.${i}.rows.${j}.fill" value="${Math.round((r.fill == null ? 1 : r.fill) * 100)}">` : ''}
     </div>
     <div class="row" style="gap:4px">
       <button class="mini" data-act="up" data-m="${i}" data-r="${j}">↑</button>
@@ -275,10 +328,18 @@ function editorTab() {
     <div class="toolbar noprint">
       ${['shelf', 'hanging', 'drawer', 'shoe', 'reserve'].map((ty) => `<button class="btn" data-act="ins" data-v="${ty}">+ ${lbl(ty)}</button>`).join('')}
     </div>
-    ${V.axo(state, v)}
+    <div id="axoHost">${V.axo(state, v)}</div>
     <div class="toggles noprint">
-      ${[['base', 'base'], ['doors', 'show_doors'], ['shade', 'shade'], ['dims', 'dims'], ['labels', 'labels']]
+      <span class="seg">${[['line', 'q_line'], ['shaded', 'q_shaded'], ['real', 'q_real']]
+        .map(([k, key]) => `<button class="mini ${v.quality === k ? 'on' : ''}" data-act="quality" data-v="${k}">${L(key)}</button>`).join('')}</span>
+      ${[['base', 'base'], ['doors', 'show_doors'], ['contents', 'contents'], ['dims', 'dims'], ['labels', 'labels']]
         .map(([k, key]) => `<label><input type="checkbox" data-bind="view.${k}" ${v[k] ? 'checked' : ''}>${L(key)}</label>`).join('')}
+      <span class="seg">
+        <button class="mini" data-act="open-all">${L('open_all')}</button>
+        <button class="mini" data-act="close-all">${L('close_all')}</button>
+        <button class="mini" data-act="animate" data-v="90">▶ ${L('animate')}</button>
+        <button class="mini" data-act="seed" title="${L('seed')}">🎲</button>
+      </span>
       <span class="chip">${lang === 'ar' ? 'انقر على أي فراغ فالمحرّر لتعديله' : 'Cliquez un compartiment pour le modifier'}</span>
     </div>
   </div>
@@ -407,9 +468,10 @@ function prodTab() {
     <div class="card">
       <h3>${L('cutlist')} — ${q.stats.pieces} ${lang === 'ar' ? 'قطعة' : 'pièces'} · ${q.stats.m2} m² · ${q.stats.ml} ml</h3>
       <div class="scroll"><table>
-        <thead><tr><th>#</th><th>${lang === 'ar' ? 'الاسم' : 'Désignation'}</th><th class="n">L</th><th class="n">l</th><th class="n">e</th><th class="n">×${lang === 'ar' ? 'عدد' : 'Qté'}</th><th class="n">m²</th><th class="n">ml</th><th class="n">⌀32</th></tr></thead>
+        <thead><tr><th>#</th><th>${lang === 'ar' ? 'الاسم' : 'Désignation'}</th><th>${lang === 'ar' ? 'مادة' : 'Mat.'}</th><th class="n">L</th><th class="n">l</th><th class="n">e</th><th class="n">×${lang === 'ar' ? 'عدد' : 'Qté'}</th><th class="n">m²</th><th class="n">ml</th><th class="n">⌀32</th></tr></thead>
         <tbody>${panels.map((pv, i) => `<tr>
           <td>${i + 1}</td><td>${lang === 'ar' ? pv.ar : pv.fr}</td>
+          <td><span class="tagdot" style="background:${board(pv.mat).look.base};border-color:${board(pv.mat).look.dark}"></span>${board(pv.mat).code}</td>
           <td class="n">${pv.w}</td><td class="n">${pv.h}</td><td class="n">${pv.t}</td>
           <td class="n">${pv.qty}</td><td class="n">${pv.m2}</td><td class="n">${pv.ml}</td><td class="n">${pv.holes || 0}</td></tr>`).join('')}</tbody>
       </table></div>
@@ -423,9 +485,9 @@ function prodTab() {
     </div>
 
     <div class="card">
-      <h3>${L('nesting')} — 280×207 cm</h3>
-      <div class="row">${sum.map((s) => `<span class="chip">ep. ${s.t}mm → <strong>${s.sheets}</strong> ${lang === 'ar' ? 'لوح' : 'plateaux'} · ${lang === 'ar' ? 'الملء' : 'remplissage'} ${s.avgFill}% · ${L('waste')} ${s.waste}%${s.overflow ? ` · ⚠ ${s.overflow} ${lang === 'ar' ? 'قطع خارجة' : 'hors-format'}` : ''}</span>`).join('')}</div>
-      <div class="nest">${Object.entries(n).map(([th, v]) => v.sheets.map((sh, i) => nestSvg(th, v, sh, i)).join('')).join('')}</div>
+      <h3>${L('nesting')}</h3>
+      <div class="row">${sum.map((s) => `<span class="chip">${s.code} (${s.t}mm · ${s.sheetW}×${s.sheetH}) → <strong>${s.sheets}</strong> ${lang === 'ar' ? 'لوح' : 'plateaux'} · ${lang === 'ar' ? 'الملء' : 'remplissage'} ${s.avgFill}% · ${L('waste')} ${s.waste}%${s.overflow ? ` · ⚠ ${s.overflow} ${lang === 'ar' ? 'قطع خارجة' : 'hors-format'}` : ''}</span>`).join('')}</div>
+      <div class="nest">${Object.entries(n).map(([mk, v]) => v.sheets.map((sh, i) => nestSvg(mk, v, sh, i)).join('')).join('')}</div>
     </div>
 
     <div class="card">
@@ -453,8 +515,13 @@ function prodTab() {
 
     <div class="card">
       <h3>${lang === 'ar' ? 'الأسعار (MAD)' : 'Prix (MAD)'}</h3>
+      <div class="matlbl">${lang === 'ar' ? 'الألواح (MAD/m²)' : 'Panneaux (MAD/m²)'}</div>
       <div class="row">
-        ${[['panel18', 'ميلامين 18'], ['panel15', 'ميلامين 15'], ['panel3', 'ظهر 3'], ['edge', 'حافة ml'], ['hinge', 'مفصلة'], ['slide', 'سكة'], ['handle', 'مقبض'], ['labor_m2', 'يد العمل م²']]
+        ${Object.entries(BOARDS).map(([k, b]) => `<label class="f price">${swatch(b.look)}<span>${b.code}</span><input type="number" style="width:64px" data-act="matprice" data-v="${k}" value="${matPrice(state, k)}"></label>`).join('')}
+      </div>
+      <div class="matlbl" style="margin-top:10px">${lang === 'ar' ? 'العتاد والتجهيز' : 'Ferrures et façonnage'}</div>
+      <div class="row">
+        ${[['edge', 'حافة ml'], ['hinge', 'مفصلة'], ['slide', 'سكة'], ['handle', 'مقبض'], ['rail', 'أنبوب'], ['foot', 'رجل'], ['labor_m2', 'يد العمل م²']]
           .map(([k, name]) => { const u = unitKey(k); return `<label class="f">${name}<input type="number" data-bind="materials.${k}.${u}" value="${state.materials[k][u]}"></label>`; }).join('')}
       </div>
     </div>
@@ -462,15 +529,16 @@ function prodTab() {
   </div>`;
 }
 
-function nestSvg(th, v, sh, i) {
+function nestSvg(mk, v, sh, i) {
   const W = v.sheetW;
   const H = v.sheetH;
+  const look = board(v.mat || mk).look;
   const cells = sh.pieces
-    .map((pc) => `<rect x="${pc.x}" y="${pc.y}" width="${pc.w}" height="${pc.h}" fill="#efe9df" stroke="#1d1d1f" stroke-width="0.7"/>
-      <text x="${pc.x + pc.w / 2}" y="${pc.y + pc.h / 2}" text-anchor="middle" font-size="5" fill="#1d1d1f">${pc.w}×${pc.h}</text>`)
+    .map((pc) => `<rect x="${pc.x}" y="${pc.y}" width="${pc.w}" height="${pc.h}" fill="${look.base}" stroke="${look.dark}" stroke-width="0.7"/>
+      <text x="${pc.x + pc.w / 2}" y="${pc.y + pc.h / 2}" text-anchor="middle" font-size="5" fill="${look.kind === 'solid' ? '#1d1d1f' : look.vein}">${pc.w}×${pc.h}</text>`)
     .join('');
   const free = sh.free.map((f) => `<rect x="${f.x}" y="${f.y}" width="${f.w}" height="${f.h}" fill="#f7f7f7" stroke="#bbb" stroke-dasharray="3 3" stroke-width="0.5"/>`).join('');
-  return `<div class="fig"><h4>ep. ${th}mm — ${lang === 'ar' ? 'لوح' : 'pl.'} ${i + 1} <span>${sh.fill}%</span></h4>
+  return `<div class="fig"><h4>${v.code || mk} — ${lang === 'ar' ? 'لوح' : 'pl.'} ${i + 1} <span>${sh.fill}%</span></h4>
     <svg viewBox="-2 -2 ${W + 4} ${H + 4}" style="width:100%;display:block">${free}${cells}</svg></div>`;
 }
 
@@ -507,11 +575,17 @@ document.getElementById('app').addEventListener('click', async (e) => {
     if (k >= 0 && k < rows.length) [rows[j], rows[k]] = [rows[k], rows[j]];
     render();
   } else if (act === 'add-module') {
-    state.modules.push({ id: 'm' + (state.modules.length + 1), w: 60, doors: 1, rows: [{ id: 'rn' + Date.now(), type: 'shelf', h: 200 }] });
+    state.modules.push({ id: 'm' + (state.modules.length + 1), w: 60, doors: 1, open: 0, hingeSide: 'left', mat: {}, rows: [{ id: 'rn' + Date.now(), type: 'shelf', h: 200, fill: 1 }] });
     render();
   } else if (act === 'del-module' && state.modules.length > 1) { state.modules.splice(i, 1); render(); }
   else if (act === 'flex') { state.flexRow = state.modules[i].rows[j].id; render(); }
   else if (act === 'doors') { state.view.doors = v === 'true'; render(); }
+  else if (act === 'mat') { setMat(el.dataset.role, v); }
+  else if (act === 'quality') { snapshot('quality'); state.view.quality = v; render(); }
+  else if (act === 'seed') { snapshot('seed'); state.view.seed = 'dlo-' + Math.random().toString(36).slice(2, 7); render(); }
+  else if (act === 'open-all') { tweenDoors(90); }
+  else if (act === 'close-all') { tweenDoors(0); }
+  else if (act === 'animate') { tweenDoors(Number(v) || 90); }
   else if (act === 'org') { state.sections = [Math.round(state.global.P / 2)]; render(); }
   else if (act === 'dense') { dense = el.checked; render(); }
   else if (act === 'save') { currentId = saveProject(currentId, state); render(); }
@@ -541,10 +615,27 @@ document.getElementById('app').addEventListener('input', (e) => {
   const el = e.target;
   if (el.dataset.bind) {
     const path = el.dataset.bind;
-    const val = el.type === 'checkbox' ? el.checked : el.type === 'number' ? Number(el.value) : el.value;
+    if (/\.open$/.test(path)) {
+      snapshot(path);
+      assign(path, Number(el.value));
+      const chip = el.parentElement.querySelector('.chip');
+      if (chip) chip.textContent = `${el.value}°`;
+      paintCanvas();
+      persist();
+      return;
+    }
+    let val = el.type === 'checkbox' ? el.checked : el.type === 'number' || el.type === 'range' ? Number(el.value) : el.value;
+    if (path.endsWith('.fill')) val = Number(el.value) / 100;
     set(path, val);
   } else if (el.dataset.act === 'margin') {
     margin = Number(el.value) || 0;
+    render();
+  } else if (el.dataset.act === 'matprice') {
+    snapshot('matprice');
+    state.matPrices[el.dataset.v] = Number(el.value) || 0;
+    persist();
+  } else if (el.dataset.act === 'dense') {
+    dense = el.checked;
     render();
   }
 });
@@ -567,16 +658,47 @@ document.getElementById('app').addEventListener('change', (e) => {
   }
 });
 
+function setMat(role, key) {
+  if (!BOARDS[key]) return;
+  snapshot('mat-' + role);
+  state.global.mat[role] = key;
+  if (role === 'body') state.global.panel = board(key).t;
+  if (role === 'back') state.global.back = board(key).t;
+  render();
+}
+
+let anim = null;
+function paintCanvas() {
+  const host = document.getElementById('axoHost');
+  if (host) host.innerHTML = V.axo(state, state.view);
+}
+function tweenDoors(target) {
+  if (anim) cancelAnimationFrame(anim);
+  snapshot('doors');
+  const from = state.modules.map((m) => Number(m.open) || 0);
+  const t0 = performance.now();
+  const dur = 900;
+  const step = (now) => {
+    const k = Math.min(1, (now - t0) / dur);
+    const e = k < 0.5 ? 2 * k * k : 1 - Math.pow(-2 * k + 2, 2) / 2;
+    state.modules.forEach((m, i) => { m.open = Math.round(from[i] + (target - from[i]) * e); });
+    paintCanvas();
+    if (k < 1) anim = requestAnimationFrame(step);
+    else { anim = null; render(); }
+  };
+  anim = requestAnimationFrame(step);
+}
+
 function insertRow(mi, type) {
   const m = state.modules[Number.isNaN(mi) ? sel.m : mi] || state.modules[0];
-  m.rows.splice(sel.r + 1, 0, { id: 'r' + Math.random().toString(36).slice(2, 7), type, h: type === 'drawer' ? 20 : 30, qty: 1 });
+  m.rows.splice(sel.r + 1, 0, { id: 'r' + Math.random().toString(36).slice(2, 7), type, h: type === 'drawer' ? 60 : 30, qty: 1 });
   render();
 }
 
 function exportCsv() {
   const { panels } = cutList(state);
-  const rows = [['Ref', 'Désignation', 'FR', 'Longueur', 'Largeur', 'Ep', 'Qty', 'm2', 'ml', 'Perçages']];
-  panels.forEach((pv, i) => rows.push([String(i + 1).padStart(3, '0'), pv.ar, pv.fr, pv.w, pv.h, pv.t, pv.qty, pv.m2, pv.ml, pv.holes || 0]));
+  const rows = [['Ref', 'Désignation', 'FR', 'Matière', 'Longueur', 'Largeur', 'Ep', 'Qty', 'm2', 'ml', 'Perçages']];
+  panels.forEach((pv, i) => rows.push([String(i + 1).padStart(3, '0'), pv.ar, pv.fr, board(pv.mat).code, pv.w, pv.h, pv.t, pv.qty, pv.m2, pv.ml, pv.holes || 0]));
   downloadCsv(rows, `debit-${state.meta.ref || 'armoire'}.csv`);
 }
 

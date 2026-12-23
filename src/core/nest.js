@@ -1,19 +1,22 @@
+import { board, sheetOf } from './materials.js';
+
 const KERF = 0.3;
 const MARGIN = 2;
 
 export function nest(panels, opts = {}) {
-  const sheetW = opts.sheetW ?? 280;
-  const sheetH = opts.sheetH ?? 207;
   const groups = {};
   panels.forEach((pv) => {
-    const k = String(pv.t);
+    const k = pv.mat || String(pv.t);
     (groups[k] = groups[k] || []).push(...Array.from({ length: pv.qty }, () => ({
       ref: pv.ref || pv.kind, ar: pv.ar, fr: pv.fr, w: pv.w, h: pv.h, t: pv.t, edge: pv.ml / pv.qty,
     })));
   });
 
   const result = {};
-  Object.entries(groups).forEach(([thick, list]) => {
+  Object.entries(groups).forEach(([matKey, list]) => {
+    const size = sheetOf(matKey);
+    const sheetW = opts.sheetW ?? size.W;
+    const sheetH = opts.sheetH ?? size.H;
     const pieces = list
       .map((x) => ({ ...x, area: x.w * x.h }))
       .sort((a, b) => b.area - a.area);
@@ -49,7 +52,8 @@ export function nest(panels, opts = {}) {
     });
 
     const usable = usableW * usableH;
-    result[thick] = {
+    result[matKey] = {
+      mat: matKey, code: board(matKey).code, name: board(matKey).fr, t: board(matKey).t,
       sheetW, sheetH,
       sheets: sheets.map((s) => {
         const used = s.pieces.reduce((a, b) => a + b.w * b.h, 0);
@@ -93,8 +97,13 @@ function splitFree(frees, spot) {
 }
 
 export function nestSummary(n) {
-  return Object.entries(n).map(([t, v]) => ({
-    t: Number(t),
+  return Object.entries(n).map(([matKey, v]) => ({
+    mat: matKey,
+    code: v.code || matKey,
+    name: v.name || '',
+    t: v.t || Number(matKey) || 0,
+    sheetW: v.sheetW,
+    sheetH: v.sheetH,
     sheets: v.sheets.length,
     avgFill: Math.round(v.sheets.reduce((s, x) => s + x.fill, 0) / (v.sheets.length || 1)),
     waste: 100 - Math.round(v.sheets.reduce((s, x) => s + x.fill, 0) / (v.sheets.length || 1)),
