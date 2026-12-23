@@ -21,7 +21,10 @@ npm run preview
 **`dist-offline/index.html`**, un **fichier unique** où le JS et le CSS sont intégrés
 (`scripts/offline.mjs`). C'est nécessaire car Chrome refuse, en `file://`, de charger un
 `<script type="module">` externe (origine `null` → CORS) : sans inlining, la page double-cliquée
-reste vide. Copier ce fichier (avec `icons/` et `START-HERE.txt`, ou l'archive ZIP du dossier)
+reste vide. L'injection utilise une **fonction** de remplacement : une chaîne déclenche
+l'expansion `$&` / `$1`, et le code minifié contient `$&&` — le bundle livrait alors une page vide.
+Le script vérifie aussi qu'il ne reste qu'un seul `</script>` et un seul `</style>`.
+Copier ce fichier (avec `icons/` et `START-HERE.txt`, ou l'archive ZIP du dossier)
 sur une clé USB et double-cliquer `index.html` : éditeur, planche, nomenclature, devis et
 impression PDF fonctionnent sans serveur ni internet ; les projets restent dans le
 `localStorage` du poste. Le service worker et le manifest ne s'activent qu'en `http(s)`.
@@ -62,6 +65,9 @@ le bouton 🎲 mélange.
 - Unités de saisie **cm**, export CNC en **mm**, origine = angle avant-gauche de la face recto.
 - **Les épaisseurs viennent des matériaux** : `global.panel` et `global.back` sont déduits du panneau
   choisi pour la caisse et le fond ; une colonne peut prendre sa propre matière de porte.
+  ⚠ `global.L/H/P/plinth` sont en **cm** alors que `global.panel` et `global.back` viennent du catalogue
+  en **mm** : toute cote *dessinée* doit diviser par 10 (`g.panel / 10`), sinon les chants sortent 10× trop épais.
+  La couleur `look.edge` (PVC du chant) est celle de ces bandes, pas la teinte de la face.
 - Bank de tiroirs : la hauteur saisie est celle du **rangée complète**, répartie en `qty` façades
   avec jeu de 3 mm ; chaque façade ≥ 12 cm sinon le moteur d'avis le signale (glisse).
 - Chant de fond : **10 mm** ; profondeur des plateaux = `P − 10`.
