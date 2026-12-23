@@ -1,0 +1,444 @@
+import { defaultProject, clone } from './core/model.js';
+import { cutList } from './core/geometry.js';
+import { advisories } from './core/rules.js';
+import { nest, nestSummary } from './core/nest.js';
+import { quote } from './core/price.js';
+import * as V from './core/views.js';
+import { t } from './core/i18n.js';
+import { downloadCsv, printPage } from './core/export.js';
+import {
+  listProjects, saveProject, loadProject, duplicateProject, deleteProject,
+  downloadJson, downloadText, pickJson,
+} from './core/storage.js';
+import { cncModel, toXml, toPointsCsv } from './core/cnc.js';
+
+let currentId = null;
+
+const KEY = 'dawaleeb:v1';
+let lang = 'ar';
+let tab = 'editor';
+let sel = { m: 0, r: 0 };
+let margin = 25;
+let dense = true;
+
+const TYPE_LABEL = {
+  shelf: ['رفّ', 'Plateau'],
+  hanging: ['معلّقة', 'Penderie'],
+  drawer: ['درج', 'Tiroir'],
+  shoe: ['رفّ أحذية', 'Casier'],
+  reserve: ['فوقاني', 'Réserve'],
+};
+
+const PRESETS = {
+  two: { label: ['دولاب 2 باب · 180', 'Armoire 2 portes · 180'], build: () => mk(180, 240, 60, [[90, 2, [['reserve', 45], ['hanging', 150], ['shelf', 30]]], [90, 2, [['reserve', 45], ['shelf', 34], ['drawer', 20, 3], ['shoe', 18]]]]) },
+  three: { label: ['دولاب 3 باب · 240', 'Armoire 3 portes · 240'], build: () => mk(240, 240, 60, [[80, 1, [['reserve', 45], ['hanging', 165]]], [80, 1, [['reserve', 45], ['shelf', 34], ['drawer', 20, 3], ['shoe', 18]]], [80, 1, [['reserve', 45], ['shelf', 30], ['hanging', 120]]]]) },
+  sliding: { label: ['باب جرّار · 300', 'Coulissant · 300'], build: () => { const p = mk(300, 250, 65, [[150, 2, [['reserve', 50], ['hanging', 150], ['shelf', 30]]], [150, 2, [['reserve', 50], ['shelf', 34], ['drawer', 22, 3], ['shoe', 20]]]]); p.global.doorType = 'sliding'; return p; } },
+  corner: { label: ['زاوية · 260', 'Angle · 260'], build: () => mk(260, 250, 65, [[65, 1, [['reserve', 50], ['shelf', 34], ['shelf', 34], ['shelf', 34]]], [130, 2, [['reserve', 50], ['hanging', 150], ['shelf', 30]]], [65, 1, [['reserve', 50], ['drawer', 22, 4]]]]) },
+  four: { label: ['4 أبواب · 320', '4 portes · 320'], build: () => mk(320, 250, 60, [[80, 1, [['reserve', 50], ['hanging', 160]]], [80, 1, [['reserve', 50], ['shelf', 34], ['drawer', 20, 3], ['shoe', 18]]], [80, 1, [['reserve', 50], ['hanging', 160]]], [80, 1, [['reserve', 50], ['shelf', 34], ['shelf', 34], ['shelf', 34]]]]) },
+  kid: { label: ['دولاب طفل · 160', 'Armoire enfant · 160'], build: () => mk(160, 200, 55, [[80, 1, [['hanging', 110], ['shelf', 30], ['shelf', 30]]], [80, 1, [['drawer', 20, 4], ['shelf', 30]]]]) },
+};
+
+function mk(L, H, P, mods) {
+  const p = defaultProject();
+  p.global.L = L;
+  p.global.H = H;
+  p.global.P = P;
+  p.modules = mods.map(([w, doors, rows], i) => ({
+    id: 'm' + (i + 1),
+    w,
+    doors,
+    rows: rows.map(([type, h, qty], j) => ({ id: 'r' + i + '_' + j, type, h, qty: qty || 1 })),
+  }));
+  p.flexRow = p.modules[0].rows[1]?.id;
+  return p;
+}
+
+let state = restore();
+
+function restore() {
+  try {
+    const raw = localStorage.getItem(KEY);
+    if (raw) return JSON.parse(raw);
+  } catch (e) { void e; }
+  return defaultProject();
+}
+function persist() {
+  localStorage.setItem(KEY, JSON.stringify(state));
+}
+
+const set = (path, value) => {
+  const keys = path.split('.');
+  let o = state;
+  for (let i = 0; i < keys.length - 1; i++) o = o[keys[i]];
+  o[keys.at(-1)] = value;
+  render();
+};
+const get = (path) => path.split('.').reduce((o, k) => (o == null ? o : o[k]), state);
+const L = (k) => t(k, lang);
+const lbl = (type) => (lang === 'ar' ? TYPE_LABEL[type][0] : TYPE_LABEL[type][1]);
+
+function render() {
+  persist();
+  document.getElementById('app').innerHTML = `
+    ${header()}
+    <main>
+      ${tab === 'prod' ? '' : aside()}
+      <section>${tab === 'editor' ? editorTab() : tab === 'sheet' ? sheetTab() : prodTab()}</section>
+    </main>`;
+  const hit = document.querySelector(`[data-sel="${sel.m}-${sel.r}"]`);
+  if (hit) {
+    hit.setAttribute('fill', 'rgba(208,2,27,.14)');
+    hit.setAttribute('stroke', '#d0021b');
+    hit.setAttribute('stroke-width', '0.5');
+  }
+}
+
+function header() {
+  return `<header class="top">
+    <div class="logo">د</div>
+    <div><strong>${L('app')}</strong><div class="mut">${lang === 'ar' ? "Concepteur d'armoires · débit & devis" : 'محرّر الدواليب · لائحة القص والتقدير'}</div></div>
+    <nav class="tabs">
+      ${['editor', 'sheet', 'prod'].map((k) => `<button class="tab" data-act="tab" data-v="${k}" aria-selected="${tab === k}">${k === 'editor' ? L('tab_editor') : k === 'sheet' ? L('tab_sheet') : L('tab_prod')}</button>`).join('')}
+    </nav>
+    <div class="spacer"></div>
+    <button class="btn" data-act="lang">${lang === 'ar' ? 'FR' : 'عربي'}</button>
+    <button class="btn" data-act="csv">CSV</button>
+    <button class="btn red" data-act="print">${L('print')}</button>
+  </header>`;
+}
+
+function projectsCard() {
+  const list = listProjects();
+  const AR = lang === 'ar';
+  return `<div class="card">
+    <h3>${AR ? 'المشاريع المحفوظة' : 'Projets enregistrés'}</h3>
+    <input type="text" data-bind="meta.name" value="${state.meta.name}" placeholder="${AR ? 'اسم المشروع' : 'Nom du projet'}">
+    <div class="row" style="margin-top:8px">
+      <button class="btn red" data-act="save">${AR ? 'حفظ' : 'Enregistrer'}</button>
+      <button class="btn" data-act="new">${AR ? 'جديد' : 'Nouveau'}</button>
+      <button class="btn" data-act="export-json">JSON ↓</button>
+      <button class="btn" data-act="import-json">${AR ? 'استيراد' : 'Importer'}</button>
+    </div>
+    ${list.length ? `<ul class="rows" style="margin-top:8px">
+      ${list.map((r) => `<li class="${r.id === currentId ? 'sel' : ''}">
+        <button class="btn" data-act="open" data-v="${r.id}" style="text-align:start">${r.name}<div class="chip">${r.at.slice(0, 10)}</div></button>
+        <div class="row" style="gap:4px">
+          <button class="mini" data-act="dup" data-v="${r.id}">⧉</button>
+          <button class="mini" data-act="del" data-v="${r.id}">×</button>
+        </div>
+        <span class="chip">${r.data.global.L}×${r.data.global.H}</span>
+      </li>`).join('')}</ul>` : `<div class="chip" style="margin-top:8px">${AR ? 'لا مشروع محفوظ بعد.' : 'Aucun projet enregistré.'}</div>`}
+  </div>`;
+}
+
+function aside() {
+  const g = state.global;
+  return `<aside>
+    ${projectsCard()}
+    <div class="card">
+      <h3>${lang === 'ar' ? 'القياسات العامة (سم)' : 'Dimensions (cm)'}</h3>
+      <div class="row">
+        ${[['L', 'width'], ['H', 'height'], ['P', 'depth'], ['panel', 'panel'], ['back', 'back'], ['plinth', 'plinth']]
+          .map(([k, key]) => `<label class="f">${L(key)}<input type="number" step="1" min="1" data-bind="global.${k}" value="${g[k]}"></label>`).join('')}
+      </div>
+      <div class="row" style="margin-top:8px">
+        <label class="f">${L('doors')}
+          <select data-bind="global.doorType">
+            ${[['hinged', 'hinged'], ['sliding', 'sliding'], ['none', 'none']].map(([v, k]) => `<option value="${v}" ${g.doorType === v ? 'selected' : ''}>${L(k)}</option>`).join('')}
+          </select>
+        </label>
+      </div>
+    </div>
+
+    <div class="card">
+      <h3>${lang === 'ar' ? 'النماذج الجاهزة' : 'Modèles types'}</h3>
+      <div class="row">${Object.entries(PRESETS).map(([k, v]) => `<button class="btn" data-act="preset" data-v="${k}">${lang === 'ar' ? v.label[0] : v.label[1]}</button>`).join('')}</div>
+    </div>
+
+    ${state.modules.map((m, i) => moduleCard(m, i)).join('')}
+
+    <div class="card">
+      <button class="btn" data-act="add-module">+ ${lang === 'ar' ? 'وحدة جديدة' : 'Nouvelle colonne'}</button>
+      <button class="btn" data-act="reset">${lang === 'ar' ? 'استرجاع الأصلي' : 'Réinitialiser'}</button>
+    </div>
+  </aside>`;
+}
+
+function moduleCard(m, i) {
+  return `<div class="card">
+    <h3>${lang === 'ar' ? 'الوحدة' : 'Colonne'} ${i + 1}
+      <button class="mini" data-act="del-module" data-m="${i}" title="supprimer">×</button></h3>
+    <div class="row">
+      <label class="f">${lang === 'ar' ? 'العرض' : 'Largeur'}<input type="number" data-bind="modules.${i}.w" value="${m.w}"></label>
+      <label class="f">${lang === 'ar' ? 'أبواب' : 'Portes'}<input type="number" min="1" max="4" data-bind="modules.${i}.doors" value="${m.doors}"></label>
+    </div>
+    <ul class="rows" style="margin-top:8px">
+      ${m.rows.map((r, j) => rowLi(i, j, r)).join('')}
+    </ul>
+    <div class="row" style="margin-top:8px">
+      ${Object.keys(TYPE_LABEL).map((ty) => `<button class="mini" data-act="add-row" data-m="${i}" data-v="${ty}" title="${lbl(ty)}">+${lbl(ty).split(' ')[0]}</button>`).join('')}
+    </div>
+  </div>`;
+}
+
+function rowLi(i, j, r) {
+  const on = sel.m === i && sel.r === j;
+  return `<li class="${on ? 'sel' : ''}" data-act="select" data-m="${i}" data-r="${j}">
+    <div>
+      <select data-bind="modules.${i}.rows.${j}.type" ${lang === 'ar' ? 'dir=rtl' : ''}>
+        ${Object.keys(TYPE_LABEL).map((ty) => `<option value="${ty}" ${r.type === ty ? 'selected' : ''}>${lbl(ty)}</option>`).join('')}
+      </select>
+      <input type="number" style="width:64px" data-bind="modules.${i}.rows.${j}.h" value="${r.h}">
+      ${r.type === 'drawer' ? `<input type="number" style="width:52px" min="1" max="6" data-bind="modules.${i}.rows.${j}.qty" value="${r.qty || 1}">` : ''}
+    </div>
+    <div class="row" style="gap:4px">
+      <button class="mini" data-act="up" data-m="${i}" data-r="${j}">↑</button>
+      <button class="mini" data-act="down" data-m="${i}" data-r="${j}">↓</button>
+    </div>
+    <button class="mini" data-act="del-row" data-m="${i}" data-r="${j}">×</button>
+  </li>`;
+}
+
+function editorTab() {
+  const v = state.view;
+  return `<div class="canvas">
+    <div class="toolbar noprint">
+      ${['shelf', 'hanging', 'drawer', 'shoe', 'reserve'].map((ty) => `<button class="btn" data-act="ins" data-v="${ty}">+ ${lbl(ty)}</button>`).join('')}
+    </div>
+    ${V.axo(state, v)}
+    <div class="toggles noprint">
+      ${[['base', 'base'], ['doors', 'show_doors'], ['shade', 'shade'], ['dims', 'dims'], ['labels', 'labels']]
+        .map(([k, key]) => `<label><input type="checkbox" data-bind="view.${k}" ${v[k] ? 'checked' : ''}>${L(key)}</label>`).join('')}
+      <span class="chip">${lang === 'ar' ? 'انقر على أي فراغ فالمحرّر لتعديله' : 'Cliquez un compartiment pour le modifier'}</span>
+    </div>
+  </div>
+  ${selectedCard()}`;
+}
+
+function selectedCard() {
+  const m = state.modules[sel.m];
+  if (!m) return '';
+  const r = m.rows[sel.r];
+  if (!r) return '';
+  return `<div class="card" style="margin-top:12px">
+    <h3>${lang === 'ar' ? 'العنصر المحدّد' : 'Élément sélectionné'} — ${lbl(r.type)} (${lang === 'ar' ? 'الوحدة' : 'Col.'} ${sel.m + 1})</h3>
+    <div class="row">
+      <label class="f">${lang === 'ar' ? 'الارتفاع' : 'Hauteur'}<input type="number" data-bind="modules.${sel.m}.rows.${sel.r}.h" value="${r.h}"></label>
+      ${r.type === 'drawer' ? `<label class="f">${lang === 'ar' ? 'العدد' : 'Quantité'}<input type="number" min="1" max="6" data-bind="modules.${sel.m}.rows.${sel.r}.qty" value="${r.qty || 1}"></label>` : ''}
+      <label class="f"><input type="radio" name="flex" data-act="flex" data-m="${sel.m}" data-r="${sel.r}" ${state.flexRow === r.id ? 'checked' : ''}>${lang === 'ar' ? 'عنصر مرن (يمتص الفرق)' : 'Élément flexible'}</label>
+    </div>
+  </div>`;
+}
+
+function sheetTab() {
+  const avis = advisories(state);
+  const v = state.view;
+  const g = state.global;
+  return `<div class="sheet">
+    <div class="row" style="justify-content:space-between;margin-bottom:10px">
+      <div><strong>${state.meta.name}</strong> <span class="mut">${g.L}×${g.H}×${g.P} cm</span></div>
+      <div class="row noprint">
+        <label class="f">${lang === 'ar' ? 'مقطع' : 'Coupe'}<input type="number" step="5" value="${state.sections[0]}" data-bind="sections.0"></label>
+        <button class="btn" data-act="org">${lang === 'ar' ? 'ترتيب تلقائي' : 'Organiser'}</button>
+      </div>
+    </div>
+    <div class="grid2">
+      <div class="fig"><h4>${L('front_view')} <span class="row noprint">${[['false', 'without_doors'], ['true', 'with_doors']].map(([d, k]) => `<button class="mini" data-act="doors" data-v="${d}" style="width:auto">${L(k)}</button>`).join('')}</span></h4>${V.front(state, { ...v, doors: v.doors })}</div>
+      <div class="fig"><h4>${L('section')} <span>a ${state.sections[0]} cm</span></h4>${V.section(state, state.sections[0], v)}</div>
+    </div>
+    <div class="grid2" style="margin-top:12px">
+      <div class="fig"><h4>${L('plan')}</h4>${V.plan(state, v)}</div>
+      <div class="fig"><h4>${L('axo')}</h4>${V.axo(state, { ...v, doors: false })}</div>
+    </div>
+    <div class="fig" style="margin-top:12px">
+      <h4>${L('warnings')}</h4>
+      ${avis.length ? avis.map((a) => `<div class="avis ${a.level === 'info' ? 'info' : ''}">${lang === 'ar' ? a.ar : a.fr}</div>`).join('') : `<div class="mut">${lang === 'ar' ? 'لا تنبيهات — التصميم سليم.' : 'Aucune alerte — projet conforme.'}</div>`}
+    </div>
+    ${titleBlock()}
+  </div>`;
+}
+
+function titleBlock() {
+  const q = quote(state, margin);
+  return `<div class="fig" style="margin-top:12px;display:grid;grid-template-columns:repeat(4,1fr);gap:8px;font-size:12px">
+    <div><div class="mut">${lang === 'ar' ? 'المشروع' : 'Projet'}</div><strong>${state.meta.name}</strong></div>
+    <div><div class="mut">${lang === 'ar' ? 'الزبون' : 'Client'}</div>${state.meta.client || '—'}</div>
+    <div><div class="mut">${lang === 'ar' ? 'المرجع' : 'Réf.'}</div>${state.meta.ref || '—'}</div>
+    <div><div class="mut">${lang === 'ar' ? 'التاريخ' : 'Date'}</div>${state.meta.date}</div>
+    <div><div class="mut">${lang === 'ar' ? 'عدد القطع' : 'Pièces'}</div>${q.stats.pieces}</div>
+    <div><div class="mut">${lang === 'ar' ? 'السطح' : 'Surface'}</div>${q.stats.m2} m²</div>
+    <div><div class="mut">${lang === 'ar' ? 'الحافة' : 'Chants'}</div>${q.stats.ml} ml</div>
+    <div><div class="mut">${lang === 'ar' ? 'الثمن' : 'Total'}</div>${q.price} MAD</div>
+  </div>`;
+}
+
+function prodTab() {
+  const { panels } = cutList(state);
+  const q = quote(state, margin);
+  const n = nest(panels);
+  const sum = nestSummary(n);
+  return `<div>
+    <div class="card">
+      <h3>${L('cutlist')} — ${q.stats.pieces} ${lang === 'ar' ? 'قطعة' : 'pièces'} · ${q.stats.m2} m² · ${q.stats.ml} ml</h3>
+      <div class="scroll"><table>
+        <thead><tr><th>#</th><th>${lang === 'ar' ? 'الاسم' : 'Désignation'}</th><th class="n">L</th><th class="n">l</th><th class="n">e</th><th class="n">×${lang === 'ar' ? 'عدد' : 'Qté'}</th><th class="n">m²</th><th class="n">ml</th><th class="n">⌀32</th></tr></thead>
+        <tbody>${panels.map((pv, i) => `<tr>
+          <td>${i + 1}</td><td>${lang === 'ar' ? pv.ar : pv.fr}</td>
+          <td class="n">${pv.w}</td><td class="n">${pv.h}</td><td class="n">${pv.t}</td>
+          <td class="n">${pv.qty}</td><td class="n">${pv.m2}</td><td class="n">${pv.ml}</td><td class="n">${pv.holes || 0}</td></tr>`).join('')}</tbody>
+      </table></div>
+      <div class="row noprint" style="margin-top:10px">
+        <button class="btn" data-act="csv">CSV ${lang === 'ar' ? 'لائحة' : 'débit'}</button>
+        <button class="btn red" data-act="cnc-xml">CNC XML ↓</button>
+        <button class="btn" data-act="cnc-pts">CSV ${lang === 'ar' ? 'نقاط الثقب' : 'points de perçage'}</button>
+        <label class="f"><input type="checkbox" data-act="dense" ${dense ? 'checked' : ''}>${lang === 'ar' ? 'صفوف كل 32mm' : 'Rangs tous les 32 mm'}</label>
+        <span class="chip">⌀5 / ⌀35×13 / ⌀10 · ${lang === 'ar' ? 'الأصل = الزاوية الأمامية اليسرى للوجه' : 'origine = angle avant-gauche, face recto'}</span>
+      </div>
+    </div>
+
+    <div class="card">
+      <h3>${L('nesting')} — 280×207 cm</h3>
+      <div class="row">${sum.map((s) => `<span class="chip">ep. ${s.t}mm → <strong>${s.sheets}</strong> ${lang === 'ar' ? 'لوح' : 'plateaux'} · ${lang === 'ar' ? 'الملء' : 'remplissage'} ${s.avgFill}% · ${L('waste')} ${s.waste}%${s.overflow ? ` · ⚠ ${s.overflow} ${lang === 'ar' ? 'قطع خارجة' : 'hors-format'}` : ''}</span>`).join('')}</div>
+      <div class="nest">${Object.entries(n).map(([th, v]) => v.sheets.map((sh, i) => nestSvg(th, v, sh, i)).join('')).join('')}</div>
+    </div>
+
+    <div class="card">
+      <h3>${L('quote')}</h3>
+      <table>
+        <thead><tr><th>${lang === 'ar' ? 'البند' : 'Désignation'}</th><th class="n">${lang === 'ar' ? 'الكمية' : 'Qté'}</th><th class="n">MAD/${lang === 'ar' ? 'وحدة' : 'u'}</th><th class="n">Total</th></tr></thead>
+        <tbody>
+          ${q.boards.map((b) => `<tr><td>${lang === 'ar' ? b.ar : b.fr}</td><td class="n">${b.qty}</td><td class="n">${b.unit}</td><td class="n">${b.total}</td></tr>`).join('')}
+          <tr><td>${lang === 'ar' ? q.edge.ar : q.edge.fr}</td><td class="n">${q.edge.qty}</td><td class="n">${q.edge.unit}</td><td class="n">${q.edge.total}</td></tr>
+          ${q.hardware.map((h) => `<tr><td>${lang === 'ar' ? h.ar : h.fr}</td><td class="n">${h.qty}</td><td class="n">${h.unit}</td><td class="n">${h.total}</td></tr>`).join('')}
+          <tr><td>${lang === 'ar' ? q.labor.ar : q.labor.fr}</td><td class="n">${q.labor.qty}</td><td class="n">${q.labor.unit}</td><td class="n">${q.labor.total}</td></tr>
+        </tbody>
+        <tfoot>
+          <tr><td>${lang === 'ar' ? 'الكلفة' : 'Coût matière'}</td><td></td><td></td><td class="n">${q.cost} MAD</td></tr>
+          <tr><td><input type="number" style="width:60px" data-act="margin" value="${margin}"> % ${lang === 'ar' ? 'ربح' : 'marge'}</td><td></td><td></td><td class="n">${q.margin} MAD</td></tr>
+          <tr><td class="total">${L('total')} ${lang === 'ar' ? 'للزبون' : 'client'}</td><td></td><td></td><td class="n total">${q.price} MAD</td></tr>
+        </tfoot>
+      </table>
+      <div class="row noprint" style="margin-top:10px">
+        <input class="w" type="text" placeholder="${lang === 'ar' ? 'اسم الزبون' : 'Client'}" data-bind="meta.client" value="${state.meta.client}">
+        <input class="w" type="text" placeholder="${lang === 'ar' ? 'المرجع' : 'Référence'}" data-bind="meta.ref" value="${state.meta.ref}">
+        <button class="btn red" data-act="print">${lang === 'ar' ? 'طباعة التقدير' : 'Imprimer le devis'}</button>
+      </div>
+    </div>
+
+    <div class="card">
+      <h3>${lang === 'ar' ? 'الأسعار (MAD)' : 'Prix (MAD)'}</h3>
+      <div class="row">
+        ${[['panel18', 'ميلامين 18'], ['panel15', 'ميلامين 15'], ['panel3', 'ظهر 3'], ['edge', 'حافة ml'], ['hinge', 'مفصلة'], ['slide', 'سكة'], ['handle', 'مقبض'], ['labor_m2', 'يد العمل م²']]
+          .map(([k, name]) => `<label class="f">${name}<input type="number" data-bind="materials.${k}.mad_m2" value="${state.materials[k].mad_m2 ?? state.materials[k].mad}"></label>`).join('')}
+      </div>
+    </div>
+  </div>`;
+}
+
+function nestSvg(th, v, sh, i) {
+  const W = v.sheetW;
+  const H = v.sheetH;
+  const cells = sh.pieces
+    .map((pc) => `<rect x="${pc.x}" y="${pc.y}" width="${pc.w}" height="${pc.h}" fill="#efe9df" stroke="#1d1d1f" stroke-width="0.7"/>
+      <text x="${pc.x + pc.w / 2}" y="${pc.y + pc.h / 2}" text-anchor="middle" font-size="5" fill="#1d1d1f">${pc.w}×${pc.h}</text>`)
+    .join('');
+  const free = sh.free.map((f) => `<rect x="${f.x}" y="${f.y}" width="${f.w}" height="${f.h}" fill="#f7f7f7" stroke="#bbb" stroke-dasharray="3 3" stroke-width="0.5"/>`).join('');
+  return `<div class="fig"><h4>ep. ${th}mm — ${lang === 'ar' ? 'لوح' : 'pl.'} ${i + 1} <span>${sh.fill}%</span></h4>
+    <svg viewBox="-2 -2 ${W + 4} ${H + 4}" style="width:100%;display:block">${free}${cells}</svg></div>`;
+}
+
+document.getElementById('app').addEventListener('click', async (e) => {
+  const hit = e.target.closest('[data-sel]');
+  if (hit) {
+    const [a, b] = hit.dataset.sel.split('-').map(Number);
+    sel = { m: a, r: b };
+    render();
+    return;
+  }
+  const el = e.target.closest('[data-act]');
+  if (!el) return;
+  const act = el.dataset.act;
+  const i = Number(el.dataset.m);
+  const j = Number(el.dataset.r);
+  const v = el.dataset.v;
+  if (act === 'tab') { tab = v; render(); }
+  else if (act === 'lang') { lang = lang === 'ar' ? 'fr' : 'ar'; document.documentElement.dir = lang === 'ar' ? 'rtl' : 'ltr'; render(); }
+  else if (act === 'print') printPage();
+  else if (act === 'csv') exportCsv();
+  else if (act === 'preset') { state = PRESETS[v].build(); sel = { m: 0, r: 0 }; render(); }
+  else if (act === 'reset') { state = defaultProject(); render(); }
+  else if (act === 'select') { sel = { m: i, r: j }; render(); }
+  else if (act === 'ins' || act === 'add-row') { insertRow(Number.isNaN(i) ? sel.m : i, v); }
+  else if (act === 'del-row') { state.modules[i].rows.splice(j, 1); render(); }
+  else if (act === 'up' || act === 'down') {
+    const rows = state.modules[i].rows;
+    const k = act === 'up' ? j - 1 : j + 1;
+    if (k >= 0 && k < rows.length) [rows[j], rows[k]] = [rows[k], rows[j]];
+    render();
+  } else if (act === 'add-module') {
+    state.modules.push({ id: 'm' + (state.modules.length + 1), w: 60, doors: 1, rows: [{ id: 'rn' + Date.now(), type: 'shelf', h: 200 }] });
+    render();
+  } else if (act === 'del-module' && state.modules.length > 1) { state.modules.splice(i, 1); render(); }
+  else if (act === 'flex') { state.flexRow = state.modules[i].rows[j].id; render(); }
+  else if (act === 'doors') { state.view.doors = v === 'true'; render(); }
+  else if (act === 'org') { state.sections = [Math.round(state.global.P / 2)]; render(); }
+  else if (act === 'dense') { dense = el.checked; render(); }
+  else if (act === 'save') { currentId = saveProject(currentId, state); render(); }
+  else if (act === 'new') { state = defaultProject(); currentId = null; sel = { m: 0, r: 0 }; render(); }
+  else if (act === 'open') { const d = loadProject(v); if (d) { state = d; currentId = v; sel = { m: 0, r: 0 }; render(); } }
+  else if (act === 'dup') { currentId = duplicateProject(v); state = loadProject(currentId); render(); }
+  else if (act === 'del') {
+    if (window.confirm(lang === 'ar' ? 'حذف هذا المشروع المحفوظ؟' : 'Supprimer ce projet enregistré ?')) {
+      deleteProject(v);
+      if (currentId === v) currentId = null;
+      render();
+    }
+  } else if (act === 'export-json') downloadJson(state, `${state.meta.ref || 'dawaleeb'}.json`);
+  else if (act === 'import-json') {
+    const d = await pickJson();
+    if (d && d.modules) { state = d; currentId = null; render(); }
+  } else if (act === 'cnc-xml') {
+    const m = cncModel(state, { dense });
+    downloadText(toXml(m), `cnc-${state.meta.ref || 'armoire'}.xml`, 'application/xml');
+  } else if (act === 'cnc-pts') {
+    const m = cncModel(state, { dense });
+    downloadText(toPointsCsv(m), `points-${state.meta.ref || 'armoire'}.csv`, 'text/csv;charset=utf-8;');
+  }
+});
+
+document.getElementById('app').addEventListener('input', (e) => {
+  const el = e.target;
+  if (el.dataset.bind) {
+    const path = el.dataset.bind;
+    const val = el.type === 'checkbox' ? el.checked : el.type === 'number' ? Number(el.value) : el.value;
+    set(path, val);
+  } else if (el.dataset.act === 'margin') {
+    margin = Number(el.value) || 0;
+    render();
+  }
+});
+
+document.getElementById('app').addEventListener('change', (e) => {
+  if (e.target.tagName === 'SELECT' && e.target.dataset.bind) {
+    set(e.target.dataset.bind, e.target.value);
+  }
+});
+
+function insertRow(mi, type) {
+  const m = state.modules[Number.isNaN(mi) ? sel.m : mi] || state.modules[0];
+  m.rows.splice(sel.r + 1, 0, { id: 'r' + Math.random().toString(36).slice(2, 7), type, h: type === 'drawer' ? 20 : 30, qty: 1 });
+  render();
+}
+
+function exportCsv() {
+  const { panels } = cutList(state);
+  const rows = [['Ref', 'Désignation', 'FR', 'Longueur', 'Largeur', 'Ep', 'Qty', 'm2', 'ml', 'Perçages']];
+  panels.forEach((pv, i) => rows.push([String(i + 1).padStart(3, '0'), pv.ar, pv.fr, pv.w, pv.h, pv.t, pv.qty, pv.m2, pv.ml, pv.holes || 0]));
+  downloadCsv(rows, `debit-${state.meta.ref || 'armoire'}.csv`);
+}
+
+render();
+
+if (import.meta.env?.PROD && 'serviceWorker' in navigator) {
+  navigator.serviceWorker.register(new URL('sw.js', document.baseURI).href).catch(() => {});
+}

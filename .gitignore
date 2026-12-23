@@ -1,0 +1,7 @@
+node_modules/
+dist/
+dev.log
+dev.err
+.vite/
+*.local
+.DS_Store
