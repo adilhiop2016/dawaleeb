@@ -77,7 +77,7 @@ function skin(uid, key, opt) {
   if (q === 'real' && L.kind !== 'solid') {
     const [r, gg, bl] = hex2rgb(L.vein || L.dark).map((v) => (v / 255).toFixed(3));
     defs += `<filter id="${id}N" x="-2%" y="-2%" width="104%" height="104%" color-interpolation-filters="sRGB">
-        <feTurbulence type="fractalNoise" baseFrequency="${L.freq}" numOctaves="${L.oct}" seed="${L.seed}" result="n"/>
+        <feTurbulence type="fractalNoise" baseFrequency="${L.freq}" numOctaves="${L.oct}" seed="${L.seed}" stitchTiles="stitch" result="n"/>
         <feColorMatrix in="n" type="matrix" values="0 0 0 0 ${r} 0 0 0 0 ${gg} 0 0 0 0 ${bl} 0.9 0.6 0.4 0 -0.62"/></filter>`;
     const tile = (tr, grad, pat) => `<pattern id="${id}${pat}" width="130" height="130" patternUnits="userSpaceOnUse" patternTransform="${tr}">
         <rect width="130" height="130" fill="url(#${id}${grad})"/><rect width="130" height="130" filter="url(#${id}N)" opacity="${L.kind === 'stone' ? 0.75 : 0.5}"/></pattern>`;
@@ -316,8 +316,10 @@ export function axo(p, opt = {}) {
           const D = pr(lf.hx, yBot, zOut);
           const A2 = pr(lf.hx, yTop, zIn);
           const B2 = pr(sw.fx, yTop, sw.fz + zIn);
+          const C2 = pr(sw.fx, yBot, sw.fz + zIn);
           if (Math.abs(sw.fx - lf.hx) > 2) s += `<polygon points="${pts([A2, B2, B, A])}" fill="${ms.top}" stroke="${ms.ink}" stroke-width="0.18"/>`;
           s += `<polygon points="${pts([A, B, C, D])}" fill="${th < 90 ? ms.front : ms.side}" stroke="${ms.ink}" stroke-width="0.3"/>`;
+          s += `<polygon points="${pts([B, C, C2, B2])}" fill="${ms.side}" stroke="${ms.ink}" stroke-width="0.18"/>`;
           s += `<path d="M${B[0]} ${B[1]}L${C[0]} ${C[1]}" stroke="${ms.ink}" stroke-width="0.8"/>`;
           const hy = yBot + (yTop - yBot) * 0.45;
           const hp = pr(lf.hx + (sw.fx - lf.hx) * 0.86, hy, zOut + sw.fz * 0.86);

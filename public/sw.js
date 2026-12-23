@@ -1,4 +1,4 @@
-const CACHE = 'dawaleeb-v1';
+const CACHE = 'dawaleeb-v2';
 const BASE = self.location.href.replace(/sw\.js$/, '');
 const SHELL = [BASE, BASE + 'index.html', BASE + 'manifest.webmanifest', BASE + 'icons/icon-192.png', BASE + 'icons/icon-512.png'];
 
