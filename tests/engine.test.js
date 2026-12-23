@@ -1,14 +1,15 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { defaultProject, clone } from '../src/core/model.js';
-import { normalize, buildLayout, cutList, hardware, doorHinges, doorLeaves, doorSpan, drawerStack, drawerFrontH } from '../src/core/geometry.js';
+import { normalize, buildLayout, cutList, hardware, doorHinges, doorLeaves, doorSpan, drawerStack, drawerFrontH, cm } from '../src/core/geometry.js';
 import { advisories } from '../src/core/rules.js';
 import { nest, nestSummary } from '../src/core/nest.js';
 import { quote } from '../src/core/price.js';
 
 test('module widths fill the external width exactly', () => {
   const p = normalize(clone(defaultProject()));
-  const t = p.global.panel;
+  // global.panel comes from the catalogue in mm; the engine moves in cm.
+  const t = cm(p.global.panel);
   const sum = p.modules.reduce((s, m) => s + m.w, 0);
   assert.ok(Math.abs(sum + t * (p.modules.length + 1) - p.global.L) < 0.2, `sum=${sum}`);
 });
@@ -17,9 +18,9 @@ test('rows stack between top and bottom panel', () => {
   const p = normalize(clone(defaultProject()));
   const { mods, g } = buildLayout(p);
   mods.forEach((m) => {
-    assert.equal(m.rows[0].y1, g.H - g.panel);
+    assert.equal(m.rows[0].y1, g.H - cm(g.panel));
     const last = m.rows.at(-1);
-    assert.ok(Math.abs(last.y0 - (g.plinth + g.panel)) < 0.4, `bottom=${last.y0}`);
+    assert.ok(Math.abs(last.y0 - (g.plinth + cm(g.panel))) < 0.4, `bottom=${last.y0}`);
     m.rows.forEach((r) => assert.ok(r.h >= 12, `row too small ${r.h}`));
   });
 });
@@ -111,7 +112,7 @@ test('quote is cost + margin in MAD', () => {
 
 test('drawer bank splits its row height across the fronts', () => {
   const p = clone(defaultProject());
-  p.global.L = 116;
+  p.global.L = 84;
   p.global.H = 100;
   p.modules = [{ id: 'm1', w: 80, doors: 1, rows: [{ id: 'a', type: 'drawer', h: 60, qty: 3 }] }];
   p.flexRow = 'a';

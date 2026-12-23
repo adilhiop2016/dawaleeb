@@ -61,7 +61,15 @@ export function hydrate(p) {
       open: Number.isFinite(m.open) ? Math.min(125, Math.max(0, m.open)) : 0,
       hingeSide: m.hingeSide === 'right' ? 'right' : 'left',
       mat: { ...(m.mat || {}) },
-      rows: (m.rows || []).map((r) => ({ ...r, fill: Number.isFinite(r.fill) ? Math.min(1, Math.max(0, r.fill)) : 1 })),
+      rows: (m.rows || []).map((r) => {
+        const depth = Number(r.depth);
+        return {
+          ...r,
+          fill: Number.isFinite(r.fill) ? Math.min(1, Math.max(0, r.fill)) : 1,
+          depth: Number.isFinite(depth) && depth >= 10 ? Math.min(120, Math.round(depth)) : undefined,
+          bottom: r.bottom === 'panel' ? 'panel' : 'back',
+        };
+      }),
     })),
   };
 }

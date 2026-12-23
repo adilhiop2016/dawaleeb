@@ -1,4 +1,4 @@
-import { buildLayout, doorLeaves, doorSpan, doorSwing, drawerStack } from './geometry.js';
+import { buildLayout, BACK_RECESS, cm, doorLeaves, doorSpan, doorSwing, drawerBox, drawerStack } from './geometry.js';
 import { board, resolveMat } from './materials.js';
 import { rowProps } from './props.js';
 
@@ -265,7 +265,7 @@ export function axo(p, opt = {}) {
 
   mods.forEach((m) => {
     const ms = skin(uid, resolveMat(p, p.modules.find((x) => x.id === m.id), 'body'), opt);
-    s += `<polygon points="${pts([pr(m.x1, g.H), pr(m.x1 + g.panel / 10, g.H), pr(m.x1 + g.panel / 10, g.plinth), pr(m.x1, g.plinth)])}" fill="${ms.side}" stroke="${ms.ink}" stroke-width="0.2"/>`;
+    s += `<polygon points="${pts([pr(m.x1, g.H), pr(m.x1 + cm(g.panel), g.H), pr(m.x1 + cm(g.panel), g.plinth), pr(m.x1, g.plinth)])}" fill="${ms.side}" stroke="${ms.ink}" stroke-width="0.2"/>`;
   });
 
   mods.forEach((m) => {
@@ -276,13 +276,13 @@ export function axo(p, opt = {}) {
     const open = openOf(mod, g);
     const revealed = !showDoors || open > 1;
     if (revealed) {
-      const yTop = m.rows.length ? m.rows[0].y1 : g.H - g.panel / 10;
+      const yTop = m.rows.length ? m.rows[0].y1 : g.H - cm(g.panel);
       const yBot = m.rows.length ? m.rows[m.rows.length - 1].y0 : g.plinth;
       s += `<polygon points="${pts([pr(m.x0, yTop, P), pr(m.x1, yTop, P), pr(m.x1, yBot, P), pr(m.x0, yBot, P)])}" fill="${bk.inner}" stroke="${bs.ink}" stroke-width="0.16"/>`;
     }
     m.rows.forEach((r, i) => {
       if (i === 0) return;
-      const t = g.panel / 10;
+      const t = cm(g.panel);
       s += `<polygon points="${pts([pr(m.x0, r.y1), pr(m.x1, r.y1), pr(m.x1, r.y1 - t, P), pr(m.x0, r.y1 - t, P)])}" fill="${bms.top}" stroke="${bms.ink}" stroke-width="0.22"/>`;
     });
     if (revealed && opt.contents) s += propFace(propsFor(p, g, m, opt), P - 9);
@@ -331,8 +331,8 @@ export function axo(p, opt = {}) {
     });
     if (revealed && q !== 'line') {
       // The chant PVC is a different tone than the face: without it every shelf reads as a single flat colour.
-      // g.panel is in millimetres while the drawing is in centimetres, hence the /10.
-      const t = g.panel / 10;
+      // catalogue thicknesses are mm; cm() is the only place that converts.
+      const t = cm(g.panel);
       m.rows.forEach((r, i) => {
         if (!i) return;
         if (r.type === 'drawer' || m.rows[i - 1].type === 'drawer') return;
@@ -463,7 +463,7 @@ export function axo(p, opt = {}) {
 function interiorFront(p, g, m, opt, uid, ms, ds) {
   let s = '';
   m.rows.forEach((r, i) => {
-    if (i) s += `<rect x="${m.x0}" y="${-r.y1}" width="${m.w}" height="${g.panel / 10}" fill="${ms.edge}" stroke="${ms.ink}" stroke-width="0.2"/>`;
+    if (i) s += `<rect x="${m.x0}" y="${-r.y1}" width="${m.w}" height="${cm(g.panel)}" fill="${ms.edge}" stroke="${ms.ink}" stroke-width="0.2"/>`;
     if (r.type === 'hanging') {
       s += `<path d="M${m.x0 + 6} ${-(r.y1 - 12)}H${m.x1 - 6}" stroke="${ms.ink}" stroke-width="0.7"/>`;
       if (!opt.contents) {
@@ -554,10 +554,10 @@ export function front(p, opt = {}) {
 
   s += `<rect x="${X(0)}" y="${Y(g.H)}" width="${g.L}" height="${g.H - g.plinth}" fill="${bk.inner}" stroke="${bs.ink}" stroke-width="0.28"/>`;
   if (g.plinth > 0) s += `<rect x="${X(0)}" y="${Y(g.plinth)}" width="${g.L}" height="${g.plinth}" fill="${bs.side}" stroke="${bs.ink}" stroke-width="0.22"/>`;
-  s += `<rect x="${X(0)}" y="${Y(g.H)}" width="${g.L}" height="${g.panel / 10}" fill="${bs.edge}" stroke="${bs.ink}" stroke-width="0.2"/>`;
-  s += `<rect x="${X(0)}" y="${Y(g.plinth + g.panel / 10)}" width="${g.L}" height="${g.panel / 10}" fill="${bs.edge}" stroke="${bs.ink}" stroke-width="0.2"/>`;
+  s += `<rect x="${X(0)}" y="${Y(g.H)}" width="${g.L}" height="${cm(g.panel)}" fill="${bs.edge}" stroke="${bs.ink}" stroke-width="0.2"/>`;
+  s += `<rect x="${X(0)}" y="${Y(g.plinth + cm(g.panel))}" width="${g.L}" height="${cm(g.panel)}" fill="${bs.edge}" stroke="${bs.ink}" stroke-width="0.2"/>`;
   mods.forEach((m) => {
-    s += `<rect x="${X(m.x1)}" y="${Y(g.H)}" width="${g.panel / 10}" height="${g.H - g.plinth}" fill="${bs.side}" stroke="${bs.ink}" stroke-width="0.2"/>`;
+    s += `<rect x="${X(m.x1)}" y="${Y(g.H)}" width="${cm(g.panel)}" height="${g.H - g.plinth}" fill="${bs.side}" stroke="${bs.ink}" stroke-width="0.2"/>`;
   });
 
   mods.forEach((m) => {
@@ -619,7 +619,7 @@ export function plan(p, opt = {}) {
   const Y = (z) => z;
   s += `<rect x="${X(0)}" y="${Y(0)}" width="${g.L}" height="${g.P}" fill="${bs.top}" stroke="${bs.ink}" stroke-width="0.28"/>`;
   mods.forEach((m) => {
-    s += `<rect x="${X(m.x1)}" y="${Y(0)}" width="${g.panel / 10}" height="${g.P}" fill="${bs.side}" stroke="${bs.ink}" stroke-width="0.2"/>`;
+    s += `<rect x="${X(m.x1)}" y="${Y(0)}" width="${cm(g.panel)}" height="${g.P}" fill="${bs.side}" stroke="${bs.ink}" stroke-width="0.2"/>`;
   });
   s += `<path d="M0 ${g.P - 10}H${g.L}" stroke="#8a8a8e" stroke-width="0.2" stroke-dasharray="2 2"/>`;
   if (opt.dims) {
@@ -669,7 +669,6 @@ export function plan(p, opt = {}) {
 
 export function section(p, offset, opt = {}) {
   const { g, mods } = buildLayout(p);
-  const m = mods.find((x) => offset >= x.x0 - g.panel && offset <= x.x1) || mods[0];
   const uid = 'g' + ++gid;
   const bs = skin(uid, resolveMat(p, null, 'body'), opt);
   const bk = skin(uid, resolveMat(p, null, 'back'), opt);
@@ -677,8 +676,9 @@ export function section(p, offset, opt = {}) {
   const X = (z) => z;
   const Y = (y) => -y;
   // g.panel and g.back arrive in millimetres; the drawing runs in centimetres.
-  const pc = g.panel / 10;
-  const bc = g.back / 10;
+  const pc = cm(g.panel);
+  const bc = cm(g.back);
+  const m = mods.find((x) => offset >= x.x0 - pc && offset <= x.x1) || mods[0];
   s += `<rect x="${X(0)}" y="${Y(g.H)}" width="${g.P}" height="${g.H - g.plinth}" fill="${bs.inner}" stroke="${bs.ink}" stroke-width="0.28"/>`;
   s += `<rect x="${X(0)}" y="${Y(g.plinth)}" width="${g.P}" height="${g.plinth}" fill="${bs.side}" stroke="${bs.ink}" stroke-width="0.2"/>`;
   s += `<rect x="${X(g.P - bc)}" y="${Y(g.H)}" width="${bc}" height="${g.H - g.plinth}" fill="${bk.side}" stroke="${bs.ink}" stroke-width="0.18"/>`;
@@ -691,8 +691,14 @@ export function section(p, offset, opt = {}) {
     }
     if (r.type === 'hanging') s += `<circle cx="${X(g.P - 16)}" cy="${Y(r.y1 - 12)}" r="1.6" fill="${bs.ink}"/>`;
     if (r.type === 'drawer') {
+      const box = drawerBox(g, m, r, { sideT: board(resolveMat(p, null, 'drawer')).t });
       drawerStack(r).forEach((f) => {
-        s += `<path d="M${X(2)} ${Y(f.y0 + 1)}H${X(g.P - bc - 2)}" ${THIN}/>`;
+        const yBot = f.y0 + 1;
+        const yTop = yBot + box.sideH;
+        // the drawn box is as deep as the nomenclature bills it, so the slide length reads off the coupe
+        s += `<path d="M${X(pc)} ${Y(yBot)}H${X(box.depth)}" ${THIN}/>`;
+        s += `<path d="M${X(pc)} ${Y(yTop)}H${X(box.depth)}" ${THIN}/>`;
+        s += `<rect x="${X(box.depth - pc)}" y="${Y(yTop)}" width="${pc}" height="${box.sideH}" fill="${bs.side}" stroke="${bs.ink}" stroke-width="0.18"/>`;
       });
     }
   });

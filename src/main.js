@@ -1,5 +1,5 @@
 import { defaultProject, clone, hydrate, cleanStock } from './core/model.js';
-import { cutList, doorCount } from './core/geometry.js';
+import { buildLayout, cutList, doorCount, drawerBox } from './core/geometry.js';
 import { advisories } from './core/rules.js';
 import { nest, nestSummary, harvestOffcuts, stockArea } from './core/nest.js';
 import { quote, invoice } from './core/price.js';
@@ -351,13 +351,31 @@ function selectedCard() {
   if (!m) return '';
   const r = m.rows[sel.r];
   if (!r) return '';
+  const AR = lang === 'ar';
+  let drawerCtl = '';
+  if (r.type === 'drawer') {
+    const L = buildLayout(state);
+    const lm = L.mods[sel.m];
+    const lr = lm && lm.rows[sel.r];
+    const box = lr && drawerBox(L.g, lm, lr, { sideT: board(resolveMat(state, null, 'drawer')).t });
+    drawerCtl = `
+      <label class="f">${AR ? 'عمق الدرج' : 'Profondeur tiroir'}<input type="number" step="1" min="10" placeholder="${AR ? 'آلي' : 'auto'}" data-bind="modules.${sel.m}.rows.${sel.r}.depth" value="${Number(r.depth) || ''}"></label>
+      <label class="f">${AR ? 'قاع الدرج' : 'Fond de tiroir'}<select data-bind="modules.${sel.m}.rows.${sel.r}.bottom">
+        <option value="back" ${box && !box.solid ? 'selected' : ''}>${AR ? 'ظهر 3mm فمسار' : 'Fond 3 mm rainuré'}</option>
+        <option value="panel" ${box && box.solid ? 'selected' : ''}>${AR ? 'لوح 15mm' : 'Panneau 15 mm'}</option>
+      </select></label>
+      ${box ? `<div class="mut" style="margin-top:6px">${AR
+        ? `اللي غادي يتقصّص: واجهة ${box.fw}×${box.fh} · جوانب ${box.depth}×${box.sideH} · قاع ${box.bottomW}×${box.bottomD} (${box.solid ? 'لوح 15mm' : 'ظهر 3mm'}) — السكة بـ ${box.depth} سم.`
+        : `Débit : façade ${box.fw}×${box.fh} · côtés ${box.depth}×${box.sideH} · fond ${box.bottomW}×${box.bottomD} (${box.solid ? 'panneau 15 mm' : 'MDF 3 mm'}) — glisse de ${box.depth} cm.`}</div>` : ''}`;
+  }
   return `<div class="card" style="margin-top:12px">
-    <h3>${lang === 'ar' ? 'العنصر المحدّد' : 'Élément sélectionné'} — ${lbl(r.type)} (${lang === 'ar' ? 'الوحدة' : 'Col.'} ${sel.m + 1})</h3>
+    <h3>${AR ? 'العنصر المحدّد' : 'Élément sélectionné'} — ${lbl(r.type)} (${AR ? 'الوحدة' : 'Col.'} ${sel.m + 1})</h3>
     <div class="row">
-      <label class="f">${lang === 'ar' ? 'النوع' : 'Type'}<select data-bind="modules.${sel.m}.rows.${sel.r}.type">${Object.keys(TYPE_LABEL).map((ty) => `<option value="${ty}" ${r.type === ty ? 'selected' : ''}>${lbl(ty)}</option>`).join('')}</select></label>
-      <label class="f">${lang === 'ar' ? 'الارتفاع' : 'Hauteur'}<input type="number" data-bind="modules.${sel.m}.rows.${sel.r}.h" value="${r.h}"></label>
-      ${r.type === 'drawer' ? `<label class="f">${lang === 'ar' ? 'العدد' : 'Quantité'}<input type="number" min="1" max="6" data-bind="modules.${sel.m}.rows.${sel.r}.qty" value="${r.qty || 1}"></label>` : ''}
-      <label class="f"><input type="radio" name="flex" data-act="flex" data-m="${sel.m}" data-r="${sel.r}" ${state.flexRow === r.id ? 'checked' : ''}>${lang === 'ar' ? 'عنصر مرن (يمتص الفرق)' : 'Élément flexible'}</label>
+      <label class="f">${AR ? 'النوع' : 'Type'}<select data-bind="modules.${sel.m}.rows.${sel.r}.type">${Object.keys(TYPE_LABEL).map((ty) => `<option value="${ty}" ${r.type === ty ? 'selected' : ''}>${lbl(ty)}</option>`).join('')}</select></label>
+      <label class="f">${AR ? 'الارتفاع' : 'Hauteur'}<input type="number" data-bind="modules.${sel.m}.rows.${sel.r}.h" value="${r.h}"></label>
+      ${r.type === 'drawer' ? `<label class="f">${AR ? 'العدد' : 'Quantité'}<input type="number" min="1" max="6" data-bind="modules.${sel.m}.rows.${sel.r}.qty" value="${r.qty || 1}"></label>` : ''}
+      ${drawerCtl}
+      <label class="f"><input type="radio" name="flex" data-act="flex" data-m="${sel.m}" data-r="${sel.r}" ${state.flexRow === r.id ? 'checked' : ''}>${AR ? 'عنصر مرن (يمتص الفرق)' : 'Élément flexible'}</label>
     </div>
   </div>`;
 }

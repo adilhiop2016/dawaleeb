@@ -1,7 +1,13 @@
 const r1 = (n) => Math.round(n * 10) / 10;
-const BACK_RECESS = 10;
-const FRONT_REVEAL = 3;
+// global.panel / global.back and every board thickness come from the catalogue in
+// MILLIMETRES; every dimension the engine moves around is in CENTIMETRES. Convert once.
+export const cm = (mm) => mm / 10;
+export const BACK_RECESS = 1; // 10 mm de recouvrement du fond : plateau = P − 1
+export const BACK_REVEAL = 2; // 20 mm au total, en haut et en bas du fond de caisse
+export const FRONT_REVEAL = 0.3; // jeu de 3 mm entre deux façades / recouvrement de porte
+export const DRAWER_CLEAR = 10; // un tiroir laisse 10 cm libres au fond de la colonne
 const DRAWER_GAP = 0.6;
+const DRAWER_BOX = 8; // la façade dépasse la caisse du tiroir de 8 cm
 const SLIDE_OVERLAP = 6;
 const clone = (o) => JSON.parse(JSON.stringify(o));
 
@@ -11,6 +17,20 @@ import { board, resolveMat } from './materials.js';
 export function drawerFrontH(r) {
   const q = Math.max(1, r.qty || 1);
   return r1(Math.max(5, (r.h - FRONT_REVEAL - (q - 1) * DRAWER_GAP) / q));
+}
+
+// The whole drawer box, in centimetres: the cut list, the quote and the drawing all read this.
+// r.depth overrides the default (10 cm less than the column), r.bottom picks 'back' (3 mm rainuré)
+// or 'panel' (the fond reprend le panneau de tiroir). mats.sideT is a catalogue thickness in mm.
+export function drawerBox(g, m, r, mats = {}) {
+  const sideT = cm(mats.sideT || 15);
+  const fh = drawerFrontH(r);
+  const fw = r1(m.outerW - 2 * FRONT_REVEAL);
+  const depth = r1(Math.min(g.P - BACK_RECESS, Math.max(12, Number(r.depth) || g.P - DRAWER_CLEAR)));
+  const sideH = r1(Math.max(6, fh - DRAWER_BOX));
+  const innerW = r1(fw - 2 * sideT);
+  const solid = r.bottom === 'panel';
+  return { fh, fw, depth, sideH, innerW, sideT, solid, bottomW: innerW, bottomD: r1(depth - (solid ? 2 : 1)) };
 }
 
 export function drawerStack(r) {
@@ -28,7 +48,7 @@ export function normalize(p) {
     g.panel = board(resolveMat(p, null, 'body')).t;
     g.back = board(resolveMat(p, null, 'back')).t;
   }
-  const t = g.panel;
+  const t = cm(g.panel);
   const n = p.modules.length;
   const availW = g.L - t * (n + 1);
   const wantW = p.modules.reduce((s, m) => s + m.w, 0) || 1;
@@ -57,28 +77,28 @@ export function normalize(p) {
 export function buildLayout(p) {
   const q = normalize(clone(p));
   const g = q.global;
-  const t = g.panel;
-  let x = t;
+  const tc = cm(g.panel);
+  let x = tc;
   const mods = [];
   q.modules.forEach((m, i) => {
     const x0 = x;
     const x1 = x + m.w;
-    let y = g.H - t;
+    let y = g.H - tc;
     const rows = m.rows.map((r) => {
       const y1 = y;
       const y0 = y - r.h;
-      y = y0 - t;
+      y = y0 - tc;
       return { ...r, y0: r1(y0), y1: r1(y1) };
     });
-    mods.push({ id: m.id, idx: i, x0: r1(x0), x1: r1(x1), w: m.w, outerW: r1(m.w + t), doors: m.doors, rows });
-    x = x1 + t;
+    mods.push({ id: m.id, idx: i, x0: r1(x0), x1: r1(x1), w: m.w, outerW: r1(m.w + tc), doors: m.doors, rows });
+    x = x1 + tc;
   });
-  return { g, t, mods, rightEdge: r1(x) };
+  return { g, t: g.panel, tc, mods, rightEdge: r1(x) };
 }
 
 export function cutList(p) {
   const L = buildLayout(p);
-  const { g, t, mods } = L;
+  const { g, t, tc, mods } = L;
   const sd = r1(g.P - BACK_RECESS);
   const out = [];
   const add = (item) => out.push({ edges: { top: false, bottom: false, left: false, right: false }, holes: 0, ...item });
@@ -103,12 +123,12 @@ export function cutList(p) {
     })
   );
   add({
-    kind: 'top', fr: 'Plateau haut', ar: 'لوح علوي', qty: 1, w: r1(g.L - 2 * t), h: sd, t, mat: bodyK,
+    kind: 'top', fr: 'Plateau haut', ar: 'لوح علوي', qty: 1, w: r1(g.L - 2 * tc), h: sd, t, mat: bodyK,
     edges: { front: true },
   });
   if (g.plinth > 0)
     add({
-      kind: 'bottom', fr: 'Plateau bas', ar: 'لوح سفلي', qty: 1, w: r1(g.L - 2 * t), h: sd, t, mat: bodyK,
+      kind: 'bottom', fr: 'Plateau bas', ar: 'لوح سفلي', qty: 1, w: r1(g.L - 2 * tc), h: sd, t, mat: bodyK,
       edges: { front: true },
     });
 
@@ -128,7 +148,7 @@ export function cutList(p) {
       })
     );
     add({
-      kind: 'back', fr: 'Fond', ar: 'الظهر', moduleId: m.id, qty: 1, w: r1(m.outerW), h: r1(g.H - g.plinth - 20),
+      kind: 'back', fr: 'Fond', ar: 'الظهر', moduleId: m.id, qty: 1, w: r1(m.outerW), h: r1(g.H - g.plinth - BACK_REVEAL),
       t: g.back, mat: resolveMat(p, (p.modules || []).find((x) => x.id === m.id), 'back'), edges: {},
     });
     if (g.plinth > 0)
@@ -165,14 +185,13 @@ export function cutList(p) {
   mods.forEach((m) =>
     m.rows.filter((r) => r.type === 'drawer').forEach((r) => {
       const q = r.qty || 1;
-      const fw = r1(m.outerW - 3);
-      const fh = drawerFrontH(r);
-      const bd = r1(Math.max(28, g.P - 100));
-      const bh = r1(Math.max(10, fh - 8));
+      const box = drawerBox(g, m, r, { sideT: td });
       const dk = doorOf(m);
-      add({ kind: 'drawerFront', fr: 'Façade de tiroir', ar: 'واجهة درج', moduleId: m.id, qty: q, w: fw, h: fh, t: dk.t, mat: dk.key, edges: { top: true, bottom: true, left: true, right: true } });
-      add({ kind: 'drawerSide', fr: 'Côté de tiroir', ar: 'جانب درج', moduleId: m.id, qty: q * 2, w: bd, h: bh, t: td, mat: drawerK, edges: { top: true } });
-      add({ kind: 'drawerBottom', fr: 'Fond de tiroir', ar: 'قاع درج', moduleId: m.id, qty: q, w: r1(fw - 2 * td), h: r1(bd), t: g.back, mat: backK, edges: {} });
+      const bottom = box.solid ? { t: td, mat: drawerK } : { t: g.back, mat: backK };
+      add({ kind: 'drawerFront', fr: 'Façade de tiroir', ar: 'واجهة درج', moduleId: m.id, qty: q, w: box.fw, h: box.fh, t: dk.t, mat: dk.key, edges: { top: true, bottom: true, left: true, right: true } });
+      add({ kind: 'drawerSide', fr: 'Côté de tiroir', ar: 'جانب درج', moduleId: m.id, qty: q * 2, w: box.depth, h: box.sideH, t: td, mat: drawerK, edges: { top: true } });
+      add({ kind: 'drawerBack', fr: 'Fond de caisse tiroir', ar: 'ظهر درج', moduleId: m.id, qty: q, w: box.innerW, h: box.sideH, t: td, mat: drawerK, edges: { top: true } });
+      add({ kind: 'drawerBottom', fr: 'Fond de tiroir', ar: 'قاع درج', moduleId: m.id, qty: q, w: box.bottomW, h: box.bottomD, ...bottom, edges: box.solid ? { front: true } : {} });
     })
   );
 
@@ -223,7 +242,7 @@ export function doorLeaves(g, m) {
   const dw = doorLeafW(g, m, n);
   if (g.doorType === 'sliding') {
     const step = dw - SLIDE_OVERLAP;
-    const left = m.x0 - g.panel / 2;
+    const left = m.x0 - cm(g.panel) / 2;
     return Array.from({ length: n }, (_, k) => {
       const x0 = r1(left + k * step);
       const track = k % 2;
@@ -232,7 +251,7 @@ export function doorLeaves(g, m) {
   }
   const leaves = [];
   for (let k = 0; k < n; k++) {
-    const x0 = m.x0 - g.panel / 2 - FRONT_REVEAL + k * (dw + FRONT_REVEAL);
+    const x0 = m.x0 - cm(g.panel) / 2 - FRONT_REVEAL + k * (dw + FRONT_REVEAL);
     const hingeLeft = n === 1 ? m.hingeSide !== 'right' : k * 2 < n;
     leaves.push({ k, x0, x1: x0 + dw, dw, hingeLeft, hx: hingeLeft ? x0 : x0 + dw, dir: hingeLeft ? 1 : -1 });
   }

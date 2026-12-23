@@ -10,7 +10,7 @@ Concepteur paramétrique d'armoires : modèle 3D, planche technique, débit, opt
 ```bash
 npm install
 npm run dev      # http://127.0.0.1:5178/
-npm test         # 54 tests du moteur
+npm test         # 61 tests du moteur
 npm run build    # dist/ (site) + dist-offline/index.html (fichier unique)
 npm run preview
 ```
@@ -35,11 +35,11 @@ impression PDF fonctionnent sans serveur ni internet ; les projets restent dans 
 | --- | --- |
 | `src/core/model.js` | arborescence du projet, valeurs par défaut, **stock de chutes** et `hydrate()` des anciens fichiers |
 | `src/core/materials.js` | **catalogue de 15 panneaux** : code, épaisseur, prix MAD/m², aspect (uni / bois / pierre) |
-| `src/core/geometry.js` | normalisation, implantation, **nomenclature/débit**, ferrures, cinématique des portes |
+| `src/core/geometry.js` | normalisation, implantation, **nomenclature/débit**, `drawerBox()`, ferrures, cinématique des portes, **`cm()` : seul passage mm → cm** |
 | `src/core/props.js` | placement déterministe du linge (penderie, piles, paniers, réserves, chaussures) |
 | `src/core/views.js` | isométrique, vue de face, coupe A-A, plan (SVG) + rendu procédural |
-| `src/core/rules.js` | moteur d'avis (tiroir > 90 cm, plateau > 80 cm, porte > 240 cm…) |
-| `src/core/nest.js` | placement guillotine 280×207 cm, **par matériau**, **16 stratégies tri×insertion**, **stock de chutes**, remplissage et perte |
+| `src/core/rules.js` | moteur d'avis (tiroir > 90 cm, plateau > 80 cm, porte > 240 cm, profondeur de tiroir…) |
+| `src/core/nest.js` | placement guillotine 280×207 cm, **par matériau**, **12 stratégies tri×insertion**, **stock de chutes**, remplissage et perte |
 | `src/core/cnc.js` | perçages 32 mm et fraisages ⌀35, export XML + points |
 | `src/core/price.js` | coût matière **en feuilles débitées** (ou surface nette), **plateaux évités par le stock**, marge, prix client |
 | `src/core/storage.js` | projets multiples (localStorage), import/export JSON |
@@ -65,11 +65,21 @@ le bouton 🎲 mélange.
 - Unités de saisie **cm**, export CNC en **mm**, origine = angle avant-gauche de la face recto.
 - **Les épaisseurs viennent des matériaux** : `global.panel` et `global.back` sont déduits du panneau
   choisi pour la caisse et le fond ; une colonne peut prendre sa propre matière de porte.
-  ⚠ `global.L/H/P/plinth` sont en **cm** alors que `global.panel` et `global.back` viennent du catalogue
-  en **mm** : toute cote *dessinée* doit diviser par 10 (`g.panel / 10`), sinon les chants sortent 10× trop épais.
+  ⚠ Le catalogue parle **millimètres**, le moteur et les dessins parlent **centimètres**. La conversion
+  se fait **une seule fois** par `cm(mm)` exporté depuis `geometry.js` : `buildLayout()` renvoie `tc`
+  (l'épaisseur en cm) et `cutList()` ne manipule que des cm, tandis que le champ `t` d'une pièce reste
+  en mm (c'est ce que lit la CNC). `views.js` appelle `cm(g.panel)` — jamais `g.panel` tout seul.
+  Un `g.panel` non converti dessinait des chants de 18 cm et une caisse de 204 cm pour un 240.
   La couleur `look.edge` (PVC du chant) est celle de ces bandes, pas la teinte de la face.
 - Bank de tiroirs : la hauteur saisie est celle du **rangée complète**, répartie en `qty` façades
   avec jeu de 3 mm ; chaque façade ≥ 12 cm sinon le moteur d'avis le signale (glisse).
+- **Caisse de tiroir** — `drawerBox()` est la seule source (nomenclature, devis, coupe A-A, fiche
+  de l'élément sélectionné) : **façade** `outerW − 6` × `drawerFrontH`, **deux côtés** `profondeur` ×
+  `(façade − 8)`, **fond de caisse** `façade − 2 × 15 mm`, **fond de tiroir**. Profondeur par défaut
+  `P − 10` (ex. 50 cm dans une caisse de 60), écrasée par `r.depth` en cm et ramenée à `P − 1` si elle
+  dépasserait le fond de caisse. `r.bottom` vaut `'back'` (défaut : MDF 3 mm rainuré, prix du fond)
+  ou `'panel'` (le fond reprend le panneau 15 mm). Une façade de 19,7 cm donne donc des côtés de
+  11,7 cm — pas 28 cm comme quand l'épaisseur 15 mm était lue en centimètres.
 - Chant de fond : **10 mm** ; profondeur des plateaux = `P − 10`.
 - Portes à recouvrement (**battant**) : jeu de **3 mm**, dépassement de **3 mm** en hauteur.
 - Portes **coulissantes** : vantail **noyé** dans la colonne — largeur `(outerW + 6·(n−1)) / n`
@@ -92,7 +102,7 @@ le bouton 🎲 mélange.
   surface nette des pièces par `feuilles × 5,8 m²` issus du débit, par matériau — une chute de 90 %
   reste payée à l'usineur. Décocher la case **Facturer le plateau entier** revient à la surface nette
   (stock de chutes) ; l'écart est affiché en pastille **chutes … m²**. ⚠ Sur un 240×240 classique,
-  cela change le prix client (≈ 7 800 → 11 800 MAD) : c'est le coût réel, pas une marge cachée.
+  cela change le prix client (9 463 → 13 009 MAD) : c'est le coût réel, pas une marge cachée.
 - Une pièce plus grande que le plateau utile (275 × 202 cm, rotations comprises) part en
   **hors-format** et n'ouvre pas une feuille fantôme ; elle est facturée à sa surface nette.
 - **Stock de chutes** (`p.stock`, même unité que le plateau : cm) : une chute déclarée se débite
@@ -116,17 +126,21 @@ Armoire 2 / 3 / 4 portes, coulissant 300, angle 260, armoire enfant 160, cuisine
 
 Les projets enregistrés par une version antérieure sont complétés automatiquement au chargement
 (`hydrate()`) : un ancien `panel: 15` devient le panneau 15 mm du catalogue, `shade` devient le niveau
-de rendu, et les colonnes reçoivent `open`, `hingeSide`, `mat` et le `fill` du linge par défaut.
+de rendu, les colonnes reçoivent `open`, `hingeSide`, `mat` et le `fill` du linge par défaut, et les
+rangs reçoivent `bottom: 'back'` — un `depth` absurde (< 10 cm) est jeté plutôt que cru.
 
 ## Limites connues
 
-- Le guillotine cherche le meilleur plan sur 16 stratégies (surface / grand côté / petit côté / largeur
-  ×  best-area-fit / best-short-side-fit / bottom-left) et garde le moins de feuilles ; il reste **sans
+- Le guillotine cherche le meilleur plan sur **12 stratégies** (4 tris : surface / grand côté / petit
+  côté / largeur × 3 insertions : best-area-fit / best-short-side-fit / bottom-left), compare les plans
+  feuille achetée puis surface utilisée, et garde le moins de feuilles ; il reste **sans
   preuve d'optimalité** et ne coupe pas en batch (une pièce = un passage de scie).
 - Le stock de chutes vit **dans le projet** (localStorage et le JSON exporté) : ce n'est pas une
   bibliothèque d'atelier partagée entre les machines, et une chute n'est pas géolocalisée ni datée.
 - Le kit coulissant est facturé **au forfait** (rail au ml + roulettes par vantail) : joints,
-  brosses, grillottes et serrures ne sont pas chiffrés, pas plus que les fonds de tiroir sur mesure.
+  brosses, grillottes et serrures ne sont pas chiffrés. La glisse est facturée **à la paire**, sans
+  longueur : `drawerBox()` donne la profondeur à acheter (50 cm par défaut sur une caisse de 60),
+  mais le catalogue ne contient pas encore les variantes 35 / 40 / 45 / 55 cm.
 - Le rendu « واقعي » reste de la SVG procédurale (pas de three.js, pas de textures externes) :
   le veinage est un bruit fractif apparié par face, pas une photographie de panneau.
 - Le linge est cosmétique : il ne réduit pas le volume utile ni ne change le devis.

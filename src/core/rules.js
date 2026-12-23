@@ -1,4 +1,4 @@
-import { buildLayout, doorCount, doorLeafW, doorLeaves, doorSwing, drawerFrontH } from './geometry.js';
+import { buildLayout, doorCount, doorLeafW, doorLeaves, doorSwing, drawerBox, drawerFrontH } from './geometry.js';
 import { board, resolveMat } from './materials.js';
 
 export function advisories(p) {
@@ -21,6 +21,19 @@ export function advisories(p) {
       if (r.type === 'drawer' && drawerFrontH(r) < 12)
         push('info', `كل درج فالوحدة ${n} غادي يبقى ${drawerFrontH(r)} سم: السكة تحتاج 12 سم على الأقل. قلّص العدد ولا زيد ارتفاع الرفّ.`,
           `Façade de ${drawerFrontH(r)} cm dans le module ${n} : minimum 12 cm pour la glisse — réduire la quantité ou augmenter la hauteur.`);
+      if (r.type === 'drawer') {
+        const box = drawerBox(g, m, r, { sideT: board(resolveMat(p, null, 'drawer')).t });
+        const want = Number(r.depth);
+        if (want && Math.abs(want - box.depth) > 0.6)
+          push('warn', `عمق الدرج اللي دخلتي ${want} سم ما كيديروش الدولاب (${g.P} سم): غادي يتقصّص لـ ${box.depth} سم.`,
+            `Profondeur de tiroir demandée ${want} cm impossible dans ${g.P} cm de caisse : ramenée à ${box.depth} cm.`);
+        if (!box.solid && box.sideH < 10)
+          push('info', `جوانب درج الوحدة ${n} غادي يبقاو ${box.sideH} سم مع ظهر 3mm: قليل على السكة القصيرة. زيد ارتفاع الواجهة ولا نقص العدد.`,
+            `Côtés de tiroir de ${box.sideH} cm avec fond de 3 mm : trop court pour une glisse — monter la façade ou réduire la quantité.`);
+        if (box.depth < 35)
+          push('warn', `عمق الدرج ${box.depth} سم: السكّات المعيارية كيبداو من 35 سم. غادي تحتاج سكة قصيرة ولا تقصّها.`,
+            `Tiroir de ${box.depth} cm : les glisses standard commencent à 35 cm — prévoir une glisse courte.`);
+      }
     });
     if (m.w > 120)
       push('warn', `الوحدة ${n} عرضها ${m.w} سم: القاع (3mm) غادي يتقلّع. قسّمها بوحدتين.`,
