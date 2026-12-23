@@ -179,3 +179,22 @@ test('clothes are sized from the fitted row, not the requested height', () => {
   });
   assert.ok(items.some((it) => it.len != null), 'the penderie is filled');
 });
+
+test('every gradient and pattern a view paints with is emitted in that view', () => {
+  const p = hydrate(base());
+  p.modules[0].mat = { body: 'noyer18', door: 'laqueNoir' };
+  p.modules[1].mat = { body: 'chene18', door: 'beton18' };
+  p.modules.forEach((m) => (m.open = 75));
+  ['line', 'shaded', 'real'].forEach((quality) => {
+    const opt = { quality, contents: true, doors: true, seed: 'qa' };
+    const views = { axo: V.axo(p, opt), front: V.front(p, opt), plan: V.plan(p, opt), section: V.section(p, 60, opt) };
+    Object.entries(views).forEach(([name, svg]) => {
+      const ids = new Set([...svg.matchAll(/\sid="([^"]+)"/g)].map((m) => m[1]));
+      const missing = [...new Set([...svg.matchAll(/url\(#([^)]+)\)/g)].map((m) => m[1]))].filter((r) => !ids.has(r));
+      assert.deepEqual(missing, [], `${name} paints with undefined defs at ${quality}: ${missing.join(' ')}`);
+      if (quality === 'real' && (name === 'axo' || name === 'front')) {
+        assert.ok([...svg.matchAll(/<pattern /g)].length >= 3, `${name} has no grain tiles in real quality`);
+      }
+    });
+  });
+});

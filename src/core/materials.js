@@ -1,7 +1,7 @@
 export const SHEET = { W: 280, H: 207 };
 
 const solid = (base, dark, edge, sheen = 0.25) => ({ kind: 'solid', base, dark, edge, sheen });
-const wood = (base, dark, edge, vein, sheen = 0.35) => ({ kind: 'wood', base, dark, edge, vein, sheen, freq: '0.014 0.07', oct: 5, seed: 11 });
+const wood = (base, dark, edge, vein, sheen = 0.35) => ({ kind: 'wood', base, dark, edge, vein, sheen, freq: '0.021 0.13', oct: 5, seed: 11 });
 const stone = (base, dark, edge, speck, sheen = 0.2) => ({ kind: 'stone', base, dark, edge, vein: speck, sheen, freq: '0.09 0.07', oct: 3, seed: 5 });
 
 export const BOARDS = {

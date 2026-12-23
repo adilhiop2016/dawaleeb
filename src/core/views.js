@@ -52,6 +52,19 @@ function mix(a, b, t) {
 
 const qualityOf = (opt) => (opt.quality === 'line' || opt.quality === 'real' || opt.quality === 'shaded' ? opt.quality : opt.shade ? 'shaded' : 'line');
 
+// Skins are asked per material and per module, so the defs cannot be listed by hand:
+// every skin built for the current render registers here and the view emits them all.
+const skinDefs = new Map();
+let defsUid = '';
+function registerDefs(uid, key, defs) {
+  if (defsUid !== uid) {
+    skinDefs.clear();
+    defsUid = uid;
+  }
+  skinDefs.set(key, defs);
+}
+const defsFor = (uid) => (defsUid === uid ? [...skinDefs.values()].join('') : '');
+
 function skin(uid, key, opt) {
   const q = qualityOf(opt);
   const b = board(key);
@@ -74,16 +87,34 @@ function skin(uid, key, opt) {
     <linearGradient id="${id}I" x1="0" y1="0" x2="0.25" y2="1">
       <stop offset="0" stop-color="${mix(L.base, '#000000', 0.42)}"/><stop offset="0.45" stop-color="${deep}"/><stop offset="1" stop-color="${soft}"/></linearGradient>`;
   let paint = { front: `url(#${id}F)`, top: `url(#${id}T)`, side: `url(#${id}S)`, inner: `url(#${id}I)` };
-  if (q === 'real' && L.kind !== 'solid') {
-    const [r, gg, bl] = hex2rgb(L.vein || L.dark).map((v) => (v / 255).toFixed(3));
-    defs += `<filter id="${id}N" x="-2%" y="-2%" width="104%" height="104%" color-interpolation-filters="sRGB">
-        <feTurbulence type="fractalNoise" baseFrequency="${L.freq}" numOctaves="${L.oct}" seed="${L.seed}" stitchTiles="stitch" result="n"/>
-        <feColorMatrix in="n" type="matrix" values="0 0 0 0 ${r} 0 0 0 0 ${gg} 0 0 0 0 ${bl} 0.9 0.6 0.4 0 -0.62"/></filter>`;
+  if (q === 'real') {
+    let h = 0;
+    for (const ch of key) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
+    const wood = L.kind !== 'solid';
+    const [r, gg, bl] = hex2rgb((wood ? L.vein || L.dark : mix(L.base, L.dark, 0.55))).map((v) => (v / 255).toFixed(3));
+    const seed = ((L.seed || 11) + (h % 89)) % 9973;
+    const [fx, fy] = (L.freq || '0.014 0.07').split(' ').map(Number);
+    const noise = (sfx, bf, oct, sd, cut) => `<filter id="${id}${sfx}" x="-2%" y="-2%" width="104%" height="104%" color-interpolation-filters="sRGB">
+        <feTurbulence type="fractalNoise" baseFrequency="${bf}" numOctaves="${oct}" seed="${sd}" stitchTiles="stitch" result="n"/>
+        <feColorMatrix in="n" type="matrix" values="0 0 0 0 ${r} 0 0 0 0 ${gg} 0 0 0 0 ${bl} ${cut}"/></filter>`;
+    if (wood) {
+      const pore = L.kind === 'stone' ? `${(fx * 3.4).toFixed(3)} ${(fy * 3.4).toFixed(3)}` : `${(fx * 1.7).toFixed(3)} ${(fy * 3.1).toFixed(3)}`;
+      defs += noise('N', L.freq, L.oct, seed, '0.9 0.6 0.4 0 -0.62') + noise('M', pore, 2, seed + 31, '1.1 0.8 0.5 0 -0.95');
+    } else {
+      // Melamine and lacquer have no grain, but a bare gradient reads as plastic:
+      // a slow satin cloud plus a fine skin keeps large faces from looking printed.
+      defs += noise('N', '0.03 0.055', 3, seed, '0.5 0.4 0.3 0 -0.66') + noise('M', '0.85 0.55', 1, seed + 31, '0.45 0.4 0.35 0 -0.7');
+    }
+    const grain = wood ? (L.kind === 'stone' ? 0.7 : 0.72) : 0.14;
+    const pores = wood ? (L.kind === 'stone' ? 0.3 : 0.26) : 0.08;
     const tile = (tr, grad, pat) => `<pattern id="${id}${pat}" width="130" height="130" patternUnits="userSpaceOnUse" patternTransform="${tr}">
-        <rect width="130" height="130" fill="url(#${id}${grad})"/><rect width="130" height="130" filter="url(#${id}N)" opacity="${L.kind === 'stone' ? 0.75 : 0.5}"/></pattern>`;
+        <rect width="130" height="130" fill="url(#${id}${grad})"/>
+        <rect width="130" height="130" filter="url(#${id}N)" opacity="${grain}"/>
+        <rect width="130" height="130" filter="url(#${id}M)" opacity="${pores}"/></pattern>`;
     defs += tile('rotate(90)', 'F', 'pf') + tile('rotate(4)', 'T', 'pt') + tile('rotate(83) skewY(-14)', 'S', 'ps');
     paint = { front: `url(#${id}pf)`, top: `url(#${id}pt)`, side: `url(#${id}ps)`, inner: `url(#${id}I)` };
   }
+  registerDefs(uid, key, defs);
   return { defs, ...paint, back: mix(L.base, '#000000', q === 'real' ? 0.3 : 0.14), ink: q === 'real' ? mix(L.dark, '#000000', 0.5) : '#1d1d1f', sheen: L.sheen || 0, quality: q, key };
 }
 
@@ -97,6 +128,8 @@ function groundDefs(uid) {
 }
 
 const openOf = (m) => Math.min(125, Math.max(0, Number(m.open) || 0));
+
+const blend = (a, b, t) => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
 
 function propFace(list, z) {
   if (!list.length) return '';
@@ -239,6 +272,7 @@ export function axo(p, opt = {}) {
     const mod = p.modules.find((x) => x.id === m.id) || {};
     const doorMat = resolveMat(p, mod, 'door');
     const ms = skin(uid, doorMat, opt);
+    const bms = skin(uid, resolveMat(p, mod, 'body'), opt);
     const open = openOf(mod);
     const revealed = !showDoors || open > 1;
     if (revealed) {
@@ -249,7 +283,7 @@ export function axo(p, opt = {}) {
     m.rows.forEach((r, i) => {
       if (i === 0) return;
       const t = g.panel;
-      s += `<polygon points="${pts([pr(m.x0, r.y1), pr(m.x1, r.y1), pr(m.x1, r.y1 - t, P), pr(m.x0, r.y1 - t, P)])}" fill="${ms.top}" stroke="${ms.ink}" stroke-width="0.22"/>`;
+      s += `<polygon points="${pts([pr(m.x0, r.y1), pr(m.x1, r.y1), pr(m.x1, r.y1 - t, P), pr(m.x0, r.y1 - t, P)])}" fill="${bms.top}" stroke="${bms.ink}" stroke-width="0.22"/>`;
     });
     if (revealed && opt.contents) s += propFace(propsFor(p, g, m, opt), P - 9);
     m.rows.forEach((r) => {
@@ -269,14 +303,27 @@ export function axo(p, opt = {}) {
       }
       if (r.type === 'drawer') {
         drawerStack(r).forEach((f) => {
-          s += `<polygon points="${pts([pr(m.x0 + 1, f.y1), pr(m.x1 - 1, f.y1), pr(m.x1 - 1, f.y0), pr(m.x0 + 1, f.y0)])}" fill="${ms.inner}" stroke="${ms.ink}" stroke-width="0.22"/>`;
-          const hy = pr(m.x0 + m.w * 0.35, f.y0 + f.h * 0.55);
-          s += `<path d="M${hy[0]} ${hy[1]}h${m.w * 0.3}" stroke="${ms.ink}" stroke-width="0.4"/>`;
+          const x0 = m.x0 + 1;
+          const x1 = m.x1 - 1;
+          const z = 1.6;
+          s += `<polygon points="${pts([pr(x0 - 0.8, f.y1 + 0.8), pr(x1 + 0.8, f.y1 + 0.8), pr(x1 + 0.8, f.y0 - 0.8), pr(x0 - 0.8, f.y0 - 0.8)])}" fill="${bms.inner}"/>`;
+          s += `<polygon points="${pts([pr(x0, f.y1, z), pr(x1, f.y1, z), pr(x1, f.y1), pr(x0, f.y1)])}" fill="${ms.top}" stroke="${ms.ink}" stroke-width="0.14"/>`;
+          s += `<polygon points="${pts([pr(x0, f.y1, z), pr(x1, f.y1, z), pr(x1, f.y0, z), pr(x0, f.y0, z)])}" fill="${ms.front}" stroke="${ms.ink}" stroke-width="0.26"/>`;
+          const p0 = pr(x0, f.y1, z);
+          const p1 = pr(x1, f.y1, z);
+          const p2 = pr(x1, f.y0, z);
+          const p3 = pr(x0, f.y0, z);
+          if (q === 'real' && ms.sheen > 0.5) s += `<polygon points="${pts([p0, blend(p0, p1, 0.42), blend(p3, p2, 0.42), p3])}" fill="url(#${uid}sh)" opacity="0.4"/>`;
+          if (q !== 'line') s += `<path d="M${p3[0]} ${p3[1]}L${p2[0]} ${p2[1]}" stroke="#ffffff" stroke-width="0.4" opacity="0.5"/>`;
+          const a = pr(x0 + m.w * 0.3, f.y0 + f.h * 0.62, z + 1.1);
+          const b = pr(x0 + m.w * 0.7, f.y0 + f.h * 0.62, z + 1.1);
+          s += `<path d="M${a[0]} ${a[1]}L${b[0]} ${b[1]}" stroke="${q === 'line' ? ms.ink : '#5f666d'}" stroke-width="${q === 'line' ? 0.5 : 1.5}" stroke-linecap="round"/>`;
+          if (q !== 'line') s += `<path d="M${a[0]} ${a[1] - 0.55}L${b[0]} ${b[1] - 0.55}" stroke="#d8dce0" stroke-width="0.5" stroke-linecap="round" opacity="0.85"/>`;
         });
       }
       if (r.type === 'shoe') {
         const y = r.y0 + 2;
-        s += `<polygon points="${pts([pr(m.x0, y), pr(m.x1, y), pr(m.x1, y + 3, P * 0.5), pr(m.x0, y + 3, P * 0.5)])}" fill="${ms.top}" stroke="${ms.ink}" stroke-width="0.22"/>`;
+        s += `<polygon points="${pts([pr(m.x0, y), pr(m.x1, y), pr(m.x1, y + 3, P * 0.5), pr(m.x0, y + 3, P * 0.5)])}" fill="${bms.top}" stroke="${bms.ink}" stroke-width="0.22"/>`;
       }
       if (revealed && q === 'real') {
         s += `<polygon points="${pts([pr(m.x0, r.y1), pr(m.x1, r.y1), pr(m.x1, r.y0), pr(m.x0, r.y0)])}" fill="url(#${uid}ao)" opacity="${opt.contents ? 0.5 : 0.8}"/>`;
@@ -301,7 +348,7 @@ export function axo(p, opt = {}) {
         const yBot = g.plinth;
         if (th < 1) {
           s += `<polygon points="${pts([pr(lf.x0, yTop), pr(lf.x1, yTop), pr(lf.x1, yBot), pr(lf.x0, yBot)])}" fill="${ms.front}" stroke="${ms.ink}" stroke-width="0.3"/>`;
-          if (ms.sheen > 0.5) s += `<polygon points="${pts([pr(lf.x0 + 1, yTop), pr(lf.x0 + lf.dw * 0.34, yTop), pr(lf.x0 + lf.dw * 0.18, yBot), pr(lf.x0 + 1, yBot)])}" fill="url(#${uid}sh)" opacity="0.45"/>`;
+          if (q === 'real' && ms.sheen > 0.5) s += `<polygon points="${pts([pr(lf.x0 + 1, yTop), pr(lf.x0 + lf.dw * 0.34, yTop), pr(lf.x0 + lf.dw * 0.18, yBot), pr(lf.x0 + 1, yBot)])}" fill="url(#${uid}sh)" opacity="0.45"/>`;
           const hx = lf.hingeLeft ? lf.x1 - 3 : lf.x0 + 3;
           const hp = pr(hx, yBot + (yTop - yBot) * 0.45);
           s += `<path d="M${hp[0]} ${hp[1]}v6" stroke="${ms.ink}" stroke-width="0.6"/>`;
@@ -319,6 +366,7 @@ export function axo(p, opt = {}) {
           const C2 = pr(sw.fx, yBot, sw.fz + zIn);
           if (Math.abs(sw.fx - lf.hx) > 2) s += `<polygon points="${pts([A2, B2, B, A])}" fill="${ms.top}" stroke="${ms.ink}" stroke-width="0.18"/>`;
           s += `<polygon points="${pts([A, B, C, D])}" fill="${th < 90 ? ms.front : ms.side}" stroke="${ms.ink}" stroke-width="0.3"/>`;
+          if (q === 'real' && ms.sheen > 0.5) s += `<polygon points="${pts([A, blend(A, B, 0.3), blend(D, C, 0.3), D])}" fill="url(#${uid}sh)" opacity="0.38"/>`;
           s += `<polygon points="${pts([B, C, C2, B2])}" fill="${ms.side}" stroke="${ms.ink}" stroke-width="0.18"/>`;
           s += `<path d="M${B[0]} ${B[1]}L${C[0]} ${C[1]}" stroke="${ms.ink}" stroke-width="0.8"/>`;
           const hy = yBot + (yTop - yBot) * 0.45;
@@ -398,11 +446,11 @@ export function axo(p, opt = {}) {
       });
     });
   }
-  const defs = `<defs>${bs.defs}${ds.defs}${bk.defs}${q === 'real' ? groundDefs(uid) : ''}</defs>`;
+  const defs = `<defs>${defsFor(uid)}${q === 'real' ? groundDefs(uid) : ''}</defs>`;
   return svg(`${defs}${s}`, `${minX} ${minY} ${maxX - minX} ${maxY - minY}`);
 }
 
-function interiorFront(p, g, m, opt, uid, ms) {
+function interiorFront(p, g, m, opt, uid, ms, ds) {
   let s = '';
   m.rows.forEach((r, i) => {
     if (i) s += `<rect x="${m.x0}" y="${-r.y1}" width="${m.w}" height="${g.panel}" fill="${ms.top}" stroke="${ms.ink}" stroke-width="0.2"/>`;
@@ -417,9 +465,14 @@ function interiorFront(p, g, m, opt, uid, ms) {
       }
     }
     if (r.type === 'drawer') {
+      const q = qualityOf(opt);
       drawerStack(r).forEach((f) => {
-        s += `<rect x="${m.x0 + 1}" y="${-f.y1}" width="${m.w - 2}" height="${f.h}" fill="${ms.inner}" stroke="${ms.ink}" stroke-width="0.24"/>`;
-        s += `<path d="M${m.x0 + m.w * 0.4} ${-(f.y0 + f.h / 2)}h${m.w * 0.2}" stroke="${ms.ink}" stroke-width="0.6"/>`;
+        s += `<rect x="${m.x0 + 0.4}" y="${-f.y1 - 0.4}" width="${m.w - 0.8}" height="${f.h + 0.8}" fill="${ms.inner}" opacity="0.9"/>`;
+        s += `<rect x="${m.x0 + 1}" y="${-f.y1}" width="${m.w - 2}" height="${f.h}" fill="${ds.front}" stroke="${ds.ink}" stroke-width="0.26"/>`;
+        if (q !== 'line') s += `<path d="M${m.x0 + 1.4} ${-f.y1 + 0.7}H${m.x1 - 1.4}" stroke="#ffffff" stroke-width="0.5" opacity="0.45"/>`;
+        const hy = -(f.y0 + f.h / 2);
+        s += `<path d="M${m.x0 + m.w * 0.4} ${hy}h${m.w * 0.2}" stroke="${q === 'line' ? ds.ink : '#5f666d'}" stroke-width="${q === 'line' ? 0.6 : 1.4}" stroke-linecap="round"/>`;
+        if (q !== 'line') s += `<path d="M${m.x0 + m.w * 0.4} ${hy - 0.55}h${m.w * 0.2}" stroke="#d8dce0" stroke-width="0.5" stroke-linecap="round" opacity="0.8"/>`;
       });
     }
     if (r.type === 'shoe') {
@@ -503,7 +556,7 @@ export function front(p, opt = {}) {
     const ms = skin(uid, resolveMat(p, mod, 'body'), opt);
     const ds = skin(uid, resolveMat(p, mod, 'door'), opt);
     const interior = !withDoors || th > 1;
-    if (interior) s += interiorFront(p, g, m, opt, uid, ms);
+    if (interior) s += interiorFront(p, g, m, opt, uid, ms, ds);
     if (!withDoors) return;
     doorLeaves(g, m).forEach((lf) => {
       const yTop = -(g.H + 3);
@@ -541,7 +594,7 @@ export function front(p, opt = {}) {
       s += `<path d="M${x} ${Y(r.y1)}V${Y(r.y0)}" ${DIM}/><text x="${x + 1.6}" y="${Y((r.y0 + r.y1) / 2)}" ${DTXT}>${fmt(r.h)}</text>`;
     });
   }
-  return svg(`${`<defs>${bs.defs}${bk.defs}</defs>`}${s}`, `${-16} ${-g.H - 20} ${g.L + 36} ${g.H + 34}`);
+  return svg(`${`<defs>${defsFor(uid)}</defs>`}${s}`, `${-16} ${-g.H - 20} ${g.L + 36} ${g.H + 34}`);
 }
 
 export function plan(p, opt = {}) {
@@ -599,7 +652,7 @@ export function plan(p, opt = {}) {
   const minX = Math.min(...xs) - 14;
   const maxX = Math.max(...xs) - Math.min(...xs) + 34;
   const maxY = Math.max(...ys) - Math.min(...ys) + 32;
-  return svg(`<defs>${bs.defs}${ds.defs}</defs>${s}${swing}`, `${minX} ${-14} ${maxX} ${maxY}`);
+  return svg(`<defs>${defsFor(uid)}</defs>${s}${swing}`, `${minX} ${-14} ${maxX} ${maxY}`);
 }
 
 export function section(p, offset, opt = {}) {
@@ -636,5 +689,5 @@ export function section(p, offset, opt = {}) {
     });
     s += `<path d="M0 ${Y(-6)}H${g.P}" ${DIM}/><text x="${g.P / 2}" y="${Y(-10)}" text-anchor="middle" ${DTXT}>${fmt(g.P)}</text>`;
   }
-  return svg(`<defs>${bs.defs}${bk.defs}</defs>${s}`, `${-16} ${-g.H - 12} ${g.P + 34} ${g.H + 26}`);
+  return svg(`<defs>${defsFor(uid)}</defs>${s}`, `${-16} ${-g.H - 12} ${g.P + 34} ${g.H + 26}`);
 }
