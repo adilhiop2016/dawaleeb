@@ -36,7 +36,7 @@ const LINE = 'stroke="#1d1d1f" stroke-width="0.28" fill="none" stroke-linecap="r
 const THIN = 'stroke="#8a8a8e" stroke-width="0.16" fill="none"';
 const DIM = 'stroke="#d0021b" stroke-width="0.2" fill="none"';
 const TXT = 'font-family="system-ui,sans-serif" font-size="3.8" fill="#1d1d1f"';
-const DTXT = 'font-family="system-ui,sans-serif" font-size="3.4" fill="#d0021b" font-weight="600"';
+const DTXT = 'font-family="system-ui,sans-serif" font-size="3.4" fill="#d0021b" font-weight="600" stroke="#fff" stroke-width="0.9" paint-order="stroke"';
 const FACE = 'fill="#ffffff" stroke="#1d1d1f" stroke-width="0.28"';
 void LINE;
 let gid = 0;
@@ -678,9 +678,18 @@ export function plan(p, opt = {}) {
     }
   });
   if (opt.dims) {
-    s += dimH(0, g.L, -g.P, fmt(g.L), { above: true, off: 0 });
+    s += dimH(0, g.L, 0, fmt(g.L), { above: true, off: 0 });
     s += `<path d="M${g.L + 6} 0V${g.P}" ${DIM}/><text x="${g.L + 8}" y="${g.P / 2}" ${DTXT}>${fmt(g.P)}</text>`;
-    mods.forEach((m) => (s += `<text x="${(m.x0 + m.x1) / 2}" y="${g.P / 2}" text-anchor="middle" ${DTXT}>${fmt(m.w)}</text>`));
+    mods.forEach((m) => (s += `<text x="${(m.x0 + m.x1) / 2}" y="${g.P - 6.5}" text-anchor="middle" ${DTXT}>${fmt(m.w)}</text>`));
+  }
+  // The prancha names its coupe A-A, so the plan must show the trace and the side the section looks at.
+  const cut = Number(opt.cut);
+  let marker = '';
+  if (Number.isFinite(cut) && cut > 0 && cut < g.L) {
+    const x = X(cut);
+    marker = `<path d="M${x} ${Y(-8)}V${Y(g.P + 8)}" stroke="#d0021b" stroke-width="0.3" stroke-dasharray="7 2 1.5 2" fill="none"/>`;
+    marker += `<path d="M${x - 1.5} ${Y(g.P + 4.5)}L${x} ${Y(g.P + 8)}L${x + 1.5} ${Y(g.P + 4.5)}" fill="none" stroke="#d0021b" stroke-width="0.3"/>`;
+    marker += `<text x="${x}" y="${Y(-10)}" text-anchor="middle" ${DTXT}>A</text><text x="${x}" y="${Y(g.P + 14)}" text-anchor="middle" ${DTXT}>A</text>`;
   }
   let swing = '';
   if (opt.doors && g.doorType === 'hinged') {
@@ -718,8 +727,8 @@ export function plan(p, opt = {}) {
   });
   const minX = Math.min(...xs) - 14;
   const maxX = Math.max(...xs) - Math.min(...xs) + 34;
-  const maxY = Math.max(...ys) - Math.min(...ys) + 32;
-  return svg(`<defs>${defsFor(uid)}</defs>${s}${swing}`, `${minX} ${-14} ${maxX} ${maxY}`);
+  const maxY = Math.max(...ys) - Math.min(...ys) + 34;
+  return svg(`<defs>${defsFor(uid)}</defs>${s}${swing}${marker}`, `${minX} ${marker ? -16 : -14} ${maxX} ${maxY}`);
 }
 
 export function section(p, offset, opt = {}) {

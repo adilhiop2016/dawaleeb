@@ -241,3 +241,59 @@ test('the elevation stacks its width cotes on two rails', () => {
     assert.ok(y <= Number(c[2]) - 5, `the ${fmt(s.global.L)} cote at ${y} sits on the ${c[4]} rail at ${c[2]}`),
   );
 });
+
+// The plan is where the shop measures the length, and the prancha names its coupe A-A: the length
+// cote and the cut trace have to be drawn, and drawn where the paper can see them.
+test('the plan carries its length cote and the A-A trace', () => {
+  const s = base();
+  const cut = s.sections[0];
+  const svg = String(plan(s, OPT({ cut })));
+  assert.ok(svg.includes(`>${fmt(s.global.L)}<`), 'the plan lost its overall length cote');
+  const trace = /<path d="M([-\d.]+) [-\d.]+V[-\d.]+" stroke="#d0021b"[^>]*stroke-dasharray="([-\d. ]+)"/.exec(svg);
+  assert.ok(trace, 'the plan has no A-A cut trace');
+  assert.equal(Number(trace[1]), cut, `the cut trace is at ${trace[1]}, not at the coupe ${cut}`);
+  assert.ok(trace[2].startsWith('7 '), 'a plain dashed line reads as a plateau, not as a cut');
+  const labels = [...svg.matchAll(/<text x="([-\d.]+)" y="[-\d.]+" text-anchor="middle"[^>]*>A<\/text>/g)];
+  assert.equal(labels.length, 2, 'a coupe line is lettered A at both ends');
+  labels.forEach((m) => assert.equal(Number(m[1]), cut, 'an A label drifted off the trace'));
+});
+
+// Labels printed on top of each other are unreadable on paper and invisible in the markup, so the
+// plan's own annotations — column widths, drawer bank, coupe letters — must keep their distance.
+test('the plan never stacks two labels in the same place', () => {
+  const s = base();
+  const svg = String(plan(s, OPT({ cut: s.sections[0] })));
+  const at = [...svg.matchAll(/<text x="([-\d.]+)" y="([-\d.]+)"[^>]*>([^<]+)<\/text>/g)].map((m) => ({
+    x: Number(m[1]),
+    y: Number(m[2]),
+    w: String(m[3]).length * 1.9,
+    t: m[3],
+  }));
+  assert.ok(at.length >= 4, `only ${at.length} labels drawn on the plan`);
+  at.forEach((a, i) =>
+    at.slice(i + 1).forEach((b) => {
+      const overlapX = Math.abs(a.x - b.x) < (a.w + b.w) / 2 - 1.5;
+      const overlapY = Math.abs(a.y - b.y) < 4.2;
+      assert.ok(!(overlapX && overlapY), `the "${a.t}" label at ${a.x},${a.y} sits on "${b.t}" at ${b.x},${b.y}`);
+    }),
+  );
+});
+
+// An off-canvas cote is silent in the markup and missing on paper, so every label must land inside
+// the viewBox the sheet prints.
+test('no prancha figure draws a cote outside its own box', () => {
+  const s = base();
+  const views = {
+    front: front(s, OPT({ doors: true })),
+    plan: plan(s, OPT({ cut: s.sections[0] })),
+    section: section(s, s.sections[0], OPT({})),
+    axo: axo(s, OPT({})),
+  };
+  Object.entries(views).forEach(([name, svg]) => {
+    const [vx, vy, vw, vh] = /viewBox="([-\d. ]+)"/.exec(String(svg))[1].split(' ').map(Number);
+    const out = [...String(svg).matchAll(/<text x="([-\d.]+)" y="([-\d.]+)"/g)]
+      .map((m) => [Number(m[1]), Number(m[2])])
+      .filter(([x, y]) => x < vx || x > vx + vw || y < vy || y > vy + vh);
+    assert.deepEqual(out, [], `${name} puts ${out.length} labels off the paper: ${JSON.stringify(out.slice(0, 4))}`);
+  });
+});

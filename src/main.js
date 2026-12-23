@@ -394,7 +394,7 @@ function sheetTab() {
   const frontDoors = V.front(state, { ...v, doors: g.doorType !== 'none' });
   const frontBare = V.front(state, { ...v, doors: false });
   const coupe = V.section(state, state.sections[0], v);
-  const planView = V.plan(state, v);
+  const planView = V.plan(state, { ...v, cut: state.sections[0] });
   const axoView = V.axo(state, { ...v, doors: false });
   return `<div class="sheet">
     <div class="row" style="justify-content:space-between;margin-bottom:10px">
