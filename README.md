@@ -118,7 +118,10 @@ le bouton 🎲 mélange.
 - `CSV points` — une ligne par perçage (repère, X, Y, outil).
 - `JSON` — sauvegarde du projet, transférable entre machines.
 - **Devis client** — fiche imprimable isolée à l’atelier : en-tête (nom, téléphone, ville), n° et date, validité, TVA %, acompte %, reste dû, conditions et deux cadres de signature.
-- `Imprimer / PDF` — planche A4 vectorielle (laissé tel quel par le navigateur).
+- `Imprimer / PDF` — planche A4 **paysage** vectorielle : élévation avec portes, élévation sans portes,
+  coupe A-A, plan, perspective, avis et cartouche. Chaque figure est signée de l’échelle où elle
+  tombe vraiment sur le papier (1:25 pour l’élévation et sa coupe, 1:15 au plan, 1:20 en perspective) ;
+  la coupe a sa propre colonne étroite, sinon elle montait à 529 mm et découpait la planche en 12 pages.
 
 ## Modèles intégrés · النماذج الجاهزة
 
