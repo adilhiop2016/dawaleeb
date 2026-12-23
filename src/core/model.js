@@ -13,9 +13,24 @@ export const DEFAULT_MATERIALS = {
   labor_m2: { ar: 'يد العمل (م² مصدوع)', fr: 'Main d’œuvre (m²)', mad: 70 },
 };
 
+export function hydrate(p) {
+  if (!p || !Array.isArray(p.modules)) return defaultProject();
+  const d = defaultProject();
+  return {
+    ...p,
+    meta: { ...d.meta, ...(p.meta || {}) },
+    global: { ...d.global, ...(p.global || {}) },
+    view: { ...d.view, ...(p.view || {}) },
+    materials: Object.fromEntries(Object.keys(d.materials).map((k) => [k, { ...d.materials[k], ...(p.materials || {})[k] }])),
+  };
+}
+
 export function defaultProject() {
   return {
-    meta: { name: 'دولاب غرفة النوم', client: '', ref: '', date: new Date().toISOString().slice(0, 10), shop: '' },
+    meta: {
+      name: 'دولاب غرفة النوم', client: '', ref: '', date: new Date().toISOString().slice(0, 10),
+      shop: '', phone: '', city: '', tva: 0, acompte: 30, validity: 15, notes: '',
+    },
     global: { L: 240, H: 240, P: 60, panel: 18, back: 3, plinth: 10, doorType: 'hinged' },
     modules: [
       {

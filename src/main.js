@@ -1,11 +1,11 @@
-import { defaultProject, clone } from './core/model.js';
+import { defaultProject, clone, hydrate } from './core/model.js';
 import { cutList } from './core/geometry.js';
 import { advisories } from './core/rules.js';
 import { nest, nestSummary } from './core/nest.js';
-import { quote } from './core/price.js';
+import { quote, invoice } from './core/price.js';
 import * as V from './core/views.js';
 import { t } from './core/i18n.js';
-import { downloadCsv, printPage } from './core/export.js';
+import { downloadCsv, printPage, printDevis } from './core/export.js';
 import {
   listProjects, saveProject, loadProject, duplicateProject, deleteProject,
   downloadJson, downloadText, pickJson,
@@ -36,6 +36,22 @@ const PRESETS = {
   corner: { label: ['زاوية · 260', 'Angle · 260'], build: () => mk(260, 250, 65, [[65, 1, [['reserve', 50], ['shelf', 34], ['shelf', 34], ['shelf', 34]]], [130, 2, [['reserve', 50], ['hanging', 150], ['shelf', 30]]], [65, 1, [['reserve', 50], ['drawer', 22, 4]]]]) },
   four: { label: ['4 أبواب · 320', '4 portes · 320'], build: () => mk(320, 250, 60, [[80, 1, [['reserve', 50], ['hanging', 160]]], [80, 1, [['reserve', 50], ['shelf', 34], ['drawer', 20, 3], ['shoe', 18]]], [80, 1, [['reserve', 50], ['hanging', 160]]], [80, 1, [['reserve', 50], ['shelf', 34], ['shelf', 34], ['shelf', 34]]]]) },
   kid: { label: ['دولاب طفل · 160', 'Armoire enfant · 160'], build: () => mk(160, 200, 55, [[80, 1, [['hanging', 110], ['shelf', 30], ['shelf', 30]]], [80, 1, [['drawer', 20, 4], ['shelf', 30]]]]) },
+  kitchenLow: {
+    label: ['كوزينة أرضية · 240', 'Cuisine basse · 240'],
+    build: () => { const p = mk(240, 92, 60, [[80, 2, [['drawer', 41, 3]]], [80, 1, [['shelf', 41]]], [80, 2, [['drawer', 41, 2]]]]); p.global.plinth = 15; p.meta.name = lang === 'ar' ? 'عناصر كوزينة أرضية' : 'Élément de cuisine basse'; return p; },
+  },
+  kitchenHigh: {
+    label: ['كوزينة معلّقة · 180', 'Cuisine haute · 180'],
+    build: () => { const p = mk(180, 90, 35, [[90, 2, [['shelf', 18], ['shelf', 18]]], [90, 1, [['shelf', 54]]]]); p.global.plinth = 0; p.meta.name = lang === 'ar' ? 'عناصر كوزينة معلّقة' : 'Élément de cuisine haute'; return p; },
+  },
+  desk: {
+    label: ['مكتب · 140', 'Bureau · 140'],
+    build: () => { const p = mk(140, 75, 60, [[40, 1, [['drawer', 39, 2]]], [60, 1, [['shelf', 39]]], [40, 1, [['drawer', 39, 2]]]]); p.global.plinth = 0; p.global.doorType = 'none'; p.meta.name = lang === 'ar' ? 'مكتب' : 'Bureau'; return p; },
+  },
+  tv: {
+    label: ['مائدة تلفاز · 180', 'Meuble TV · 180'],
+    build: () => { const p = mk(180, 55, 42, [[60, 2, [['shelf', 19]]], [60, 1, [['drawer', 19, 2]]], [60, 2, [['shelf', 19]]]]); p.global.plinth = 0; p.meta.name = lang === 'ar' ? 'مائدة تلفاز' : 'Meuble TV'; return p; },
+  },
 };
 
 function mk(L, H, P, mods) {
@@ -58,7 +74,7 @@ let state = restore();
 function restore() {
   try {
     const raw = localStorage.getItem(KEY);
-    if (raw) return JSON.parse(raw);
+    if (raw) return hydrate(JSON.parse(raw));
   } catch (e) { void e; }
   return defaultProject();
 }
@@ -76,15 +92,28 @@ const set = (path, value) => {
 const get = (path) => path.split('.').reduce((o, k) => (o == null ? o : o[k]), state);
 const L = (k) => t(k, lang);
 const lbl = (type) => (lang === 'ar' ? TYPE_LABEL[type][0] : TYPE_LABEL[type][1]);
+const esc = (v) => String(v ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+const UNIT_KEYS = { edge: 'mad_ml', hinge: 'mad', slide: 'mad', handle: 'mad', rail: 'mad', foot: 'mad', labor_m2: 'mad' };
+const unitKey = (k) => UNIT_KEYS[k] || 'mad_m2';
 
 function render() {
   persist();
+  const a = document.activeElement;
+  const keep = a && a.dataset ? a.dataset.bind || a.dataset.act : null;
+  const caret = a && typeof a.selectionStart === 'number' ? a.selectionStart : null;
   document.getElementById('app').innerHTML = `
     ${header()}
     <main>
       ${tab === 'prod' ? '' : aside()}
       <section>${tab === 'editor' ? editorTab() : tab === 'sheet' ? sheetTab() : prodTab()}</section>
     </main>`;
+  if (keep) {
+    const again = document.querySelector(`[data-bind="${keep}"]`) || document.querySelector(`[data-act="${keep}"]`);
+    if (again) {
+      again.focus();
+      if (caret != null) { try { again.setSelectionRange(caret, caret); } catch (e) { void e; } }
+    }
+  }
   const hit = document.querySelector(`[data-sel="${sel.m}-${sel.r}"]`);
   if (hit) {
     hit.setAttribute('fill', 'rgba(208,2,27,.14)');
@@ -236,7 +265,7 @@ function sheetTab() {
   const g = state.global;
   return `<div class="sheet">
     <div class="row" style="justify-content:space-between;margin-bottom:10px">
-      <div><strong>${state.meta.name}</strong> <span class="mut">${g.L}×${g.H}×${g.P} cm</span></div>
+      <div><strong>${esc(state.meta.name)}</strong> <span class="mut">${g.L}×${g.H}×${g.P} cm</span></div>
       <div class="row noprint">
         <label class="f">${lang === 'ar' ? 'مقطع' : 'Coupe'}<input type="number" step="5" value="${state.sections[0]}" data-bind="sections.0"></label>
         <button class="btn" data-act="org">${lang === 'ar' ? 'ترتيب تلقائي' : 'Organiser'}</button>
@@ -262,13 +291,68 @@ function titleBlock() {
   const q = quote(state, margin);
   return `<div class="fig" style="margin-top:12px;display:grid;grid-template-columns:repeat(4,1fr);gap:8px;font-size:12px">
     <div><div class="mut">${lang === 'ar' ? 'المشروع' : 'Projet'}</div><strong>${state.meta.name}</strong></div>
-    <div><div class="mut">${lang === 'ar' ? 'الزبون' : 'Client'}</div>${state.meta.client || '—'}</div>
-    <div><div class="mut">${lang === 'ar' ? 'المرجع' : 'Réf.'}</div>${state.meta.ref || '—'}</div>
+    <div><div class="mut">${lang === 'ar' ? 'الزبون' : 'Client'}</div>${esc(state.meta.client) || '—'}</div>
+    <div><div class="mut">${lang === 'ar' ? 'المرجع' : 'Réf.'}</div>${esc(state.meta.ref) || '—'}</div>
     <div><div class="mut">${lang === 'ar' ? 'التاريخ' : 'Date'}</div>${state.meta.date}</div>
     <div><div class="mut">${lang === 'ar' ? 'عدد القطع' : 'Pièces'}</div>${q.stats.pieces}</div>
     <div><div class="mut">${lang === 'ar' ? 'السطح' : 'Surface'}</div>${q.stats.m2} m²</div>
     <div><div class="mut">${lang === 'ar' ? 'الحافة' : 'Chants'}</div>${q.stats.ml} ml</div>
     <div><div class="mut">${lang === 'ar' ? 'الثمن' : 'Total'}</div>${q.price} MAD</div>
+  </div>`;
+}
+
+function devisCard() {
+  const q = quote(state, margin);
+  const iv = invoice(q, { tvaPct: Number(state.meta.tva) || 0, acomptePct: Number(state.meta.acompte) || 0 });
+  const m = state.meta;
+  const A = (ar, fr) => (lang === 'ar' ? ar : fr);
+  const dt = { hinged: A('مفصلي', 'battant'), sliding: A('جرّار', 'coulissant'), none: A('بدون باب', 'sans porte') }[state.global.doorType];
+  const sum = state.modules
+    .map((mo, i) => `${A('وحدة', 'Col.')} ${i + 1}: ${V.fmt(mo.w)}×${V.fmt(state.global.H)} · ${mo.doors} ${A('باب', 'porte')}`)
+    .join(' · ');
+  return `<div class="card devis">
+    <div class="dhead">
+      <div class="col">
+        <div class="brand">${m.shop || A('محلّكم', 'Votre atelier')}</div>
+        <input type="text" placeholder="${A('اسم المحل', 'Nom de l’atelier')}" data-bind="meta.shop" value="${esc(m.shop)}">
+        <input type="text" placeholder="${A('الهاتف', 'Téléphone')}" data-bind="meta.phone" value="${esc(m.phone)}">
+        <input type="text" placeholder="${A('المدينة', 'Ville')}" data-bind="meta.city" value="${esc(m.city)}">
+      </div>
+      <div class="col">
+        <div class="dline"><span>${A('تقدير رقم', 'Devis n°')}</span><input type="text" data-bind="meta.ref" value="${esc(m.ref)}"></div>
+        <div class="dline"><span>${A('التاريخ', 'Date')}</span><input type="date" data-bind="meta.date" value="${esc(m.date)}"></div>
+        <div class="dline"><span>${A('الصلاحية', 'Validité')}</span><input type="number" style="width:56px" data-bind="meta.validity" value="${esc(m.validity)}"> ${A('يوم', 'jours')}</div>
+      </div>
+    </div>
+    <div class="dline"><span>${A('الزبون', 'Client')}</span><input type="text" data-bind="meta.client" value="${esc(m.client)}"></div>
+    <div class="dline"><span>${A('المشروع', 'Projet')}</span><input type="text" data-bind="meta.name" value="${esc(m.name)}"></div>
+    <div class="mut" style="margin-bottom:8px">${A('الأبعاد', 'Cote')} ${V.fmt(state.global.L)}×${V.fmt(state.global.H)}×${V.fmt(state.global.P)} cm · ${dt} · ${sum}</div>
+    <table>
+      <thead><tr><th>${A('البند', 'Désignation')}</th><th class="n">${A('الكمية', 'Qté')}</th><th class="n">MAD</th></tr></thead>
+      <tbody>
+        ${q.boards.map((b) => `<tr><td>${lang === 'ar' ? b.ar : b.fr}</td><td class="n">${b.qty}</td><td class="n">${b.total}</td></tr>`).join('')}
+        <tr><td>${A('حافة PVC 2mm', 'Chant PVC 2 mm')}</td><td class="n">${q.stats.ml} ml</td><td class="n">${q.edge.total}</td></tr>
+        <tr><td>${A('تجهيزات', 'Quincaillerie')}</td><td class="n">${q.hardware.reduce((s, h) => s + h.qty, 0)} ${A('قطعة', 'pc')}</td><td class="n">${q.hardware.reduce((s, h) => s + h.total, 0)}</td></tr>
+        <tr><td>${A('صناعة وتركيب', 'Fabrication et pose')}</td><td class="n">${q.stats.m2} m²</td><td class="n">${q.labor.total}</td></tr>
+      </tbody>
+    </table>
+    <div class="dtot">
+      <div>${A('المجموع (قبل الضريبة)', 'Total HT')}<strong>${iv.ht}</strong></div>
+      <div><input type="number" style="width:48px;border:none" data-bind="meta.tva" value="${esc(m.tva)}">% TVA<strong>${iv.tva}</strong></div>
+      <div class="hi">${A('المجموع النهائي', 'Total TTC')}<strong>${iv.ttc}</strong></div>
+      <div><input type="number" style="width:48px;border:none" data-bind="meta.acompte" value="${esc(m.acompte)}">% ${A('دفعة', 'acompte')}<strong>${iv.acompte}</strong></div>
+      <div>${A('الباقي', 'Reste à payer')}<strong>${iv.reste}</strong></div>
+    </div>
+    <div style="margin-top:10px"><span class="mut">${A('ملاحظات للزبون', 'Conditions particulières')}</span>
+      <textarea data-bind="meta.notes" placeholder="${A('مثال: التسليم في 15 يومًا، التركيب داخل الدار البيضاء.', 'Ex. livraison 15 jours, pose sur Casablanca.')}">${esc(m.notes)}</textarea></div>
+    <div class="dsign">
+      <div>${A('توقيع الحرفي', 'Cachet et signature de l’atelier')}</div>
+      <div>${A('توقيع الزبون (موافق)', 'Bon pour accord — le client')}</div>
+    </div>
+    <div class="row noprint" style="margin-top:10px">
+      <button class="btn red" data-act="print-devis">${A('طباعة/حفظ التقدير PDF', 'Imprimer / PDF le devis')}</button>
+      <span class="chip">${A('البطاقة وحدها تخرج في الطباعة.', 'Seule cette fiche sort à l’impression.')}</span>
+    </div>
   </div>`;
 }
 
@@ -321,7 +405,7 @@ function prodTab() {
       <div class="row noprint" style="margin-top:10px">
         <input class="w" type="text" placeholder="${lang === 'ar' ? 'اسم الزبون' : 'Client'}" data-bind="meta.client" value="${state.meta.client}">
         <input class="w" type="text" placeholder="${lang === 'ar' ? 'المرجع' : 'Référence'}" data-bind="meta.ref" value="${state.meta.ref}">
-        <button class="btn red" data-act="print">${lang === 'ar' ? 'طباعة التقدير' : 'Imprimer le devis'}</button>
+        <button class="btn" data-act="print">${lang === 'ar' ? 'طباعة كل الصفحات' : 'Imprimer la planche complète'}</button>
       </div>
     </div>
 
@@ -329,9 +413,10 @@ function prodTab() {
       <h3>${lang === 'ar' ? 'الأسعار (MAD)' : 'Prix (MAD)'}</h3>
       <div class="row">
         ${[['panel18', 'ميلامين 18'], ['panel15', 'ميلامين 15'], ['panel3', 'ظهر 3'], ['edge', 'حافة ml'], ['hinge', 'مفصلة'], ['slide', 'سكة'], ['handle', 'مقبض'], ['labor_m2', 'يد العمل م²']]
-          .map(([k, name]) => `<label class="f">${name}<input type="number" data-bind="materials.${k}.mad_m2" value="${state.materials[k].mad_m2 ?? state.materials[k].mad}"></label>`).join('')}
+          .map(([k, name]) => { const u = unitKey(k); return `<label class="f">${name}<input type="number" data-bind="materials.${k}.${u}" value="${state.materials[k][u]}"></label>`; }).join('')}
       </div>
     </div>
+    ${devisCard()}
   </div>`;
 }
 
@@ -364,6 +449,7 @@ document.getElementById('app').addEventListener('click', async (e) => {
   if (act === 'tab') { tab = v; render(); }
   else if (act === 'lang') { lang = lang === 'ar' ? 'fr' : 'ar'; document.documentElement.dir = lang === 'ar' ? 'rtl' : 'ltr'; render(); }
   else if (act === 'print') printPage();
+  else if (act === 'print-devis') printDevis();
   else if (act === 'csv') exportCsv();
   else if (act === 'preset') { state = PRESETS[v].build(); sel = { m: 0, r: 0 }; render(); }
   else if (act === 'reset') { state = defaultProject(); render(); }
@@ -385,8 +471,8 @@ document.getElementById('app').addEventListener('click', async (e) => {
   else if (act === 'dense') { dense = el.checked; render(); }
   else if (act === 'save') { currentId = saveProject(currentId, state); render(); }
   else if (act === 'new') { state = defaultProject(); currentId = null; sel = { m: 0, r: 0 }; render(); }
-  else if (act === 'open') { const d = loadProject(v); if (d) { state = d; currentId = v; sel = { m: 0, r: 0 }; render(); } }
-  else if (act === 'dup') { currentId = duplicateProject(v); state = loadProject(currentId); render(); }
+  else if (act === 'open') { const d = loadProject(v); if (d) { state = hydrate(d); currentId = v; sel = { m: 0, r: 0 }; render(); } }
+  else if (act === 'dup') { currentId = duplicateProject(v); state = hydrate(loadProject(currentId)); render(); }
   else if (act === 'del') {
     if (window.confirm(lang === 'ar' ? 'حذف هذا المشروع المحفوظ؟' : 'Supprimer ce projet enregistré ?')) {
       deleteProject(v);
@@ -396,7 +482,7 @@ document.getElementById('app').addEventListener('click', async (e) => {
   } else if (act === 'export-json') downloadJson(state, `${state.meta.ref || 'dawaleeb'}.json`);
   else if (act === 'import-json') {
     const d = await pickJson();
-    if (d && d.modules) { state = d; currentId = null; render(); }
+    if (d && d.modules) { state = hydrate(d); currentId = null; render(); }
   } else if (act === 'cnc-xml') {
     const m = cncModel(state, { dense });
     downloadText(toXml(m), `cnc-${state.meta.ref || 'armoire'}.xml`, 'application/xml');

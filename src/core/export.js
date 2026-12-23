@@ -12,3 +12,13 @@ export function downloadCsv(rows, filename) {
 export function printPage() {
   window.print();
 }
+
+export function printDevis() {
+  const done = () => {
+    document.body.classList.remove('print-devis');
+    window.removeEventListener('afterprint', done);
+  };
+  window.addEventListener('afterprint', done);
+  document.body.classList.add('print-devis');
+  window.print();
+}

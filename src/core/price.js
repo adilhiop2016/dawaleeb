@@ -34,3 +34,12 @@ export function quote(p, marginPct = 25) {
     price: subtotal + margin,
   };
 }
+
+export function invoice(q, { tvaPct = 0, acomptePct = 0 } = {}) {
+  const r = (n) => Math.round(n);
+  const ht = q.price;
+  const tva = r((ht * tvaPct) / 100);
+  const ttc = ht + tva;
+  const acompte = r((ttc * acomptePct) / 100);
+  return { ht, tvaPct, tva, ttc, acomptePct, acompte, reste: ttc - acompte };
+}

@@ -48,7 +48,14 @@ Tout est modifiable dans l'onglet **القص والثمن / Débit & Devis**, ou
 - `CNC XML` — pièces + chants + perçages, lisible par un post-processeur.
 - `CSV points` — une ligne par perçage (repère, X, Y, outil).
 - `JSON` — sauvegarde du projet, transférable entre machines.
+- **Devis client** — fiche imprimable isolée à l’atelier : en-tête (nom, téléphone, ville), n° et date, validité, TVA %, acompte %, reste dû, conditions et deux cadres de signature.
 - `Imprimer / PDF` — planche A4 vectorielle (laissé tel quel par le navigateur).
+
+## Modèles intégrés · النماذج الجاهزة
+
+Armoire 2 / 3 / 4 portes, coulissant 300, angle 260, armoire enfant 160, cuisine basse 240 (socle 15), cuisine haute 180×90×35, bureau 140 sans porte, meuble TV 180×55×42. Chaque bouton reconstruit un projet paramétrique complet ; les cotes restent modifiables ensuite.
+
+Les projets enregistrés par une version antérieure sont complétés automatiquement au chargement (`hydrate()`), donc les nouveaux champs du devis apparaissent sans perdre le dessin.
 
 ## Limites connues
 
