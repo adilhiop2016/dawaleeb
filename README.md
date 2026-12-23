@@ -10,7 +10,7 @@ Concepteur paramétrique d'armoires : modèle 3D, planche technique, débit, opt
 ```bash
 npm install
 npm run dev      # http://127.0.0.1:5178/
-npm test         # 47 tests du moteur
+npm test         # 54 tests du moteur
 npm run build    # dist/ (site) + dist-offline/index.html (fichier unique)
 npm run preview
 ```
@@ -33,15 +33,15 @@ impression PDF fonctionnent sans serveur ni internet ; les projets restent dans 
 
 | Fichier | Rôle |
 | --- | --- |
-| `src/core/model.js` | arborescence du projet, valeurs par défaut et `hydrate()` des anciens fichiers |
+| `src/core/model.js` | arborescence du projet, valeurs par défaut, **stock de chutes** et `hydrate()` des anciens fichiers |
 | `src/core/materials.js` | **catalogue de 15 panneaux** : code, épaisseur, prix MAD/m², aspect (uni / bois / pierre) |
 | `src/core/geometry.js` | normalisation, implantation, **nomenclature/débit**, ferrures, cinématique des portes |
 | `src/core/props.js` | placement déterministe du linge (penderie, piles, paniers, réserves, chaussures) |
 | `src/core/views.js` | isométrique, vue de face, coupe A-A, plan (SVG) + rendu procédural |
 | `src/core/rules.js` | moteur d'avis (tiroir > 90 cm, plateau > 80 cm, porte > 240 cm…) |
-| `src/core/nest.js` | placement guillotine 280×207 cm, **par matériau**, **16 stratégies tri×insertion**, remplissage et perte |
+| `src/core/nest.js` | placement guillotine 280×207 cm, **par matériau**, **16 stratégies tri×insertion**, **stock de chutes**, remplissage et perte |
 | `src/core/cnc.js` | perçages 32 mm et fraisages ⌀35, export XML + points |
-| `src/core/price.js` | coût matière **en feuilles débitées** (ou surface nette), marge, prix client |
+| `src/core/price.js` | coût matière **en feuilles débitées** (ou surface nette), **plateaux évités par le stock**, marge, prix client |
 | `src/core/storage.js` | projets multiples (localStorage), import/export JSON |
 
 ## Rendu · الرسم
@@ -95,6 +95,11 @@ le bouton 🎲 mélange.
   cela change le prix client (≈ 7 800 → 11 800 MAD) : c'est le coût réel, pas une marge cachée.
 - Une pièce plus grande que le plateau utile (275 × 202 cm, rotations comprises) part en
   **hors-format** et n'ouvre pas une feuille fantôme ; elle est facturée à sa surface nette.
+- **Stock de chutes** (`p.stock`, même unité que le plateau : cm) : une chute déclarée se débite
+  **avant d'ouvrir un plateau** — même code matériau, donc même épaisseur, sans marge de bridage.
+  Le bouton **Réserver les chutes du débit** remplace le stock par les rectangles libres ≥ 25 cm du
+  plan affiché (dédupliqués et comptés) ; `♻ X m² · N plateaux évités · −Y MAD` vient du même plan,
+  calculé en rejouant le débit **sans** stock. Le chant PVC reste facturé sur la pièce reprise.
 
 ## Sorties
 
@@ -117,7 +122,9 @@ de rendu, et les colonnes reçoivent `open`, `hingeSide`, `mat` et le `fill` du 
 
 - Le guillotine cherche le meilleur plan sur 16 stratégies (surface / grand côté / petit côté / largeur
   ×  best-area-fit / best-short-side-fit / bottom-left) et garde le moins de feuilles ; il reste **sans
-  preuve d'optimalité** : pas de réemploi de chutes d'un chantier à l'autre, pas de coupe en batch.
+  preuve d'optimalité** et ne coupe pas en batch (une pièce = un passage de scie).
+- Le stock de chutes vit **dans le projet** (localStorage et le JSON exporté) : ce n'est pas une
+  bibliothèque d'atelier partagée entre les machines, et une chute n'est pas géolocalisée ni datée.
 - Le kit coulissant est facturé **au forfait** (rail au ml + roulettes par vantail) : joints,
   brosses, grillottes et serrures ne sont pas chiffrés, pas plus que les fonds de tiroir sur mesure.
 - Le rendu « واقعي » reste de la SVG procédurale (pas de three.js, pas de textures externes) :

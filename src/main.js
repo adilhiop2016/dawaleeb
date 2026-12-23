@@ -1,7 +1,7 @@
-import { defaultProject, clone, hydrate } from './core/model.js';
+import { defaultProject, clone, hydrate, cleanStock } from './core/model.js';
 import { cutList, doorCount } from './core/geometry.js';
 import { advisories } from './core/rules.js';
-import { nest, nestSummary } from './core/nest.js';
+import { nest, nestSummary, harvestOffcuts, stockArea } from './core/nest.js';
 import { quote, invoice } from './core/price.js';
 import * as V from './core/views.js';
 import { t } from './core/i18n.js';
@@ -140,7 +140,7 @@ const esc = (v) => String(v ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<
 const UNIT_KEYS = { edge: 'mad_ml', hinge: 'mad', slide: 'mad', slideRail: 'mad_ml', slideRoller: 'mad', handle: 'mad', rail: 'mad', foot: 'mad', labor_m2: 'mad' };
 const unitKey = (k) => UNIT_KEYS[k] || 'mad_m2';
 
-const MUTATING = new Set(['preset', 'reset', 'add-module', 'del-module', 'add-row', 'ins', 'del-row', 'up', 'down', 'flex', 'org', 'doors', 'new', 'open', 'import-json', 'mat', 'quality', 'seed', 'open-all', 'close-all', 'animate']);
+const MUTATING = new Set(['preset', 'reset', 'add-module', 'del-module', 'add-row', 'ins', 'del-row', 'up', 'down', 'flex', 'org', 'doors', 'new', 'open', 'import-json', 'mat', 'quality', 'seed', 'open-all', 'close-all', 'animate', 'stock-add', 'stock-del', 'stock-clear', 'stock-harvest']);
 
 function render() {
   persist();
@@ -149,7 +149,7 @@ function render() {
   const caret = a && typeof a.selectionStart === 'number' ? a.selectionStart : null;
   document.getElementById('app').innerHTML = `
     ${header()}
-    <main>
+    <main class="${tab === 'prod' ? 'wide' : ''}">
       ${tab === 'prod' ? '' : aside()}
       <section>${tab === 'editor' ? editorTab() : tab === 'sheet' ? sheetTab() : prodTab()}</section>
     </main>`;
@@ -463,8 +463,8 @@ function devisCard() {
 
 function prodTab() {
   const { panels } = cutList(state);
-  const q = quote(state, margin);
-  const n = nest(panels);
+  const n = nest(panels, { stock: state.stock });
+  const q = quote(state, margin, { plan: n });
   const sum = nestSummary(n);
   return `<div>
     <div class="card">
@@ -488,20 +488,25 @@ function prodTab() {
 
     <div class="card">
       <h3>${L('nesting')}</h3>
-      <div class="row">${sum.map((s) => `<span class="chip">${s.code} (${s.t}mm · ${s.sheetW}×${s.sheetH}) → <strong>${s.sheets}</strong> ${lang === 'ar' ? 'لوح' : 'plateaux'} · ${lang === 'ar' ? 'الملء' : 'remplissage'} ${s.avgFill}% · ${L('waste')} ${s.waste}%${s.overflow ? ` · ⚠ ${s.overflow} ${lang === 'ar' ? 'قطع خارجة' : 'hors-format'}` : ''}</span>`).join('')}</div>
-      <div class="nest">${Object.entries(n).map(([mk, v]) => v.sheets.map((sh, i) => nestSvg(mk, v, sh, i)).join('')).join('')}</div>
+      <div class="row">${sum.map((s) => `<span class="chip">${s.code} (${s.t}mm · ${s.sheetW}×${s.sheetH}) → <strong>${s.sheets}</strong> ${lang === 'ar' ? 'لوح' : 'plateaux'} · ${lang === 'ar' ? 'الملء' : 'remplissage'} ${s.avgFill}% · ${L('waste')} ${s.waste}%${s.rems ? ` · ♻ ${s.reuseM2} m²` : ''}${s.overflow ? ` · ⚠ ${s.overflow} ${lang === 'ar' ? 'قطع خارجة' : 'hors-format'}` : ''}</span>`).join('')}</div>
+      <div class="nest">${Object.entries(n).map(([mk, v]) => v.rems.map((sh) => nestSvg(mk, v, sh, 0, 'rem')).join('') + v.sheets.map((sh, i) => nestSvg(mk, v, sh, i)).join('')).join('')}</div>
     </div>
+
+    ${stockCard(n)}
 
     <div class="card">
       <h3>${L('quote')}</h3>
       <div class="row" style="margin-bottom:6px">
         <label class="f"><input type="checkbox" data-bind="global.buySheets" ${state.global.buySheets !== false ? 'checked' : ''}>${lang === 'ar' ? 'حساب الألواح كاملة (عدد الألواح فالقص)' : 'Facturer le plateau entier (feuilles débitées)'}</label>
         ${q.bySheet && q.wasteM2 ? `<span class="chip">${lang === 'ar' ? 'فضلات' : 'chutes'} ${q.wasteM2} m²</span>` : ''}
+        ${q.reuseM2 ? `<span class="chip">♻ ${lang === 'ar'
+          ? `${q.reuseM2} m² من الرفوض · وفّر ${q.savedSheets} ${q.savedSheets === 1 ? 'لوح' : 'ألواح'} · −${q.savedMAD} MAD`
+          : `${q.reuseM2} m² pris sur stock · ${q.savedSheets === 1 ? 'plateau évité' : 'plateaux évités'} · −${q.savedMAD} MAD`}</span>` : ''}
       </div>
       <table>
         <thead><tr><th>${lang === 'ar' ? 'البند' : 'Désignation'}</th><th class="n">${lang === 'ar' ? 'الكمية' : 'Qté'}</th><th class="n">MAD/${lang === 'ar' ? 'وحدة' : 'u'}</th><th class="n">Total</th></tr></thead>
         <tbody>
-          ${q.boards.map((b) => `<tr><td>${lang === 'ar' ? b.ar : b.fr}</td><td class="n">${b.qty}</td><td class="n">${b.unit}</td><td class="n">${b.total}</td></tr>`).join('')}
+          ${q.boards.map((b) => `<tr><td>${lang === 'ar' ? b.ar : b.fr}</td><td class="n">${b.qty}${b.reuseM2 ? ` <span class="mut" dir="ltr">♻ ${b.reuseM2} m²</span>` : ''}</td><td class="n">${b.unit}</td><td class="n">${b.total}</td></tr>`).join('')}
           <tr><td>${lang === 'ar' ? q.edge.ar : q.edge.fr}</td><td class="n">${q.edge.qty}</td><td class="n">${q.edge.unit}</td><td class="n">${q.edge.total}</td></tr>
           ${q.hardware.map((h) => `<tr><td>${lang === 'ar' ? h.ar : h.fr}</td><td class="n">${h.qty}${h.unitLabel === 'ml' ? ' ml' : ''}</td><td class="n">${h.unit}</td><td class="n">${h.total}</td></tr>`).join('')}
           <tr><td>${lang === 'ar' ? q.labor.ar : q.labor.fr}</td><td class="n">${q.labor.qty}</td><td class="n">${q.labor.unit}</td><td class="n">${q.labor.total}</td></tr>
@@ -535,17 +540,50 @@ function prodTab() {
   </div>`;
 }
 
-function nestSvg(mk, v, sh, i) {
-  const W = v.sheetW;
-  const H = v.sheetH;
+function stockCard(n) {
+  const AR = lang === 'ar';
+  const st = Array.isArray(state.stock) ? state.stock : [];
+  const reused = Object.values(n).reduce((s, v) => s + v.reuseM2, 0);
+  return `<div class="card">
+    <h3>${AR ? 'مخزون الرفوض' : 'Stock de chutes'}</h3>
+    <div class="mut" style="margin-bottom:8px">${AR
+      ? 'شيّب الرفوض اللي كاينين فالورشة: كل قطعة كتتعمر قبل ما تحل لوح جديد، بنفس المادة والسمك. '
+      : 'Déclarez les chutes de l’atelier : une pièce se débite dans une chute avant d’ouvrir un plateau, à matière et épaisseur identiques. '}<strong>${AR ? 'الباقي من التصنيع' : 'Reste après découpe'}: ${st.reduce((s, r) => s + r.qty, 0)} ${AR ? 'رفضة' : 'chutes'} · ${stockArea(st)} m²</strong></div>
+    ${st.length ? `<div class="scroll"><table>
+      <thead><tr><th>${AR ? 'المادة' : 'Matière'}</th><th class="n">L</th><th class="n">l</th><th class="n">×${AR ? 'عدد' : 'Qté'}</th><th></th></tr></thead>
+      <tbody>${st.map((r, i) => `<tr>
+        <td><select style="min-width:118px" data-bind="stock.${i}.mat">${Object.entries(BOARDS).map(([k, b]) => `<option value="${k}" ${k === r.mat ? 'selected' : ''}>${b.code}</option>`).join('')}</select></td>
+        <td class="n"><input type="number" style="width:70px" data-bind="stock.${i}.w" value="${r.w}"></td>
+        <td class="n"><input type="number" style="width:70px" data-bind="stock.${i}.h" value="${r.h}"></td>
+        <td class="n"><input type="number" style="width:56px" min="1" max="99" data-bind="stock.${i}.qty" value="${r.qty}"></td>
+        <td><button class="btn" data-act="stock-del" data-v="${i}" title="${AR ? 'حذف' : 'Retirer'}">×</button></td>
+      </tr>`).join('')}</tbody>
+    </table></div>` : ''}
+    <div class="row noprint" style="margin-top:10px">
+      <button class="btn" data-act="stock-add">${AR ? '+ رفضة' : '+ Chute'}</button>
+      <button class="btn" data-act="stock-harvest">${AR ? 'حجز فضلات هاد القص' : 'Réserver les chutes du débit'}</button>
+      ${st.length ? `<button class="btn" data-act="stock-clear">${AR ? 'تفريغ المخزون' : 'Vider le stock'}</button>` : ''}
+      ${reused ? `<span class="chip">♻ ${AR ? `تعمّرنا ${reused} m² من الرفوض` : `${reused} m² pris sur les chutes`}</span>` : ''}
+      ${AR ? '<span class="chip">الحافة PVC كتخلص على القطعة حتى ولو من الرفض</span>' : '<span class="chip">Le chant reste facturé sur une pièce reprise en chute</span>'}
+    </div>
+  </div>`;
+}
+
+function nestSvg(mk, v, sh, i, kind) {
+  const rem = kind === 'rem' || !!sh.rem;
+  const W = rem ? sh.w : v.sheetW;
+  const H = rem ? sh.h : v.sheetH;
   const look = board(v.mat || mk).look;
   const cells = sh.pieces
     .map((pc) => `<rect x="${pc.x}" y="${pc.y}" width="${pc.w}" height="${pc.h}" fill="${look.base}" stroke="${look.dark}" stroke-width="0.7"/>
       <text x="${pc.x + pc.w / 2}" y="${pc.y + pc.h / 2}" text-anchor="middle" font-size="5" fill="${look.kind === 'solid' ? '#1d1d1f' : look.vein}">${pc.w}×${pc.h}</text>`)
     .join('');
   const free = sh.free.map((f) => `<rect x="${f.x}" y="${f.y}" width="${f.w}" height="${f.h}" fill="#f7f7f7" stroke="#bbb" stroke-dasharray="3 3" stroke-width="0.5"/>`).join('');
-  return `<div class="fig"><h4>${v.code || mk} — ${lang === 'ar' ? 'لوح' : 'pl.'} ${i + 1} <span>${sh.fill}%</span></h4>
-    <svg viewBox="-2 -2 ${W + 4} ${H + 4}" style="width:100%;display:block">${free}${cells}</svg></div>`;
+  const frame = rem ? `<rect x="0" y="0" width="${W}" height="${H}" fill="none" stroke="#8a6a3a" stroke-width="0.9"/>` : '';
+  return `<div class="fig"><h4>${v.code || mk} — ${rem
+    ? `${lang === 'ar' ? 'رفضة' : 'chute'} ${sh.w}×${sh.h}`
+    : `${lang === 'ar' ? 'لوح' : 'pl.'} ${i + 1}`} <span>${sh.fill}%</span></h4>
+    <svg viewBox="-2 -2 ${W + 4} ${H + 4}" style="width:100%;display:block">${frame}${free}${cells}</svg></div>`;
 }
 
 document.getElementById('app').addEventListener('click', async (e) => {
@@ -580,10 +618,16 @@ document.getElementById('app').addEventListener('click', async (e) => {
     const k = act === 'up' ? j - 1 : j + 1;
     if (k >= 0 && k < rows.length) [rows[j], rows[k]] = [rows[k], rows[j]];
     render();
-  } else if (act === 'add-module') {
-    state.modules.push({ id: 'm' + (state.modules.length + 1), w: 60, doors: 1, open: 0, hingeSide: 'left', mat: {}, rows: [{ id: 'rn' + Date.now(), type: 'shelf', h: 200, fill: 1 }] });
+  } else if (act === 'add-module') {    state.modules.push({ id: 'm' + (state.modules.length + 1), w: 60, doors: 1, open: 0, hingeSide: 'left', mat: {}, rows: [{ id: 'rn' + Date.now(), type: 'shelf', h: 200, fill: 1 }] });
     render();
   } else if (act === 'del-module' && state.modules.length > 1) { state.modules.splice(i, 1); render(); }
+  else if (act === 'stock-add') { state.stock.push({ mat: state.global.mat.body, w: 120, h: 60, qty: 1 }); render(); }
+  else if (act === 'stock-del') { state.stock.splice(Number(v), 1); render(); }
+  else if (act === 'stock-clear') { state.stock = []; render(); }
+  else if (act === 'stock-harvest') {
+    state.stock = cleanStock(harvestOffcuts(nest(cutList(state).panels, { stock: state.stock })));
+    render();
+  }
   else if (act === 'flex') { state.flexRow = state.modules[i].rows[j].id; render(); }
   else if (act === 'doors') { state.view.doors = v === 'true'; render(); }
   else if (act === 'mat') { setMat(el.dataset.role, v); }

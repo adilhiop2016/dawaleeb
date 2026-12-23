@@ -8,7 +8,10 @@ export function quote(p, marginPct = 25, opts = {}) {
   const { panels, stats } = cutList(p);
   const M = p.materials;
   const bySheet = opts.bySheet ?? p.global?.buySheets !== false;
-  const packed = bySheet ? nest(panels) : null;
+  const stock = Array.isArray(p.stock) ? p.stock.filter((s) => s && s.mat) : [];
+  const packed = bySheet ? opts.plan || nest(panels, { stock }) : null;
+  // A second, stock-free run is the only honest way to say how many plates the pool avoided.
+  const bare = bySheet && stock.length ? nest(panels) : null;
 
   const boardLines = Object.values(stats.byMat)
     .sort((a, b) => b.m2 - a.m2)
@@ -19,16 +22,23 @@ export function quote(p, marginPct = 25, opts = {}) {
       const sheets = plan ? plan.sheets.length : 0;
       const sheetM2 = plan ? r1((plan.sheetW * plan.sheetH) / 10000) : 0;
       const oversize = plan ? r1(plan.overflow.reduce((a, x) => a + x.w * x.h, 0) / 10000) : 0;
+      const reuseM2 = plan ? plan.reuseM2 : 0;
+      const saved = plan && bare && bare[v.mat] ? Math.max(0, bare[v.mat].sheets.length - sheets) : 0;
       const billed = bySheet ? r1(sheets * sheetM2 + oversize) : v.m2;
       return {
         mat: v.mat, code: b.code, t: v.t,
         ar: b.ar, fr: b.fr,
-        m2: v.m2, count: v.count, sheets, sheetM2, oversize, billed,
-        qty: bySheet ? `${sheets} × ${sheetM2} m²${oversize ? ` + ${oversize} m²` : ''}` : `${v.m2} m² · ${v.count} pc`,
+        m2: v.m2, count: v.count, sheets, sheetM2, oversize, reuseM2, saved, billed,
+        qty: bySheet
+          ? `${sheets} × ${sheetM2} m²${oversize ? ` + ${oversize} m²` : ''}`
+          : `${v.m2} m² · ${v.count} pc`,
         unit, total: Math.round(billed * unit),
       };
     });
-  const wasteM2 = r1(boardLines.reduce((s, v) => s + Math.max(0, v.billed - v.m2), 0));
+  const wasteM2 = r1(boardLines.reduce((s, v) => s + Math.max(0, v.billed - v.m2 + v.reuseM2), 0));
+  const reuseM2 = r1(boardLines.reduce((s, v) => s + v.reuseM2, 0));
+  const savedSheets = boardLines.reduce((s, v) => s + v.saved, 0);
+  const savedMAD = boardLines.reduce((s, v) => s + Math.round(v.saved * v.sheetM2 * v.unit), 0);
 
   const edgeTotal = Math.round(stats.ml * M.edge.mad_ml);
   const hw = hardware(p).map((h) => {
@@ -48,6 +58,9 @@ export function quote(p, marginPct = 25, opts = {}) {
     boards: boardLines,
     bySheet,
     wasteM2,
+    reuseM2,
+    savedSheets,
+    savedMAD,
     edge: { ar: M.edge.ar, fr: M.edge.fr, qty: `${stats.ml} ml`, unit: M.edge.mad_ml, total: edgeTotal },
     hardware: hw,
     labor: { ar: M.labor_m2.ar, fr: M.labor_m2.fr, qty: `${stats.m2} m²`, unit: M.labor_m2.mad, total: labor },

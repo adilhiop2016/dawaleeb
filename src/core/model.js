@@ -23,6 +23,19 @@ function boardForThickness(t, fallback) {
   return keys.sort((a, b) => BOARDS[a].mad - BOARDS[b].mad)[0];
 }
 
+// Offcuts kept in the shop: { mat, w, h, qty } in cm, same unit as the nesting sheet.
+export function cleanStock(list) {
+  return (Array.isArray(list) ? list : [])
+    .map((s) => ({
+      mat: BOARDS[s && s.mat] ? s.mat : DEFAULT_MAT.body,
+      w: Math.round(Number(s && s.w) || 0),
+      h: Math.round(Number(s && s.h) || 0),
+      qty: Math.max(1, Math.min(99, Math.round(Number(s && s.qty) || 1))),
+    }))
+    .filter((s) => Math.min(s.w, s.h) >= 10)
+    .sort((a, b) => b.w * b.h - a.w * a.h);
+}
+
 export function hydrate(p) {
   if (!p || !Array.isArray(p.modules)) return defaultProject();
   const d = defaultProject();
@@ -41,6 +54,7 @@ export function hydrate(p) {
     global: { ...d.global, ...stored, mat, panel: board(mat.body).t, back: board(mat.back).t },
     view,
     matPrices: { ...d.matPrices, ...(p.matPrices || {}) },
+    stock: cleanStock(p.stock),
     materials: Object.fromEntries(Object.keys(d.materials).map((k) => [k, { ...d.materials[k], ...(p.materials || {})[k] }])),
     modules: p.modules.map((m) => ({
       ...m,
@@ -90,6 +104,7 @@ export function defaultProject() {
     ],
     view: { base: true, doors: true, dims: true, labels: true, shade: false, quality: 'shaded', contents: false, seed: 'dlo-1' },
     matPrices: {},
+    stock: [],
     flexRow: 'r2',
     sections: [60],
     materials: { ...DEFAULT_MATERIALS },
