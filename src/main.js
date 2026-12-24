@@ -741,7 +741,7 @@ document.getElementById('app').addEventListener('click', async (e) => {
   else if (act === 'share-link') {
     // The project rides in the URL fragment, which browsers never send to a server.
     const token = await packProject(state);
-    const url = `${location.href.split('#')[0]}#p=${token}`;
+    const url = `${location.origin + location.pathname}#p=${token}`;
     let copied = false;
     try {
       await navigator.clipboard.writeText(url);
