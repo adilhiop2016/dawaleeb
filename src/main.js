@@ -1,4 +1,4 @@
-import { defaultProject, clone, hydrate, cleanStock } from './core/model.js';
+import { defaultProject, clone, hydrate, cleanStock, cleanPayments, PAY_MODES } from './core/model.js';
 import { buildLayout, cutList, doorCount, drawerBox, composition, SLIDE_LENGTHS, EDGE_TYPES, EDGE_LABELS, edgeTypeOf } from './core/geometry.js';
 import { advisories } from './core/rules.js';
 import { nestFor, nestSummary, harvestOffcuts, stockArea } from './core/nest.js';
@@ -8,6 +8,10 @@ import { t } from './core/i18n.js';
 import { downloadCsv, printPage, printDevis } from './core/export.js';
 import { BOARDS, board, matPrice, resolveMat, SHEET_PRESETS, sheetOf, isGrained } from './core/materials.js';
 import { KIT_KEY, readKit, writeKit, kitGap, kitDeduct } from './core/kit.js';
+import {
+  readClients, writeClients, upsertClient, clientStats, nextRef,
+} from './core/clients.js';
+import { collectBackup, readBackup, applyBackup, downloadBackup, pickBackup } from './core/backup.js';
 import {
   listProjects, saveProject, loadProject, duplicateProject, deleteProject,
   downloadJson, downloadText, pickJson,
@@ -21,6 +25,7 @@ import { A4, measureOffcut } from './core/photo.js';
 let currentId = null;
 
 const KEY = 'dawaleeb:v1';
+const SETTINGS_KEY = 'dawaleeb:settings';
 let lang = 'ar';
 let tab = 'editor';
 let sel = { m: 0, r: 0 };
@@ -31,6 +36,7 @@ let noteTimer = null;
 let shareQr = null;
 let photo = null;
 let kit = readKit();
+let clients = readClients();
 
 const TYPE_LABEL = {
   shelf: ['رفّ', 'Plateau'],
@@ -38,6 +44,15 @@ const TYPE_LABEL = {
   drawer: ['درج', 'Tiroir'],
   shoe: ['رفّ أحذية', 'Casier'],
   reserve: ['فوقاني', 'Réserve'],
+};
+
+// How the atelier actually gets paid at the counter; the ledger prints on the devis so the
+// "reste dû" the client signs for matches the cash box.
+const PAY_LABEL = {
+  especes: ['كاش', 'Espèces'],
+  cheque: ['شيك', 'Chèque'],
+  virement: ['تحويل', 'Virement'],
+  carte: ['بطاقة', 'Carte'],
 };
 
 const PRESETS = {
@@ -98,6 +113,29 @@ function persist() {
 function usePool(extra = null) {
   state.stock = writePool(extra ? mergeStock(readPool(), extra) : readPool());
 }
+
+// Language, margin and the dense drawing belong to the machine, not to one wardrobe: the backup
+// carries them so a new PC opens with the habits of the atelier instead of the factory defaults.
+function readSettings() {
+  try {
+    const raw = JSON.parse(localStorage.getItem(SETTINGS_KEY) || 'null');
+    if (!raw) return;
+    if (raw.lang === 'ar' || raw.lang === 'fr') lang = raw.lang;
+    if (Number.isFinite(Number(raw.margin))) margin = Math.max(0, Math.min(200, Math.round(Number(raw.margin))));
+    if (typeof raw.dense === 'boolean') dense = raw.dense;
+    document.documentElement.dir = lang === 'ar' ? 'rtl' : 'ltr';
+  } catch (e) {
+    void e;
+  }
+}
+function writeSettings() {
+  try {
+    localStorage.setItem(SETTINGS_KEY, JSON.stringify({ lang, margin, dense }));
+  } catch (e) {
+    void e;
+  }
+}
+readSettings();
 try {
   if (localStorage.getItem(POOL_KEY) == null) state.stock = writePool(state.stock);
   else state.stock = readPool();
@@ -176,7 +214,7 @@ const HINGE_OPTS = [
 ];
 const unitKey = (k) => UNIT_KEYS[k] || 'mad_m2';
 
-const MUTATING = new Set(['preset', 'reset', 'add-module', 'del-module', 'add-row', 'ins', 'del-row', 'up', 'down', 'flex', 'org', 'new', 'open', 'import-json', 'mat', 'quality', 'seed', 'open-all', 'close-all', 'animate', 'stock-add', 'stock-del', 'stock-clear', 'stock-harvest', 'photo-add', 'sheet-reset']);
+const MUTATING = new Set(['preset', 'reset', 'add-module', 'del-module', 'add-row', 'ins', 'del-row', 'up', 'down', 'flex', 'org', 'new', 'open', 'import-json', 'mat', 'quality', 'seed', 'open-all', 'close-all', 'animate', 'stock-add', 'stock-del', 'stock-clear', 'stock-harvest', 'photo-add', 'sheet-reset', 'auto-ref', 'pay-add', 'pay-del', 'save-client', 'use-client', 'del-client']);
 
 function render() {
   persist();
@@ -215,6 +253,7 @@ function header() {
       ${['editor', 'sheet', 'prod'].map((k) => `<button class="tab" data-act="tab" data-v="${k}" aria-selected="${tab === k}">${k === 'editor' ? L('tab_editor') : k === 'sheet' ? L('tab_sheet') : L('tab_prod')}</button>`).join('')}
     </nav>
     <div class="spacer"></div>
+    ${note ? `<span class="status">${esc(note)}</span>` : ''}
     <button class="btn" data-act="undo" ${past.length ? '' : 'disabled'} title="Ctrl+Z">↶</button>
     <button class="btn" data-act="redo" ${future.length ? '' : 'disabled'} title="Ctrl+Y">↷</button>
     <button class="btn" data-act="lang">${lang === 'ar' ? 'FR' : 'عربي'}</button>
@@ -235,9 +274,12 @@ function projectsCard() {
       <button class="btn" data-act="export-json">JSON ↓</button>
       <button class="btn" data-act="import-json">${AR ? 'استيراد' : 'Importer'}</button>
     </div>
+    <div class="row" style="margin-top:8px">
+      <button class="btn" data-act="backup-zip" title="${AR ? 'نسخة ZIP فيها المشاريع + الشوّالة + العتاد + الدفتر + الإعدادات' : 'ZIP unique : projets, chutes, ferrures, carnet, réglages'}">${AR ? 'نسخة احتياطية ZIP ↓' : 'Sauvegarde ZIP ↓'}</button>
+      <button class="btn" data-act="restore-zip">${AR ? 'استرجاع من ZIP' : 'Restaurer un ZIP'}</button>
+    </div>
     ${location.protocol.startsWith('http') ? `<div class="row" style="margin-top:8px">
       <button class="btn" data-act="share-link">${AR ? 'نسخ رابط المشاركة' : 'Copier le lien de partage'}</button>
-      ${note ? `<span class="chip" style="color:var(--ok)">${esc(note)}</span>` : ''}
     </div>
     ${shareQr ? `<div class="qrblock">
       ${shareQr.svg
@@ -538,9 +580,14 @@ function nomenBlock(q) {
 
 function devisCard() {
   const q = quote(state, margin);
-  const iv = invoice(q, { tvaPct: Number(state.meta.tva) || 0, acomptePct: Number(state.meta.acompte) || 0 });
+  const iv = invoice(q, {
+    tvaPct: Number(state.meta.tva) || 0,
+    acomptePct: Number(state.meta.acompte) || 0,
+    payments: state.meta.payments,
+  });
   const m = state.meta;
   const A = (ar, fr) => (lang === 'ar' ? ar : fr);
+  const next = nextRef(listProjects(), Number(String(m.date || '').slice(0, 4)) || new Date().getFullYear());
   const dt = { hinged: A('مفصلي', 'battant'), sliding: A('جرّار', 'coulissant'), none: A('بدون باب', 'sans porte') }[state.global.doorType];
   const sum = state.modules
     .map((mo, i) => `${A('وحدة', 'Col.')} ${i + 1}: ${V.fmt(mo.w)}×${V.fmt(state.global.H)} · ${doorCount(state.global, mo)} ${A('باب', 'porte')}`)
@@ -556,12 +603,18 @@ function devisCard() {
         <input type="text" placeholder="${A('المدينة', 'Ville')}" data-bind="meta.city" value="${esc(m.city)}">
       </div>
       <div class="col">
-        <div class="dline"><span>${A('تقدير رقم', 'Devis n°')}</span><input type="text" data-bind="meta.ref" value="${esc(m.ref)}"></div>
+        <div class="dline"><span>${A('تقدير رقم', 'Devis n°')}</span><input type="text" data-bind="meta.ref" value="${esc(m.ref)}">
+          <button class="mini wide noprint" data-act="auto-ref" data-v="${next}" title="${A('ترقيم أوتوماتيكي حسب المحفوظ', 'Numéro suivant selon les devis enregistrés')}">${next}</button></div>
         <div class="dline"><span>${A('التاريخ', 'Date')}</span><input type="date" data-bind="meta.date" value="${esc(m.date)}"></div>
         <div class="dline"><span>${A('الصلاحية', 'Validité')}</span><input type="number" style="width:56px" data-bind="meta.validity" value="${esc(m.validity)}"> ${A('يوم', 'jours')}</div>
       </div>
     </div>
-    <div class="dline"><span>${A('الزبون', 'Client')}</span><input type="text" data-bind="meta.client" value="${esc(m.client)}"></div>
+    <div class="dline clrow"><span>${A('الزبون', 'Client')}</span><input class="cl-name" type="text" data-bind="meta.client" value="${esc(m.client)}" list="dlo-clients"
+      placeholder="${A('اسم الزبون', 'Nom du client')}">
+      <input class="cl-tel" type="text" data-bind="meta.clientPhone" value="${esc(m.clientPhone)}" placeholder="${A('هاتف الزبون', 'Téléphone client')}">
+      <input class="cl-city" type="text" data-bind="meta.clientCity" value="${esc(m.clientCity)}" placeholder="${A('المدينة', 'Ville')}">
+      <button class="mini wide noprint" data-act="save-client">${A('+ سجّل في الدفتر', '+ Au carnet')}</button></div>
+    <datalist id="dlo-clients">${clients.map((c) => `<option value="${esc(c.name)}">${esc([c.phone, c.city].filter(Boolean).join(' · '))}</option>`).join('')}</datalist>
     <div class="dline"><span>${A('المشروع', 'Projet')}</span><input type="text" data-bind="meta.name" value="${esc(m.name)}"></div>
     <div class="mut" style="margin-bottom:8px">${A('الأبعاد', 'Cote')} ${V.fmt(state.global.L)}×${V.fmt(state.global.H)}×${V.fmt(state.global.P)} cm · ${dt} · ${sum}</div>
     <table>
@@ -573,12 +626,32 @@ function devisCard() {
         <tr><td>${A('صناعة وتركيب', 'Fabrication et pose')}</td><td class="n">${q.stats.m2} m²</td><td class="n">${q.labor.total}</td></tr>
       </tbody>
     </table>
+    <div class="payblk">
+      <div class="row" style="margin:0 0 4px">
+        <strong>${A('المدفوعات', 'Paiements')}</strong>
+        <button class="mini noprint" data-act="pay-add" title="${A('إضافة دفعة', 'Ajouter un versement')}">+</button>
+        ${iv.recorded ? `<span class="chip">${A('مسجّل: ', 'Enregistré : ')}${iv.paid} MAD</span>` : ''}
+      </div>
+      ${(m.payments || []).length === 0
+        ? `<div class="mut">${A('ماكا حتى دفعة مسجّلة.زيد «+» باش تحسب الباقي على قد ما توصل.', 'Aucun versement enregistré. Cliquez sur « + » pour suivre les acomptes au réel.')}</div>`
+        : `<div class="scroll"><table class="paytab">
+          <thead><tr><th>${A('التاريخ', 'Date')}</th><th>${A('الوسيلة', 'Mode')}</th><th class="n">${A('المبلغ', 'Montant')}</th><th>${A('ملاحظة', 'Référence')}</th><th class="noprint"></th></tr></thead>
+          <tbody>${m.payments.map((p, i) => `<tr>
+            <td><input type="date" data-bind="meta.payments.${i}.at" value="${esc(p.at)}"></td>
+            <td><select data-bind="meta.payments.${i}.mode">${PAY_MODES.map((k) => `<option value="${k}" ${p.mode === k ? 'selected' : ''}>${bi(PAY_LABEL[k][0], PAY_LABEL[k][1])}</option>`).join('')}</select></td>
+            <td class="n"><input type="number" style="width:78px" data-bind="meta.payments.${i}.amount" value="${Number(p.amount) || 0}"></td>
+            <td><input type="text" data-bind="meta.payments.${i}.note" value="${esc(p.note)}" placeholder="${A('شيك رقم · تحويل', 'n° chèque · virement')}"></td>
+            <td class="noprint"><button class="mini" data-act="pay-del" data-v="${i}" title="${A('حذف الدفعة', 'Supprimer')}">×</button></td>
+          </tr>`).join('')}</tbody>
+        </table></div>`}
+    </div>
     <div class="dtot">
       <div>${A('المجموع (قبل الضريبة)', 'Total HT')}<strong>${iv.ht}</strong></div>
       <div><input type="number" style="width:48px;border:none" data-bind="meta.tva" value="${esc(m.tva)}">% TVA<strong>${iv.tva}</strong></div>
       <div class="hi">${A('المجموع النهائي', 'Total TTC')}<strong>${iv.ttc}</strong></div>
       <div><input type="number" style="width:48px;border:none" data-bind="meta.acompte" value="${esc(m.acompte)}">% ${A('دفعة', 'acompte')}<strong>${iv.acompte}</strong></div>
-      <div>${A('الباقي', 'Reste à payer')}<strong>${iv.reste}</strong></div>
+      ${iv.recorded ? `<div>${A('مدفوع', 'Déjà versé')}<strong>${iv.paid}</strong></div>` : ''}
+      <div class="hi2">${A('الباقي', 'Reste à payer')}<strong>${iv.reste}</strong></div>
     </div>
     <div style="margin-top:10px"><span class="mut">${A('ملاحظات للزبون', 'Conditions particulières')}</span>
       <textarea data-bind="meta.notes" placeholder="${A('مثال: التسليم في 15 يومًا، التركيب داخل الدار البيضاء.', 'Ex. livraison 15 jours, pose sur Casablanca.')}">${esc(m.notes)}</textarea></div>
@@ -588,7 +661,37 @@ function devisCard() {
     </div>
     <div class="row noprint" style="margin-top:10px">
       <button class="btn red" data-act="print-devis">${A('طباعة/حفظ التقدير PDF', 'Imprimer / PDF le devis')}</button>
+      <button class="btn" data-act="save">${A('سجّل التقدير', 'Enregistrer le devis')}</button>
       <span class="chip">${A('البطاقة وحدها تخرج في الطباعة.', 'Seule cette fiche sort à l’impression.')}</span>
+    </div>
+  </div>`;
+}
+
+// The book is counted off the saved projects, so a name typed on a devis becomes "3 jobs, last
+// DEV-2026-011" at the counter without repricing anything.
+function clientsCard() {
+  const AR = lang === 'ar';
+  const A = (ar, fr) => (AR ? ar : fr);
+  const list = clients.map((c) => ({ ...c }));
+  clientStats(list, listProjects());
+  return `<div class="card">
+    <h3>${A('دفتر الزبناء', 'Carnet clients')}<span class="chip">${list.length}</span></h3>
+    ${list.length ? `<div class="scroll"><table class="booktab">
+      <thead><tr><th>${A('الاسم', 'Nom')}</th><th>${A('الهاتف', 'Téléphone')}</th><th>${A('المدينة', 'Ville')}</th><th>${A('الخدمات', 'Chantiers')}</th><th></th></tr></thead>
+      <tbody>${list.map((c, i) => `<tr>
+        <td><input type="text" data-act="cl-field" data-v="${i}" data-k="name" value="${esc(c.name)}"></td>
+        <td><input type="text" style="width:118px" dir="ltr" data-act="cl-field" data-v="${i}" data-k="phone" value="${esc(c.phone)}"></td>
+        <td><input type="text" style="width:96px" data-act="cl-field" data-v="${i}" data-k="city" value="${esc(c.city)}"></td>
+        <td>${c.jobs ? `<span class="chip">${c.jobs} ${A('مشروع', 'devis')}${c.lastRef ? ` · ${esc(c.lastRef)}` : ''}</span>` : `<span class="mut">${A('جديد', 'Nouveau')}</span>`}</td>
+        <td class="row" style="gap:4px">
+          <button class="mini" data-act="use-client" data-v="${i}" title="${A('استعمل هاد الزبون فتقدير الحالي', 'Reprendre ce client sur ce devis')}">↩</button>
+          <button class="mini" data-act="del-client" data-v="${i}" title="${A('حذف من الدفتر', 'Retirer du carnet')}">×</button>
+        </td>
+      </tr>`).join('')}</tbody>
+    </table></div>` : `<div class="mut">${A('الدفتر خاوي.سجّل الزبون من التقدير بـ«+ سجّل في الدفتر».', 'Le carnet est vide. Enregistrez un client depuis le devis avec « + Au carnet ».')}</div>`}
+    <div class="row" style="margin-top:8px">
+      <button class="btn" data-act="cl-add">+ ${A('زبون', 'Client')}</button>
+      <span class="chip">${A('الدفتر جا فالجهاز وحده، وكيخرج مع نسخة ZIP.', 'Le carnet vit sur cet appareil et part dans la sauvegarde ZIP.')}</span>
     </div>
   </div>`;
 }
@@ -598,6 +701,7 @@ function prodTab() {
   const n = nestFor(state, panels, { stock: state.stock });
   const q = quote(state, margin, { plan: n });
   const sum = nestSummary(n);
+  const nextDev = nextRef(listProjects(), Number(String(state.meta.date || '').slice(0, 4)) || new Date().getFullYear());
   return `<div>
     <div class="card">
       <h3>${L('cutlist')} — ${q.stats.pieces} ${lang === 'ar' ? 'قطعة' : 'pièces'} · ${q.stats.m2} m² · ${q.stats.ml} ml</h3>
@@ -642,7 +746,7 @@ function prodTab() {
           ? `${q.reuseM2} m² من الرفوض · وفّر ${q.savedSheets} ${q.savedSheets === 1 ? 'لوح' : 'ألواح'} · −${q.savedMAD} MAD`
           : `${q.reuseM2} m² pris sur stock · ${q.savedSheets === 1 ? 'plateau évité' : 'plateaux évités'} · −${q.savedMAD} MAD`}</span>` : ''}
       </div>
-      <table>
+      <div class="scroll"><table>
         <thead><tr><th>${lang === 'ar' ? 'البند' : 'Désignation'}</th><th class="n">${lang === 'ar' ? 'الكمية' : 'Qté'}</th><th class="n">MAD/${lang === 'ar' ? 'وحدة' : 'u'}</th><th class="n">Total</th></tr></thead>
         <tbody>
           ${q.boards.map((b) => `<tr><td>${lang === 'ar' ? b.ar : b.fr}</td><td class="n">${b.qty}${b.reuseM2 ? ` <span class="mut" dir="ltr">♻ ${b.reuseM2} m²</span>` : ''}</td><td class="n">${b.unit}</td><td class="n">${b.total}</td></tr>`).join('')}
@@ -655,10 +759,11 @@ function prodTab() {
           <tr><td><input type="number" style="width:60px" data-act="margin" value="${margin}"> % ${lang === 'ar' ? 'ربح' : 'marge'}</td><td></td><td></td><td class="n">${q.margin} MAD</td></tr>
           <tr><td class="total">${L('total')} ${lang === 'ar' ? 'للزبون' : 'client'}</td><td></td><td></td><td class="n total">${q.price} MAD</td></tr>
         </tfoot>
-      </table>
+      </table></div>
       <div class="row noprint" style="margin-top:10px">
         <input class="w" type="text" placeholder="${lang === 'ar' ? 'اسم الزبون' : 'Client'}" data-bind="meta.client" value="${state.meta.client}">
         <input class="w" type="text" placeholder="${lang === 'ar' ? 'المرجع' : 'Référence'}" data-bind="meta.ref" value="${state.meta.ref}">
+        <button class="mini wide" data-act="auto-ref" data-v="${nextDev}" title="${lang === 'ar' ? 'الترقيم التالي' : 'Numéro suivant'}">${nextDev}</button>
         <button class="btn" data-act="print">${lang === 'ar' ? 'طباعة كل الصفحات' : 'Imprimer la planche complète'}</button>
       </div>
     </div>
@@ -685,6 +790,7 @@ function prodTab() {
     </div>
     ${kitCard(q)}
     ${devisCard()}
+    ${clientsCard()}
   </div>`;
 }
 
@@ -921,7 +1027,7 @@ document.getElementById('app').addEventListener('click', async (e) => {
   if (act === 'tab') { tab = v; render(); }
   else if (act === 'undo') undo();
   else if (act === 'redo') redo();
-  else if (act === 'lang') { lang = lang === 'ar' ? 'fr' : 'ar'; document.documentElement.dir = lang === 'ar' ? 'rtl' : 'ltr'; render(); }
+  else if (act === 'lang') { lang = lang === 'ar' ? 'fr' : 'ar'; document.documentElement.dir = lang === 'ar' ? 'rtl' : 'ltr'; writeSettings(); render(); }
   else if (act === 'print') printPage();
   else if (act === 'print-devis') printDevis();
   else if (act === 'csv') exportCsv();
@@ -982,8 +1088,13 @@ document.getElementById('app').addEventListener('click', async (e) => {
   else if (act === 'close-all') { tweenDoors(0); }
   else if (act === 'animate') { tweenDoors(Number(v) || 90); }
   else if (act === 'org') { state.sections = [Math.round(state.global.P / 2)]; render(); }
-  else if (act === 'dense') { dense = el.checked; render(); }
-  else if (act === 'save') { currentId = saveProject(currentId, state); render(); }
+  else if (act === 'dense') { dense = el.checked; writeSettings(); render(); }
+  else if (act === 'save') {
+    currentId = saveProject(currentId, state);
+    const res = upsertClient(state.meta, clients);
+    if (res.client) clients = writeClients(res.list);
+    render();
+  }
   else if (act === 'new') { state = defaultProject(); currentId = null; sel = { m: 0, r: 0 }; usePool(); render(); }
   else if (act === 'open') { const d = loadProject(v); if (d) { state = hydrate(d); currentId = v; sel = { m: 0, r: 0 }; usePool(); render(); } }
   else if (act === 'dup') { currentId = duplicateProject(v); state = hydrate(loadProject(currentId)); usePool(); render(); }
@@ -992,6 +1103,69 @@ document.getElementById('app').addEventListener('click', async (e) => {
       deleteProject(v);
       if (currentId === v) currentId = null;
       render();
+    }
+  } else if (act === 'auto-ref') {
+    // DEV-YYYY-NNN from what is already on file; the button shows the number before it is used.
+    set('meta.ref', v);
+  } else if (act === 'pay-add') {
+    const list = Array.isArray(state.meta.payments) ? state.meta.payments.slice() : [];
+    list.push({ id: `pay${list.length + 1}`, at: new Date().toISOString().slice(0, 10), amount: 0, mode: 'especes', note: '' });
+    set('meta.payments', list);
+  } else if (act === 'pay-del') {
+    const list = (Array.isArray(state.meta.payments) ? state.meta.payments : []).filter((p, k) => k !== Number(v));
+    set('meta.payments', list);
+  } else if (act === 'save-client') {
+    const res = upsertClient(state.meta, clients);
+    if (!res.client) flash(lang === 'ar' ? 'كتب اسم الزبون أولاً.' : 'Écrivez d’abord le nom du client.');
+    else {
+      clients = writeClients(res.list);
+      flash(lang === 'ar'
+        ? `${res.added ? 'زبون جديد' : 'محدّث'}: ${res.client.name} — ${clients.length} زبون فالدفتر${res.samePhone ? ` · ⚠ نفس هاتف «${res.samePhone}»` : ''}`
+        : `${res.added ? 'Nouveau client' : 'Fiche mise à jour'} : ${res.client.name} — ${clients.length} au carnet${res.samePhone ? ` · ⚠ même numéro que « ${res.samePhone} »` : ''}`);
+    }
+  } else if (act === 'use-client') {
+    const c = clients[Number(v)];
+    if (c) {
+      state.meta = { ...state.meta, client: c.name, clientPhone: c.phone, clientCity: c.city };
+      render();
+    }
+  } else if (act === 'del-client') {
+    const c = clients[Number(v)];
+    if (c && window.confirm(lang === 'ar' ? `حذف «${c.name}» من الدفتر؟` : `Retirer « ${c.name} » du carnet ?`)) {
+      clients = writeClients(clients.filter((x, k) => k !== Number(v)));
+      render();
+    }
+  } else if (act === 'cl-add') {
+    const name = window.prompt(lang === 'ar' ? 'اسم الزبون' : 'Nom du client', '');
+    if (name && name.trim()) {
+      clients = writeClients(upsertClient({ client: name }, clients).list);
+      render();
+    }
+  } else if (act === 'backup-zip') {
+    const { bytes, manifest } = collectBackup();
+    downloadBackup(bytes, `dawaleeb-sauvegarde-${manifest.at.slice(0, 10)}.zip`);
+    flash(lang === 'ar'
+      ? `نسخة ZIP: ${manifest.counts.projects} مشروع · ${manifest.counts.clients} زبون · ${manifest.counts.offcuts} رفضة (${bytes.length} بايت)`
+      : `Sauvegarde ZIP : ${manifest.counts.projects} projet(s), ${manifest.counts.clients} client(s), ${manifest.counts.offcuts} chute(s) — ${bytes.length} octets`);
+  } else if (act === 'restore-zip') {
+    const picked = await pickBackup();
+    if (!picked) return;
+    try {
+      const bk = readBackup(picked.bytes);
+      const AR = lang === 'ar';
+      const msg = AR
+        ? `استرجاع ${bk.manifest.keys.length} مفاتيح (${bk.manifest.counts.projects || 0} مشروع، ${bk.manifest.counts.clients || 0} زبون)؟ غادي يبدّل كل شيء فهاد الجهاز.`
+        : `Restaurer ${bk.manifest.keys.length} clés (${bk.manifest.counts.projects || 0} projets, ${bk.manifest.counts.clients || 0} clients) ? Tout cet appareil sera remplacé.`;
+      if (!window.confirm(msg)) return;
+      const res = applyBackup(bk);
+      // The reload has to be the next thing that happens: render() would persist the OLD in-memory
+      // project over the file we just restored. The note waits in sessionStorage for the new boot.
+      try {
+        sessionStorage.setItem('dawaleeb:restored', JSON.stringify({ keys: res.written.length, at: bk.manifest.at }));
+      } catch (e) { void e; }
+      location.reload();
+    } catch (err) {
+      flash(lang === 'ar' ? `ما قدرناش نقراو الملف: ${err.message}` : `Lecture impossible : ${err.message}`, 12000);
     }
   } else if (act === 'export-json') downloadJson(state, `${state.meta.ref || 'dawaleeb'}.json`);
   else if (act === 'share-link') {
@@ -1036,6 +1210,7 @@ document.getElementById('app').addEventListener('input', (e) => {
     set(path, val);
   } else if (el.dataset.act === 'margin') {
     margin = Number(el.value) || 0;
+    writeSettings();
     render();
   } else if (el.dataset.act === 'matprice') {
     snapshot('matprice');
@@ -1043,6 +1218,7 @@ document.getElementById('app').addEventListener('input', (e) => {
     persist();
   } else if (el.dataset.act === 'dense') {
     dense = el.checked;
+    writeSettings();
     render();
   } else if (el.dataset.act === 'photo-dim') {
     photo[el.dataset.k] = Number(el.value) || 0;
@@ -1074,6 +1250,11 @@ document.getElementById('app').addEventListener('change', (e) => {
     if (preset) set(`matSheets.${el.dataset.v}`, { W: preset.W, H: preset.H });
   } else if (el.dataset.act === 'kit-set') {
     kit = writeKit({ ...kit, [el.dataset.v]: Number(el.value) || 0 });
+    render();
+  } else if (el.dataset.act === 'cl-field') {
+    // The book sorts and dedupes on write, so the list shown is re-read from what was kept.
+    const i = Number(el.dataset.v);
+    clients = writeClients(clients.map((c, k) => (k === i ? { ...c, [el.dataset.k]: el.value } : c)));
     render();
   }
 });
@@ -1192,6 +1373,18 @@ function exportCsv() {
 }
 
 render();
+
+// A restore rewrites the stores under the running app, so the reload carries the message for itself.
+try {
+  const flag = sessionStorage.getItem('dawaleeb:restored');
+  if (flag) {
+    sessionStorage.removeItem('dawaleeb:restored');
+    const f = JSON.parse(flag) || {};
+    flash(lang === 'ar'
+      ? `تمّ استرجاع نسخة ${String(f.at || '').slice(0, 10)} — ${f.keys} مفاتيح`
+      : `Sauvegarde du ${String(f.at || '').slice(0, 10)} restaurée — ${f.keys} clés`, 12000);
+  }
+} catch (e) { void e; }
 
 async function adoptLink() {
   const m = /^#p=(.+)$/.exec(location.hash);

@@ -66,6 +66,29 @@ function cleanEdgeTypes(map) {
   return out;
 }
 
+export const PAY_MODES = ['especes', 'cheque', 'virement', 'carte'];
+
+// Money the client actually handed over, in the order it arrived. A payment without an amount is
+// not a payment, and a negative one is a refund kept as a negative row rather than dropped.
+// The atelier types with a French keyboard: 1500,5 must not read as 1505 or as nothing.
+const money = (v) => {
+  const n = Number(String(typeof v === 'number' ? v : (v == null ? '' : v)).replace(',', '.'));
+  return Number.isFinite(n) ? Math.round(n) : 0;
+};
+
+export function cleanPayments(list) {
+  return (Array.isArray(list) ? list : [])
+    .map((p, i) => ({
+      id: String((p && p.id) || `pay${i + 1}`).slice(0, 24),
+      at: /^\d{4}-\d{2}-\d{2}$/.test(String(p && p.at)) ? String(p.at) : new Date().toISOString().slice(0, 10),
+      amount: money(p && p.amount),
+      mode: PAY_MODES.includes(p && p.mode) ? p.mode : 'especes',
+      note: String((p && p.note) || '').slice(0, 120),
+    }))
+    .filter((p) => p.amount !== 0)
+    .sort((a, b) => (a.at === b.at ? a.id.localeCompare(b.id) : a.at.localeCompare(b.at)));
+}
+
 export function hydrate(p) {
   if (!p || !Array.isArray(p.modules)) return defaultProject();
   const d = defaultProject();
@@ -91,7 +114,7 @@ export function hydrate(p) {
   else mats.slide.mad = { ...d.materials.slide.mad, ...(mats.slide.mad || {}) };
   return {
     ...p,
-    meta: { ...d.meta, ...(p.meta || {}) },
+    meta: { ...d.meta, ...(p.meta || {}), payments: cleanPayments((p.meta || {}).payments) },
     global,
     view,
     matPrices: { ...d.matPrices, ...(p.matPrices || {}) },
@@ -120,8 +143,8 @@ export function hydrate(p) {
 export function defaultProject() {
   return {
     meta: {
-      name: 'دولاب غرفة النوم', client: '', ref: '', date: new Date().toISOString().slice(0, 10),
-      shop: '', phone: '', city: '', tva: 0, acompte: 30, validity: 15, notes: '',
+      name: 'دولاب غرفة النوم', client: '', clientPhone: '', clientCity: '', ref: '', date: new Date().toISOString().slice(0, 10),
+      shop: '', phone: '', city: '', tva: 0, acompte: 30, validity: 15, notes: '', payments: [],
     },
     global: { L: 240, H: 240, P: 60, panel: 18, back: 3, plinth: 10, doorType: 'hinged', hingeType: 'std', buySheets: true, grain: true, mat: { ...DEFAULT_MAT } },
     modules: [

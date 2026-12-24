@@ -81,6 +81,9 @@ button.btn.red { background: var(--red); color: #fff; border-color: var(--red); 
 button.btn:disabled { opacity: 0.4; cursor: default; }
 :focus-visible { outline: 2px solid var(--red); outline-offset: 2px; }
 button.mini { border: 1px solid var(--line); background: #fff; border-radius: 6px; width: 26px; height: 26px; cursor: pointer; }
+/* .mini is a 26px icon square. The devis number and the carnet action carry whole words,
+   so without this they stack one glyph per line inside the client row. */
+button.mini.wide { width: auto; padding: 0 8px; white-space: nowrap; flex: 0 0 auto; }
 ul.rows { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
 ul.rows li {
   display: grid;
@@ -94,6 +97,11 @@ ul.rows li {
 }
 ul.rows li.sel { border-color: var(--red); background: #fff5f6; }
 .chip { font-size: 11px; color: var(--mut); }
+/* The feedback line lives in the header so it is readable on every tab and over file://. */
+.status {
+  font-size: 12px; color: var(--ok); border: 1px solid var(--ok); border-radius: 999px;
+  padding: 3px 10px; max-width: 46ch; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
 .canvas { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 10px; }
 .canvas svg { max-height: 68vh; }
 .canvas svg [data-sel] { cursor: pointer; }
@@ -135,11 +143,35 @@ tfoot td { font-weight: 700; }
 .devis textarea { resize: vertical; min-height: 42px; }
 .dline { display: flex; gap: 8px; align-items: baseline; font-size: 13px; margin-bottom: 4px; }
 .dline > span { min-width: 76px; color: var(--mut); }
+/* Name + phone + city + the carnet button cannot share one 430px line, so the row is allowed
+   to break and each field carries its own basis instead of the greedy width:100%. */
+.dline.clrow { flex-wrap: wrap; }
+.dline.clrow > input { min-width: 0; }
+.dline.clrow > .cl-name { flex: 2 1 150px; }
+.dline.clrow > .cl-tel { flex: 1 1 118px; }
+.dline.clrow > .cl-city { flex: 1 1 92px; }
 .dtot { display: grid; grid-template-columns: repeat(auto-fit, minmax(118px, 1fr)); gap: 8px; margin-top: 10px; }
 .dtot div { border: 1px solid var(--line); border-radius: 8px; padding: 6px 8px; font-size: 12px; }
 .dtot strong { display: block; font-size: 16px; font-variant-numeric: tabular-nums; }
 .dtot .hi { border-color: var(--red); }
 .dtot .hi strong { color: var(--red); }
+.dtot .hi2 { border-color: var(--ok); }
+.dtot .hi2 strong { color: var(--ok); }
+/* Le carnet d'acomptes sort sur le papier signé, donc les cellules restent lisibles à l'impression
+   tout en étant éditées à l'écran. */
+.payblk { margin-top: 12px; border-top: 1px dotted var(--line); padding-top: 8px; }
+.paytab { width: 100%; font-size: 12px; }
+.paytab th { text-align: start; font-weight: 600; color: var(--mut); padding: 2px 4px; border-bottom: 1px solid var(--line); }
+.paytab td { padding: 2px 3px; border-bottom: 1px dotted var(--line); }
+.devis .paytab input, .devis .paytab select { border: 1px solid var(--line); border-radius: 5px; background: var(--bg); padding: 2px 4px; width: auto; }
+.devis .paytab input[type='text'] { min-width: 92px; }
+.devis .paytab td:nth-child(4) input { width: 100%; }
+.devis .paytab input[type='number'] { text-align: end; }
+.paytab select { font: inherit; }
+/* Inside .scroll the book would otherwise crush the name column to two glyphs on a phone;
+   a minimum width turns it into a horizontal scroll, which the wrapper already supports. */
+.booktab { min-width: 590px; }
+.booktab td:first-child input { min-width: 140px; }
 .dsign { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; margin-top: 14px; }
 .dsign div { border: 1px dashed var(--line); border-radius: 8px; min-height: 56px; padding: 6px; font-size: 12px; color: var(--mut); }
 .tblock { margin-top: 12px; display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; font-size: 12px; }
@@ -156,6 +188,7 @@ tfoot td { font-weight: 700; }
   main { grid-template-columns: 1fr; gap: 10px; padding: 10px; }
   header.top { flex-wrap: wrap; gap: 8px; padding: 8px 12px; }
   header.top .spacer { display: none; }
+  header.top .status { flex: 1 1 100%; max-width: none; order: 4; text-align: center; }
   .tabs { order: 3; width: 100%; }
   .tab { flex: 1; text-align: center; padding: 9px 6px; }
   .canvas svg { max-height: 48vh; }
@@ -188,8 +221,12 @@ tfoot td { font-weight: 700; }
   .sidecol { gap: 8px; }
   .scroll { max-height: none; overflow: visible; }
   .canvas svg, .fig svg { max-height: none; }
-  body.print-devis section > .card:not(.devis) { display: none !important; }
+  /* The cards are grandchildren of <section> on the production tab, so a child selector would
+     never match and the whole workshop would print instead of the one signed page. */
+  body.print-devis section .card:not(.devis) { display: none !important; }
+  body.print-devis .scroll { max-height: none; }
   .devis input, .devis textarea { border-bottom: none; }
+  .devis .paytab input, .devis .paytab select { border: none; background: transparent; }
   .pagebreak { break-before: page; }
 }
 

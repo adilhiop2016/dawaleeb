@@ -113,11 +113,20 @@ export function hardwareRows(p, q = quote(p)) {
   return rows;
 }
 
-export function invoice(q, { tvaPct = 0, acomptePct = 0 } = {}) {
+// `acompte` is what the shop ASKS for; `payments` is what the client actually brought. Once a payment
+// is recorded the balance follows the money, not the percentage — otherwise a devis reprinted after a
+// second cheque still claims the deposit was never paid.
+export function invoice(q, { tvaPct = 0, acomptePct = 0, payments = [] } = {}) {
   const r = (n) => Math.round(n);
   const ht = q.price;
   const tva = r((ht * tvaPct) / 100);
   const ttc = ht + tva;
   const acompte = r((ttc * acomptePct) / 100);
-  return { ht, tvaPct, tva, ttc, acomptePct, acompte, reste: ttc - acompte };
+  const rows = Array.isArray(payments) ? payments : [];
+  const paid = rows.reduce((s, p) => s + (Number(String(p && p.amount).replace(',', '.')) || 0), 0);
+  const due = paid > 0 ? paid : acompte;
+  return {
+    ht, tvaPct, tva, ttc, acomptePct, acompte,
+    payments: rows, paid, due, recorded: paid > 0, reste: ttc - due,
+  };
 }

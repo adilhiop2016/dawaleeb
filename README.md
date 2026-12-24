@@ -10,7 +10,7 @@ Concepteur paramétrique d'armoires : modèle 3D, planche technique, débit, opt
 ```bash
 npm install
 npm run dev      # http://127.0.0.1:5178/
-npm test         # 107 tests du moteur
+npm test         # 143 tests du moteur
 npm run build    # dist/ (site) + dist-offline/index.html (fichier unique)
 npm run preview
 ```
@@ -48,6 +48,8 @@ impression PDF fonctionnent sans serveur ni internet ; les projets restent dans 
 | `src/core/kit.js` | **stock de ferrures par appareil** (`dawaleeb:kit`) : besoin du devis vs ce que l'atelier possède, clé `slide:50` par longueur, déduction à la livraison |
 | `src/core/pool.js` | **bibliothèque de chutes partagée** (`dawaleeb:pool`) : lecture/écriture nettoyées, fusion `mergeStock()` des chutes de même matière et dimensions |
 | `src/core/photo.js` | **mesure d'une chute en photo** : homographie DLT sur les 4 coins d'une feuille A4, les 4 coins de la chute donnent longueur × largeur en cm (arrondi au demi-cm) |
+| `src/core/clients.js` | **carnet clients** (`dawaleeb:clients`) : identité par **nom normalisé**, jamais par téléphone, stats `jobs` / `lastRef` lues sur les devis enregistrés, `nextRef()` pour `DEV-AAAA-NNN` |
+| `src/core/backup.js` | **ZIP sans dépendance** : en-têtes locaux + répertoire central + EOCD écrits à la main, CRC-32 table, noms UTF-8 — `collectBackup()` / `readBackup()` / `applyBackup()` |
 
 ## Rendu · الرسم
 
@@ -177,6 +179,44 @@ le bouton 🎲 mélange.
   **خصم هاد الطلب** décrémente le stock à la livraison (une boîte finie disparaît de la table),
   **لائحة الناقص (CSV)** ne sort que les manquants — c'est le papier qu'on porte au ferrailleur.
 
+## Au comptoir · الزبناء، الدفعة، والنسخة
+
+- **Le carnet est tenu par le nom, pas par le numéro.** `nkey()` normalise (minuscule, sans accents
+  inutiles, espaces repliés) et **deux clients peuvent partager le même téléphone** : un frère et une
+  sœur, deux collègues, un foyer avec une ligne fixe. Fusionner sur le numéro renommerait donc un
+  chantier chez le mauvais payeur. Un nom inconnu sur un numéro déjà inscrit **crée une ligne** et
+  la pastille prévient « ⚠ نفس هاتف « سمير بناني» » : l'atelier tranche, l'application ne devine pas.
+- **`meta.phone` reste le téléphone de l'atelier** (il s'imprime en tête du devis, avec `meta.shop` et
+  `meta.city`). Le client a ses propres champs `meta.clientPhone` / `meta.clientCity`, ajoutés par
+  `hydrate()` aux anciens fichiers — sinon le n° de la menuiserie partait dans le carnet comme étant
+  celui du zbon.
+- **Travail = un devis = une ligne du carnet** : « +Au carnet » (ou « سجّل التقدير ») enregistre le
+  projet et pousse le client ; la colonne **الخدمات** affiche `3 devis · DEV-2026-011`, comptée sur les
+  projets enregistrés à chaque rendu, jamais stockée. ↩ reprend le client sur le devis ouvert.
+- **Numérotation `DEV-AAAA-NNN`** (`nextRef()`) : le rang reprend le maximum déjà enregistré dans
+  l'année, donc le bouton « DEV-2026-002 » reste juste après une suppression, et deux boutons
+  (carte devis, carte planche) montrent le même numéro. Taper un numéro reste libre : la case est un
+  champ simple, l'atelier qui a son propre carnet papier l'utilise.
+- **Les versements ne touchent pas au prix.** `p.meta.payments` (date, mode, montant, référence) est
+  additionné par `invoice(q, {payments})` : **rien d'enregistré → le reste dû suit l'acompte %**,
+  exactement comme avant (test dédié) ; **au moins un versement → `reste = TTC − payé`**, et un trop-perçu
+  s'affiche en négatif plutôt que d'être masqué. Le mode suit la caisse : **كاش / شيك / تحويل / بطاقة**
+  (`PAY_MODES`), et la ligne « مسجّل: MAD 10 000 » rappelle au client ce qu'il signe. Un remboursement
+  est une ligne **négative**, pas une suppression.
+- **La sauvegarde ZIP est fabriquée à la main** (`backup.js`, 0 dépendance) : un fichier par magasin
+  (`v1` projets, `clients`, `settings`, `kit`, `pool`) + `manifest.json` + `README.txt`, en-têtes,
+  répertoire central et EOCD écrits octet par octet avec un **CRC-32** calculé sur chaque payload.
+  Le bouton **نسخة احتياطية ZIP ↓** emporte donc projets, carnet, marge, dense, ferrures et chutes ;
+  **استرجاع من ZIP** les remet. Un fichier tronqué ou foreign est **refusé avec un message** — la
+  CRC attrape un octet retourné, et l'atelier garde ce qu'il avait.
+- **Restaurer = recharger tout de suite.** `applyBackup()` écrit sous l'application en cours : si un
+  `render()` ou `persist()` se glisse avant `location.reload()`, le projet encore en mémoire écrase le
+  `dawaleeb:v1` qui vient d'être restauré. Le message de confirmation voyage donc dans
+  `sessionStorage['dawaleeb:restored']` et se lit au démarrage suivant.
+- **Imprimer un devis n'imprime pas l'atelier** : `body.print-devis` masque les autres cartes. Les
+  cartes sont des **petits-enfants** de `<section>` (l'onglet renvoie un `<div>` intermédiaire), donc
+  le sélecteur est descendant — un `section > .card` ne matchait rien et la planche entière sortait.
+
 ## Sorties
 
 - `CSV` — nomenclature complète (L × l × épaisseur × **matière / code** × quantité × m² × ml × perçages).
@@ -190,6 +230,10 @@ le bouton 🎲 mélange.
 - `CNC XML` — pièces + chants + perçages, avec `material` / `material-name` / `thickness` par pièce.
 - `CSV points` — une ligne par perçage (repère, X, Y, outil).
 - `JSON` — sauvegarde du projet, transférable entre machines.
+- **ZIP de l’atelier entier** — bouton « نسخة احتياطية ZIP ↓ » (carte المشاريع المحفوظة) : projets,
+  carnet clients, réglages, ferrures et chutes dans **une archive** nommée `dawaleeb-sauvegarde-AAAA-MM-JJ.zip`,
+  lue et réinjectée par « استرجاع من ZIP » (sélectionneur de fichier, aucune dépendance). C’est le
+  fichier qu’on garde sur une clé, contrairement au JSON qui ne contient qu’un seul projet.
 - **Lien de partage** (bouton « نسخ رابط المشاركة » dans la carte المشاريع المحفوظة) — le projet
   entier tient dans le fragment `#p=z…` de l'adresse (~1,4 kB pour une armoire 3 portes) : copié dans
   le presse-papiers (ou affiché dans une boîte si l'accès au presse-papiers est refusé), il s'ouvre
@@ -204,7 +248,11 @@ le bouton 🎲 mélange.
   du poste, sans réseau ni application. Au-delà de **2 953 octets** le QR n'existe pas (capacité
   maximale du niveau L) : l'application l'écrit et laisse le lien à copier. Le QR disparaît dès
   que le projet est modifié (il ne représenterait plus l'état affiché).
-- **Devis client** — fiche imprimable isolée à l’atelier : en-tête (nom, téléphone, ville), n° et date, validité, TVA %, acompte %, reste dû, conditions et deux cadres de signature.
+- **Devis client** — fiche imprimable isolée à l’atelier : en-tête atelier (nom, téléphone, ville),
+  **ن° `DEV-AAAA-NNN`** avec le bouton du suivant, date, validité, **ligne client (nom + téléphone +
+  ville) avec saisie semi-automatique sur le carnet**, nomenclature par poste, **tableau des versements
+  (date · moyen · montant · référence)**, TVA %, acompte %, **مدفوع** et **الباقي** en vert, conditions
+  et deux cadres de signature. `Imprimer / PDF` sur cette carte ne sort **qu’elle**.
 - `Imprimer / PDF` — planche A4 **paysage** vectorielle : élévation avec portes, élévation sans portes,
   coupe A-A, plan, perspective, avis, **nomenclature par panneau** et cartouche. Chaque figure est
   signée de l’échelle où elle tombe vraiment sur le papier (1:25 pour l’élévation et sa coupe, 1:15 au
@@ -245,6 +293,17 @@ la paire de **50 cm** (les six autres longueurs viennent du catalogue).
 - Le stock de ferrures vit dans `localStorage['dawaleeb:kit']`, **par navigateur** : il ne voyage ni dans
   le JSON du projet ni dans le lien de partage (ce sont des articles d'atelier, pas une donnée de devis),
   et il n'y a ni historique d'achat ni multi-dépôt.
+- **Le carnet non plus ne sort que par le ZIP** : `dawaleeb:clients` est un magasin d'appareil, pas une
+  colonne du JSON de projet. Un homonyme réel (deux « محمد » différents) reste **une seule ligne** — la
+  clé est le nom, et l'application refuse de deviner ; il faut les distinguer à la saisie
+  (« محمد ب. » / « محمد ف. »). Pas d'adresse, de relance ni d'historique de prix par client.
+- **Un versement n'est pas rattaché à une facture émise** : le tableau est la caisse du jour (date, mode,
+  montant, référence), pas une comptabilité. Il n'y a pas de reçu numéroté, pas de TVA collectée, pas de
+  relance à échéance, et un devis supprimé emporte ses montants avec lui (le ZIP reste la seule trace).
+- Le ZIP est **méthod 0 (sans compression)** et écrit à la main : ~9 ko pour un atelier de 10 projets,
+  lisible par n'importe quel décompresseur, mais il n'est ni chiffré ni signé — il contient les
+  téléphones des clients. Il n'y a pas de sauvegarde automatique ni de versioning : un restore remplace
+  tout, sans fusion.
 
 
 - Le guillotine cherche le meilleur plan sur **12 stratégies** (4 tris : surface / grand côté / petit
