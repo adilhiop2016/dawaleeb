@@ -46,9 +46,9 @@ bloquer le site.
 | --- | --- |
 | `src/core/model.js` | arborescence du projet, valeurs par défaut, **stock de chutes** et `hydrate()` des anciens fichiers |
 | `src/core/materials.js` | **catalogue de 19 panneaux** : code, épaisseur, prix MAD/m², aspect (uni / bois / pierre) |
-| `src/core/geometry.js` | normalisation, implantation, **nomenclature/débit**, `drawerBox()`, ferrures, cinématique des portes, **`cm()` : seul passage mm → cm** |
+| `src/core/geometry.js` | normalisation, implantation, **nomenclature/débit**, `drawerBox()`, ferrures, cinématique des portes, `composition()`, `cutOffsets()`, **`cm()` : seul passage mm → cm** |
 | `src/core/props.js` | placement déterministe du linge (penderie, piles, paniers, réserves, chaussures) |
-| `src/core/views.js` | isométrique, vue de face, coupe A-A, plan (SVG) + rendu procédural |
+| `src/core/views.js` | isométrique, vue de face, coupes A-A et B-B, plan (SVG) + rendu procédural |
 | `src/core/scene.js` | **scène du tracer** : chaque pièce du layout devient un OBB yawé (épaisseur réelle du matériau, porte ouverte = vantail pivoté), + stage (sol/mur), `LAMPS` et la rig lumière visée |
 | `src/core/trace.js` | **path tracer maison** : BVH sur tableaux plats, aires lumineuses rectangulaires, rebonds diffus cosinus, tonemap filmique, `sampleBand` / `paintAccum` |
 | `src/core/render3d.js` | **pilote progressif** : un échantillon par bande, `MessageChannel` (pas `setTimeout`), PNG exporté du canvas, `renderStill()` pour l'impression |
@@ -308,10 +308,21 @@ vantail à 45° dans l'image, avec son épaisseur réelle (`board(mat).t`).
   (date · moyen · montant · référence)**, TVA %, acompte %, **مدفوع** et **الباقي** en vert, conditions
   et deux cadres de signature. `Imprimer / PDF` sur cette carte ne sort **qu’elle**.
 - `Imprimer / PDF` — planche A4 **paysage** vectorielle : élévation avec portes, élévation sans portes,
-  coupe A-A, plan, perspective, avis, **nomenclature par panneau** et cartouche. Chaque figure est
-  signée de l’échelle où elle tombe vraiment sur le papier (1:25 pour l’élévation et sa coupe, 1:15 au
-  plan, 1:20 en perspective) ; la coupe a sa propre colonne étroite, sinon elle montait à 529 mm et
-  découpait la planche en 12 pages.
+  coupe **A-A**, plan, avis, **nomenclature par panneau**, perspective, coupe **B-B** et cartouche.
+  Chaque figure est signée de l’échelle où elle tombe vraiment sur le papier (1:25 pour l’élévation et
+  les deux coupes, 1:15 au plan, 1:20 en perspective) ; chaque coupe a sa propre colonne étroite, sinon
+  elle montait à 529 mm et découpait la planche en 12 pages.
+- **Les coupes sont lettered où le caisson change** — `cutOffsets()` (dans `geometry.js`) place A-A au
+  milieu de la colonne à penderie et B-B au milieu de la colonne à tiroirs ; une armoire d’une seule
+  colonne n’a qu’une coupe, et la planche passe alors en ligne à deux colonnes. `hydrate()` appelle
+  `cleanSections()` : une vieille sauvegarde avec une seule section garde la place que l’atelier lui
+  avait donnée et gagne la seconde **dans une autre colonne** — deux traces dans la même colonne
+  dessineraient la même coupe deux fois. `V.cutMarks(state.sections)` est la seule source des lettres.
+- **Largeurs en millimètres, pas en `fr`** — `sheetTab()` pose `--elev/--coupe/--plan/--axo` sur
+  `.sheet`, `styles.css` en fait les colonnes des `.figrow`, et `fig()` signe la légende avec le même
+  nombre. Un `1fr` ne promet aucune largeur : la légende aurait pu écrire 1:25 pendant que le dessin
+  imprimait plus large. À 390 px la planche se fait défiler au lieu de se ré-agencer, sinon les
+  légendes ne décriraient plus le papier.
 - **Nomenclature de la planche** — sous les avis, une ligne par matériau facturé : épaisseur, nom et
   **code catalogue**, nombre de pièces, surface nette, plateaux achetés (`4 × 5,8 m²`), puis total des
   chants et des pièces. C’est `quote().boards`, donc la planche, l’onglet القص والثمن et le devis
