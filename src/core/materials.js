@@ -20,6 +20,10 @@ export const BOARDS = {
   chene15: { code: 'MEL-15-CHN', ar: 'بلوط 15mm', fr: 'Mélaminé chêne 15 mm', t: 15, mad: 215, look: wood('#d6b184', '#b78e5f', '#c49a6a', '#8d6236') },
   mdf3blanc: { code: 'MDF-3-BLC', ar: 'MDF ظهر أبيض 3mm', fr: 'MDF fond blanc 3 mm', t: 3, mad: 95, look: solid('#f0efeb', '#d9d8d2', '#e4e2dd', 0.15) },
   mdf3gris: { code: 'MDF-3-GRS', ar: 'MDF ظهر رمادي 3mm', fr: 'MDF fond gris 3 mm', t: 3, mad: 100, look: solid('#c6c7c9', '#a8aaad', '#b9babd', 0.15) },
+  sonoma18: { code: 'MEL-18-SON', ar: 'سونوما 18mm', fr: 'Mélaminé sonoma 18 mm', t: 18, mad: 238, look: wood('#dcc7a4', '#bda57c', '#cbb48c', '#93794f', 0.3) },
+  terracotta18: { code: 'MEL-18-TER', ar: 'طيني 18mm', fr: 'Mélaminé terracotta 18 mm', t: 18, mad: 240, look: solid('#b96f54', '#9a563f', '#a9624a', 0.25) },
+  nuit18: { code: 'MEL-18-NUI', ar: 'أزرق ليلي 18mm', fr: 'Mélaminé bleu nuit 18 mm', t: 18, mad: 250, look: solid('#333d4b', '#232b36', '#2c3541', 0.4) },
+  sauge: { code: 'LAC-18-SAU', ar: 'MDF لاقه أخضر ساج', fr: 'MDF laqué vert sauge', t: 18, mad: 335, look: solid('#9caa90', '#7f8d74', '#8b9a80', 0.75) },
 };
 
 export const DEFAULT_MAT = { body: 'blanc18', door: 'blanc18', back: 'mdf3blanc', drawer: 'blanc15' };

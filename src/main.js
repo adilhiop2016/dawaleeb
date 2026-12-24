@@ -164,9 +164,11 @@ function render() {
   // Only the working canvas carries the selection: the prancha must print without the red marker.
   const hit = document.querySelector(`#axoHost [data-sel="${sel.m}-${sel.r}"]`);
   if (hit) {
-    hit.setAttribute('fill', 'rgba(208,2,27,.14)');
+    // An outline, not a wash: a tinted fill over the reserve row hid the linen behind it.
+    hit.setAttribute('fill', 'rgba(208,2,27,.05)');
     hit.setAttribute('stroke', '#d0021b');
-    hit.setAttribute('stroke-width', '0.5');
+    hit.setAttribute('stroke-width', '0.55');
+    hit.setAttribute('stroke-dasharray', '2 1.4');
   }
 }
 

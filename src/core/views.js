@@ -36,6 +36,8 @@ const LINE = 'stroke="#1d1d1f" stroke-width="0.28" fill="none" stroke-linecap="r
 const THIN = 'stroke="#8a8a8e" stroke-width="0.16" fill="none"';
 const DIM = 'stroke="#d0021b" stroke-width="0.2" fill="none"';
 const TXT = 'font-family="system-ui,sans-serif" font-size="3.8" fill="#1d1d1f"';
+const HALO = 'stroke="#fff" stroke-width="1.1" paint-order="stroke" stroke-linejoin="round"';
+const rowLab = (t) => ({ shelf: 'رفّ · plateau', hanging: 'معلّقة · penderie', drawer: 'درج · tiroir', shoe: 'أحذية · casier', reserve: 'فوقاني · réserve' }[t]);
 const DTXT = 'font-family="system-ui,sans-serif" font-size="3.4" fill="#d0021b" font-weight="600" stroke="#fff" stroke-width="0.9" paint-order="stroke"';
 const FACE = 'fill="#ffffff" stroke="#1d1d1f" stroke-width="0.28"';
 void LINE;
@@ -360,8 +362,10 @@ export function axo(p, opt = {}) {
     if (revealed && !showDoors && opt.labels) {
       m.rows.forEach((r) => {
         const [cx, cy] = pr(m.x0 + m.w / 2, (r.y0 + r.y1) / 2, 0);
-        const lab = { shelf: 'رفّ · plateau', hanging: 'معلّقة · penderie', drawer: 'درج · tiroir', shoe: 'أحذية · casier', reserve: 'فوقاني · réserve' }[r.type];
-        if (lab) s += `<text x="${cx}" y="${cy}" text-anchor="middle" ${TXT}>${lab}</text>`;
+        const lab = rowLab(r.type);
+        // The drawing behind the label is clothes or a wood grain, so the ink gets a white halo
+        // the way the dimension figures do; a bare dark word vanished into them.
+        if (lab) s += `<text x="${cx}" y="${cy}" text-anchor="middle" ${TXT} ${opt.contents ? HALO : ''}>${lab}</text>`;
       });
     }
   });
@@ -411,8 +415,8 @@ export function axo(p, opt = {}) {
     mods.forEach((m) =>
       m.rows.forEach((r) => {
         const [cx, cy] = pr(m.x0 + m.w / 2, (r.y0 + r.y1) / 2, 0);
-        const lab = { shelf: 'رفّ · plateau', hanging: 'معلّقة · penderie', drawer: 'درج · tiroir', shoe: 'أحذية · casier', reserve: 'فوقاني · réserve' }[r.type];
-        if (lab) s += `<text x="${cx}" y="${cy}" text-anchor="middle" ${TXT}>${lab}</text>`;
+        const lab = rowLab(r.type);
+        if (lab) s += `<text x="${cx}" y="${cy}" text-anchor="middle" ${TXT} ${opt.contents ? HALO : ''}>${lab}</text>`;
       })
     );
   }
@@ -450,19 +454,21 @@ export function axo(p, opt = {}) {
       s += `<path d="M${p0[0]} ${p0[1]}L${p1[0]} ${p1[1]}" ${DIM}/>`;
       s += `<text x="${(p0[0] + p1[0]) / 2}" y="${(p0[1] + p1[1]) / 2 - 1.8}" text-anchor="middle" ${DTXT}>${fmt(m.w)}</text>`;
     });
-    // One height rail per column, ticked at every plateau — the reference reads the whole
-    // vertical stack off the drawing without opening the nomenclature.
-    mods.forEach((m) =>
+    // Each column's height rail hugs the upright on its own left edge: drawn at the column's
+    // interior x it ran across the clothes of the column to its left. The ticks sit on the
+    // divider, the figures just inside the column they measure.
+    mods.forEach((m, k) => {
+      const xr = k ? m.x0 + cm(g.panel) / 2 : KX * P - 5.5;
       m.rows.forEach((r) => {
-        const a = pr(m.x0 - 4, r.y1);
-        const b = pr(m.x0 - 4, r.y0);
+        const a = pr(xr, r.y1);
+        const b = pr(xr, r.y0);
         s += `<path d="M${a[0]} ${a[1]}L${b[0]} ${b[1]}" ${DIM}/>`;
-        s += `<path d="M${a[0] - 1.5} ${a[1]}h3M${b[0] - 1.5} ${b[1]}h3" stroke="#d0021b" stroke-width="0.18"/>`;
-        const mx = (a[0] + b[0]) / 2 - 1.2;
+        s += `<path d="M${a[0] - 1.1} ${a[1]}h2.2M${b[0] - 1.1} ${b[1]}h2.2" stroke="#d0021b" stroke-width="0.18"/>`;
+        const mx = (a[0] + b[0]) / 2 + 2.6;
         const my = (a[1] + b[1]) / 2;
         s += `<text x="${mx}" y="${my}" text-anchor="middle" transform="rotate(-90 ${mx} ${my})" ${DTXT}>${fmt(r.h)}</text>`;
-      })
-    );
+      });
+    });
   }
 
   const xs = [pr(0, 0)[0], pr(g.L, 0)[0], pr(0, g.H)[0], pr(g.L + KX * P, g.H)[0], pr(0, g.H, zOut)[0]];

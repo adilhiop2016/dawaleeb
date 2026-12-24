@@ -10,7 +10,7 @@ Concepteur paramétrique d'armoires : modèle 3D, planche technique, débit, opt
 ```bash
 npm install
 npm run dev      # http://127.0.0.1:5178/
-npm test         # 61 tests du moteur
+npm test         # 75 tests du moteur
 npm run build    # dist/ (site) + dist-offline/index.html (fichier unique)
 npm run preview
 ```
@@ -34,7 +34,7 @@ impression PDF fonctionnent sans serveur ni internet ; les projets restent dans 
 | Fichier | Rôle |
 | --- | --- |
 | `src/core/model.js` | arborescence du projet, valeurs par défaut, **stock de chutes** et `hydrate()` des anciens fichiers |
-| `src/core/materials.js` | **catalogue de 15 panneaux** : code, épaisseur, prix MAD/m², aspect (uni / bois / pierre) |
+| `src/core/materials.js` | **catalogue de 19 panneaux** : code, épaisseur, prix MAD/m², aspect (uni / bois / pierre) |
 | `src/core/geometry.js` | normalisation, implantation, **nomenclature/débit**, `drawerBox()`, ferrures, cinématique des portes, **`cm()` : seul passage mm → cm** |
 | `src/core/props.js` | placement déterministe du linge (penderie, piles, paniers, réserves, chaussures) |
 | `src/core/views.js` | isométrique, vue de face, coupe A-A, plan (SVG) + rendu procédural |
@@ -93,7 +93,8 @@ le bouton 🎲 mélange.
 - Chevilles ⌀5 : rangs tous les **32 mm**, premier à **64 mm**, à **37 mm** des bords.
 - Guillotine : coupe **3 mm**, marge **2 cm** sur plateau **280 × 207 cm**.
 - Prix par défaut (MAD) : 195/m² mélaminé blanc 18 · 245 chêne · 268 noyer · 250 béton · 145 aggloméré ·
-  340 massif · 320 laqué · 165/m² 15 mm · 95/m² MDF 3 mm · 9/ml chant PVC ·
+  238 sonoma · 240 terracotta · 250 bleu nuit · 340 massif · 320 laqué · 335 laqué vert sauge ·
+  165/m² 15 mm · 95/m² MDF 3 mm (gris 100) · 9/ml chant PVC ·
   19 charnière · 130 glisse · **95/ml rail coulissant · 140 roulettes+arrêtoirs par vantail** ·
   28 poignée · 65 tube penderie · 11 pied · 70/m² main d'œuvre · marge 25 %.
   Chaque code du catalogue a son prix éditable (onglet **القص والثمن**), et une surcharge locale est

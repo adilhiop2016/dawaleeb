@@ -213,3 +213,21 @@ test('sliding columns draw closed and never inherit the swing angle', () => {
   const leaves = doorLeaves(g, mods[0]);
   assert.ok(leaves.every((lf) => lf.slide && lf.track != null), 'leaves are marked for the sliding kinematics');
 });
+
+test('every board in the catalogue is complete, distinct and paints in real quality', () => {
+  const keys = Object.keys(BOARDS);
+  assert.equal(new Set(keys.map((k) => BOARDS[k].code)).size, keys.length, 'codes are unique');
+  for (const k of keys) {
+    const b = BOARDS[k];
+    assert.ok(/^#[0-9a-f]{6}$/i.test(b.look.edge) && /^#[0-9a-f]{6}$/i.test(b.look.base), `${k} has a malformed tone`);
+  }
+  keys.forEach((k) => {
+    const b = BOARDS[k];
+    assert.ok(b.t > 0 && b.mad > 0 && b.ar && b.fr && b.code, `${k} is incomplete`);
+    const p = base();
+    p.global.mat.body = k;
+    p.global.mat.door = k;
+    const svg = V.axo(p, { quality: 'real', contents: false, dims: false, labels: false, seed: 'cat' });
+    assert.ok(svg.startsWith('<svg') && !/NaN|undefined|Infinity/.test(svg), `${k} paints undefined tones`);
+  });
+});
