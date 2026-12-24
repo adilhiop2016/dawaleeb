@@ -10,7 +10,8 @@ Concepteur paramétrique d'armoires : modèle 3D, planche technique, débit, opt
 ```bash
 npm install
 npm run dev      # http://127.0.0.1:5178/
-npm test         # 143 tests du moteur
+npm test         # 168 tests du moteur
+npm run e2e      # 14 contrôles dans un vrai Chrome sur dist/ (voir CI, job `e2e`)
 npm run build    # dist/ (site) + dist-offline/index.html (fichier unique)
 npm run preview
 ```
@@ -28,6 +29,16 @@ Copier ce fichier (avec `icons/` et `START-HERE.txt`, ou l'archive ZIP du dossie
 sur une clé USB et double-cliquer `index.html` : éditeur, planche, nomenclature, devis et
 impression PDF fonctionnent sans serveur ni internet ; les projets restent dans le
 `localStorage` du poste. Le service worker et le manifest ne s'activent qu'en `http(s)`.
+
+### CI · ce que vérifie GitHub
+
+Le workflow `ci` a trois jobs : **`test`** (les 168 tests du moteur sous `node --test`),
+**`e2e`** (le smoke `.e2e/smoke.mjs` : `dist/` est servi par `.e2e/serve.mjs`, un vrai Chrome
+headless ouvre la page, change une cote, enregistre un devis, imprime les quatre documents,
+exporte le PNG et le CSV, puis passe en 430 × 932) et **`pages`** (déploiement). Le job `e2e`
+tourne sur **node 22** : node 20 n'a pas de `WebSocket` global, et c'est par là que le pilote
+parle à Chrome. `pages` ne dépend que de `test` — une panne de Chrome dans le runner ne doit pas
+bloquer le site.
 
 ## Organisation
 
@@ -49,6 +60,10 @@ impression PDF fonctionnent sans serveur ni internet ; les projets restent dans 
 | `src/core/pool.js` | **bibliothèque de chutes partagée** (`dawaleeb:pool`) : lecture/écriture nettoyées, fusion `mergeStock()` des chutes de même matière et dimensions |
 | `src/core/photo.js` | **mesure d'une chute en photo** : homographie DLT sur les 4 coins d'une feuille A4, les 4 coins de la chute donnent longueur × largeur en cm (arrondi au demi-cm) |
 | `src/core/clients.js` | **carnet clients** (`dawaleeb:clients`) : identité par **nom normalisé**, jamais par téléphone, stats `jobs` / `lastRef` lues sur les devis enregistrés, `nextRef()` pour `DEV-AAAA-NNN` |
+| `src/core/export.js` | **sorties papier** : `downloadCsv` (point-virgule + BOM), et un document par impression — `printPage` / `printDevis` / `printWeek` / `printLabels` posent une classe `print-*` sur `<body>` pour que seule la fiche visée sorte |
+| `src/core/week.js` | **plan de coupe de la semaine** : `weekPlan()` met en commun les pièces de plusieurs devis **par matériau**, `weekSheets()` donne les plateaux à poser sur la table, `weekCsv()` l'ordre d'achat |
+| `src/core/labels.js` | **planche d'étiquettes** : `labelRows()` une ligne par pièce (repère, devis, matière, position sur le plateau, rotation), `labelSheetHtml()` 15 autocollants 62 × 40 mm par A4, chacun avec son QR |
+| `src/core/png.js` | **SVG → PNG** : `prepareSvg()` répare le `xmlns` et les tailles portées par le CSS, `pngFromSvg()` rasterise sur un canvas à l'échelle demandée |
 | `src/core/backup.js` | **ZIP sans dépendance** : en-têtes locaux + répertoire central + EOCD écrits à la main, CRC-32 table, noms UTF-8 — `collectBackup()` / `readBackup()` / `applyBackup()` |
 
 ## Rendu · الرسم
@@ -270,6 +285,40 @@ le bouton 🎲 mélange.
   sur chaque cote d'un avis — sinon la planche montrait `117.3 سم` dans les avis à côté de `117,3`
   sur le dessin, et l'atelier mesurait le panneau sur le mauvais nombre.
 
+## La semaine à l'atelier · قص الأسبوع
+
+Onglet **القص والثمن** (Débit & Devis) → carte **قص الأسبوع (Coupe de la semaine)** : on coche les devis
+enregistrés de la semaine et `weekPlan()` recale les mêmes matériaux **tous devis confondus**.
+
+- **Le gain est réel, pas décoratif** : le pied de la table affiche `لوح` (plateaux achetés en lot) à
+  côté de `لوحدان` (les mêmes devis découpés séparément) et la colonne `موفر` en MAD. Trois devis
+  de test : **18 plateaux au lieu de 22, ≈ 3 014 MAD gardés**. Le format du plateau est choisi à la
+  **majorité par matériau** ; si les devis ne sont pas d'accord, la ligne porte un `*` et le note.
+- **Chaque pièce garde son devis** : les lignes de plateau portent `DEV-2026-003 · باب ب · 69,7×230,3`,
+  donc la pièce se retrouve dans l'appartement qu'elle équipe. Les cotes s'écrivent **avec la virgule**,
+  comme sur le dessin — `230.3` à l'atelier se lit dans la mauvaise unité.
+- **لائحة الألواح** (bouton طباعة) sort un document de table : une fiche par plateau, deux colonnes de
+  pièces numérotées, `89 %` de remplissage, et les chutes marquées `رفضة`. Le document est isolé au
+  papier (`body.print-week`) : la maquette ne sort pas avec.
+- **Les chutes ne se partagent pas** entre devis : un plateau entamé par le devis A ne finit pas en
+  stock pour le devis B de la même semaine. C'est écrit en pied de document, et le compteur ne compte
+  que les plateaux **neufs**.
+- **Une pièce plus grande que le plateau** n'est pas coupée en silence : elle sort en `overflow`,
+  annoncée dans la pastille et dans le flash (« 2 قطعة برّا القيس ») — à débiter ou à coller.
+- **Étiquettes** (carte **أستيك القطع · رمز QR**) : `labelRows()` une étiquette par pièce de la planche,
+  15 par A4 portrait en **62 × 40 mm**, QR de 22 mm sur 90 caractères maximum —
+  `DLW1 | devis | nature | L×l×épaisseur | code panneau | n°/total | plateau S3`.
+  « طباعة الأستيك » n'imprime **que** la planche d'étiquettes ; « CSV » donne la même table pour une
+  baliseuse. La ligne lisible porte le devis, la pièce, les cotes, le code matière et le plateau.
+- **A3** : le sélecteur A4 / A3 de la planche change la **bande dessinée** (l'aire utile passe de
+  ~278 mm à ~400 mm) et l'impression via `@page a3sheet { size: A3 landscape }` atteint par
+  `page: a3sheet` sur `.sheet` quand `body.print-a3` est posé. Les figures gardent la même place,
+  elles sont juste plus grandes — et l'échelle écrite sous chaque figure est recalculée.
+- **PNG ↓** (carte de la planche) : la perspective part en `DEV-…-axo.png` (×2, ~500 × 560 px) —
+  format que WhatsApp et les groupes clients acceptent, contrairement au SVG.
+
+
+
 ## Modèles intégrés · النماذج الجاهزة
 
 Armoire 2 / 3 / 4 portes, coulissant 300, angle 260, armoire enfant 160, cuisine basse 240 (socle 15), cuisine haute 180×90×35, bureau 140 sans porte, meuble TV 180×55×42. Chaque bouton reconstruit un projet paramétrique complet ; les cotes restent modifiables ensuite.
@@ -325,6 +374,17 @@ la paire de **50 cm** (les six autres longueurs viennent du catalogue).
 - Le QR est de niveau **L** (correction ~7 %) et en mode octet : un projet très lourd (beaucoup de
   colonnes, textes longs) peut dépasser 2 953 octets de lien et n'aura pas de QR (le lien reste
   copiable). Le lecteur du téléphone doit avoir l'écran assez net pour ce symbole dense.
+- Le plan de la semaine reste **un décompte de plateaux, pas un ordre de passage** : il ne regroupe pas
+  les coupes identiques (une pièce = un passage de scie, comme au débit d'un seul devis), il ne partage
+  **pas les chutes** entre devis, et il choisit le format du plateau à la **majorité par matériau** —
+  un devis qui travaille sur un autre format est marqué `*` et ses pièces peuvent sortir hors-format.
+  Le nombre est une estimation d'achat, la table se vérifie avant la première coupe.
+- Les étiquettes sont dessinées sur **A4 ordinaire au pas de 62 × 40 mm** : sans planche adhésive
+  pré-découpée à ce pas, le massicot décale et le QR de 22 mm devient dur à lire. Le code `DLW1` est
+  interne à دواليب — aucune application de stock externe ne le lit.
+- **A3 et PNG ne remplacent pas le PDF** : le PNG est rasterisé ×2 par le canvas du navigateur, il est
+  fait pour WhatsApp, pas pour être agrandi sur papier ; l'A3 ne change que la bande dessinée (il ne
+  réorganise pas les figures), et un A3 imprimé sur une A4 sortira rogné.
 - Le rendu « واقعي » reste de la SVG procédurale (pas de three.js, pas de textures externes) :
   le veinage est un bruit fractif apparié par face, pas une photographie de panneau.
 - Le linge est cosmétique : il ne réduit pas le volume utile ni ne change le devis.

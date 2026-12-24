@@ -1,0 +1,384 @@
+/* End-to-end smoke: the built bundle served over http and driven by real headless Chrome.
+ * The unit tests prove the maths; this proves the page a client opens still boots, recalculates,
+ * nests a week, prints its own documents and exports pictures. Keep it a smoke, not a second suite. */
+import { spawn, spawnSync } from 'node:child_process';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { start } from './serve.mjs';
+
+const HERE = resolve(fileURLToPath(new URL('.', import.meta.url)));
+const DIST = process.env.E2E_DIST || join(HERE, '..', 'dist');
+const HTTP = Number(process.env.E2E_PORT || 4173);
+const CDP = Number(process.env.E2E_CDP || 9223);
+const NAME = 'دولاب التجربة';
+
+const CHROME_CANDIDATES = [
+  process.env.CHROME_PATH,
+  'google-chrome',
+  'google-chrome-stable',
+  'chromium',
+  'chromium-browser',
+  '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
+  'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe',
+  'C:\\Program Files (x86)\\Google\\Chrome\\Application\\chrome.exe',
+].filter(Boolean);
+
+const results = [];
+const ok = (name, pass, info = '') => {
+  results.push({ name, pass });
+  console.log(`${pass ? 'PASS' : 'FAIL'}  ${name}${info ? `  — ${info}` : ''}`);
+};
+
+function pickChrome() {
+  for (const bin of CHROME_CANDIDATES) {
+    const probe = spawnSync(bin, ['--version'], { stdio: 'ignore', timeout: 15000 });
+    if (!probe.error && probe.status === 0) return bin;
+  }
+  return null;
+}
+
+async function main() {
+  const chrome = pickChrome();
+  if (!chrome) throw new Error('no Chrome/Chromium found (set CHROME_PATH)');
+  const server = await start({ root: DIST, port: HTTP });
+  const profile = mkdtempSync(join(tmpdir(), 'dlw-e2e-'));
+  const proc = spawn(chrome, [
+    '--headless=new', `--remote-debugging-port=${CDP}`, `--user-data-dir=${profile}`,
+    '--no-sandbox', '--disable-dev-shm-usage', '--no-first-run', '--no-default-browser-check',
+    '--disable-gpu', '--hide-scrollbars', 'about:blank',
+  ], { stdio: 'ignore' });
+
+  try {
+    await waitCdp();
+    const { webSocketDebuggerUrl } = await (await fetch(`http://127.0.0.1:${CDP}/json/new?about:blank`, { method: 'PUT' })).json();
+    const cdp = await connect(webSocketDebuggerUrl);
+    cdp.on((method, p) => {
+      if (method === 'Runtime.consoleAPICalled' && p.type === 'error') cdp.errors.push(p.args.map((a) => a.value ?? a.description).join(' '));
+      if (method === 'Log.entryAdded' && p.entry.level === 'error' && !/favicon|manifest|Service-Worker|service worker/i.test(p.entry.text)) cdp.errors.push(p.entry.text);
+    });
+    for (const m of ['Runtime.enable', 'Log.enable', 'Page.enable', 'DOM.enable']) await cdp.send(m);
+    await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false });
+    await cdp.send('Page.navigate', { url: `http://127.0.0.1:${HTTP}/` });
+    await cdp.waitFor(() => document.querySelectorAll('.tab').length === 3 && document.querySelectorAll('svg path').length > 20);
+    await cdp.installHooks();
+    // The stubbed window.print never fires afterprint, so the print-* body classes have to be
+    // cleared by hand between documents, otherwise the next measurement reads the previous sheet.
+    const cleanPrint = () => cdp.evaluate(`(function(){
+      [...document.body.classList].filter((c) => c.indexOf('print-') === 0).forEach((c) => document.body.classList.remove(c));
+    })()`);
+
+    const boot = await cdp.evaluate(`({
+      tabs: document.querySelectorAll('.tab').length,
+      cards: document.querySelectorAll('.card').length,
+      paths: document.querySelectorAll('svg path, svg rect').length,
+      title: document.title,
+    })`);
+    ok('the built bundle boots in a real browser', boot.tabs === 3 && boot.cards > 0 && boot.paths > 40,
+      `${boot.title} · ${boot.cards} cards · ${boot.paths} shapes`);
+
+    /* ---------- reactivity: the engine still drives the page ---------- */
+    await cdp.evaluate(`click(document.querySelector('[data-act="tab"][data-v="sheet"]'))`);
+    await cdp.waitFor(() => !!document.querySelector('.nomen .foot'));
+    const piecesNow = () => cdp.evaluate(`(function(){
+      const row = [...document.querySelectorAll('.nomen .foot')].find(r => /مجموع|Total/.test(r.textContent));
+      return row ? Number(row.querySelectorAll('.nn')[0].textContent.trim()) : 0;
+    })()`);
+    const before = await cdp.evaluate(`({
+      caps: [...document.querySelectorAll('.sheet .fig .cap')].map(c => c.textContent.trim()),
+    })`);
+    const n0 = await piecesNow();
+    await cdp.evaluate(`click(document.querySelector('[data-act="add-module"]'))`);
+    await cdp.wait(300);
+    const n1 = await piecesNow();
+    ok('adding a column recalculates the nomenclature', n0 > 4 && n1 > n0, `${n0} → ${n1} pieces`);
+    await cdp.evaluate(`click(document.querySelector('[data-act="del-module"][data-m="1"]'))`);
+    await cdp.wait(300);
+
+    await cdp.evaluate(`click(document.querySelector('[data-act="tab"][data-v="editor"]'))`);
+    await cdp.waitFor(() => !!document.querySelector('[data-bind="global.L"]'));
+    await cdp.evaluate(`type(document.querySelector('[data-bind="global.L"]'), '280');
+      type(document.querySelector('[data-bind="meta.name"]'), '${NAME}');`);
+    await cdp.wait(250);
+    await cdp.evaluate(`click(document.querySelector('[data-act="tab"][data-v="sheet"]'))`);
+    await cdp.waitFor(() => !!document.querySelector('.sheet .mut'));
+    const repainted = await cdp.evaluate(`({
+      dims: document.querySelector('.sheet .mut').textContent,
+      caps: [...document.querySelectorAll('.sheet .fig .cap')].map(c => c.textContent.trim()),
+    })`);
+    ok('a cote change repaints the prancha and its scales', /280/.test(repainted.dims)
+      && repainted.caps.join('|') !== before.caps.join('|'), `${repainted.dims} · ${repainted.caps[0]}`);
+
+    /* ---------- the order book ---------- */
+    await cdp.evaluate(`click(document.querySelector('[data-act="save"]'))`);
+    await cdp.wait(200);
+    await cdp.evaluate(`click(document.querySelector('[data-act="tab"][data-v="prod"]'))`);
+    await cdp.waitFor(() => !!document.querySelector('[data-act="auto-ref"]'));
+    await cdp.evaluate(`click(document.querySelector('[data-act="auto-ref"]'));
+      type(document.querySelector('[data-bind="meta.client"]'), 'كريم بناني');`);
+    await cdp.wait(200);
+    await cdp.evaluate(`click(document.querySelector('[data-act="tab"][data-v="editor"]'))`);
+    await cdp.waitFor(() => !!document.querySelector('[data-act="save"]'));
+    await cdp.evaluate(`click(document.querySelector('[data-act="save"]'))`);
+    await cdp.wait(250);
+    const book = await cdp.evaluate(`(function(){
+      const idx = JSON.parse(localStorage.getItem('dawaleeb:index') || '[]');
+      return idx.map(r => ({ name: r.name, ref: (r.data.meta || {}).ref || '' }));
+    })()`);
+    ok('saving writes the devis to the book with a reference',
+      book.some((b) => b.name === NAME && /^DEV-\d{4}-\d{3}$/.test(b.ref)), JSON.stringify(book));
+
+    /* ---------- the documents that go to the printer ---------- */
+    await cdp.evaluate(`click(document.querySelector('[data-act="tab"][data-v="prod"]'))`);
+    await cdp.waitFor(() => !!document.querySelector('[data-act="print-devis"]'));
+    await cdp.evaluate(`click(document.querySelector('[data-act="print-devis"]'))`);
+    await cdp.waitFor(() => (window.__printed || 0) > 0);
+    await cdp.send('Emulation.setEmulatedMedia', { media: 'print' });
+    const devis = await cdp.evaluate(`(function(){
+      const shown = [...document.querySelectorAll('section .card')]
+        .filter((c) => getComputedStyle(c).display !== 'none').map((c) => c.className);
+      const d = document.querySelector('.card.devis');
+      return { called: window.__printed, shown, total: d ? d.textContent.replace(/\\s+/g, ' ').slice(0, 1200) : '' };
+    })()`);
+    await cdp.send('Emulation.setEmulatedMedia', { media: 'screen' });
+    ok('only the devis card reaches the paper',
+      devis.called > 0 && devis.shown.length === 1 && /devis/.test(devis.shown[0]) && /المجموع|Total/.test(devis.total),
+      `${devis.shown.length} card(s) printed: ${devis.shown.join(',')}`);
+    await cleanPrint();
+
+    await cdp.evaluate(`click(document.querySelector('[data-act="week-run"]'))`);
+    await cdp.waitFor(() => !!document.querySelector('table.week'));
+    const week = await cdp.evaluate(`(function(){
+      const foot = [...document.querySelectorAll('table.week tfoot td')].map(td => td.textContent.trim());
+      return { mats: document.querySelectorAll('table.week tbody tr').length, sheets: Number(foot[2] || 0), alone: Number(foot[3] || 0) };
+    })()`);
+    ok('the weekly plan nests the book and saves boards', week.mats > 0 && week.sheets > 0 && week.sheets <= week.alone,
+      `${week.sheets} plateaux vs ${week.alone} cut apart`);
+
+    await cdp.evaluate(`click(document.querySelector('[data-act="week-print"]'))`);
+    await cdp.waitFor(() => document.querySelectorAll('#printWeek .bpi').length > 0);
+    const slips = await cdp.evaluate(`({
+      boards: document.querySelectorAll('#printWeek .bs').length,
+      lines: document.querySelectorAll('#printWeek .bpi').length,
+      dotted: [...document.querySelectorAll('#printWeek .bpi')].filter(s => /\\d\\.\\d/.test(s.textContent)).length,
+    })`);
+    await cleanPrint();
+    ok('the bench slips list every piece of the week', slips.boards > 0 && slips.lines > 0 && slips.dotted === 0,
+      `${slips.boards} plateaux · ${slips.lines} cotes, no dot decimals`);
+
+    await cdp.evaluate(`click(document.querySelector('[data-act="labels-print"]'))`);
+    await cdp.waitFor(() => document.querySelectorAll('#printLabels .label').length > 0);
+    await cdp.send('Emulation.setEmulatedMedia', { media: 'print' });
+    const labels = await cdp.evaluate(`(function(){
+      const l = document.querySelector('#printLabels .label');
+      const r = l.getBoundingClientRect();
+      const mm = (px) => Math.round(px / 96 * 25.4);
+      return {
+        n: document.querySelectorAll('#printLabels .label').length,
+        qr: document.querySelectorAll('#printLabels .label .lq svg').length,
+        w: mm(r.width), h: mm(r.height),
+        page: getComputedStyle(document.querySelector('.labelsdoc')).page,
+      };
+    })()`);
+    await cdp.send('Emulation.setEmulatedMedia', { media: 'screen' });
+    await cleanPrint();
+    ok('stickers print 3 across at 62 × 40 mm with a QR each',
+      labels.n > 0 && labels.qr === labels.n && Math.abs(labels.w - 62) <= 2 && Math.abs(labels.h - 40) <= 2,
+      `${labels.n} stickers · ${labels.w}×${labels.h} mm · page ${labels.page}`);
+
+    /* ---------- paper, pictures, spreadsheets ---------- */
+    await cdp.evaluate(`click(document.querySelector('[data-act="tab"][data-v="sheet"]'))`);
+    await cdp.waitFor(() => !!document.querySelector('[data-act="paper"][data-v="a3"]'));
+    await cdp.evaluate(`click(document.querySelector('[data-act="paper"][data-v="a3"]'))`);
+    await cdp.waitFor(() => document.querySelector('[data-act="paper"][data-v="a3"]').classList.contains('on'));
+    // printPage() is what puts print-a3 on the body; the stubbed window.print never fires afterprint
+    const sent = await cdp.evaluate(`window.__printed || 0`);
+    await cdp.evaluate(`click(document.querySelector('[data-act="print"]'))`);
+    await cdp.waitFor(`(window.__printed || 0) > ${sent}`);
+    await cdp.send('Emulation.setEmulatedMedia', { media: 'print' });
+    const a3 = await cdp.evaluate(`({
+      cls: document.body.className,
+      page: getComputedStyle(document.querySelector('.sheet')).page,
+      sheet: getComputedStyle(document.querySelector('.sheet')).display,
+      toolbar: getComputedStyle(document.querySelector('.sheet .noprint')).display,
+    })`);
+    await cdp.send('Emulation.setEmulatedMedia', { media: 'screen' });
+    await cleanPrint();
+    await cdp.evaluate(`click(document.querySelector('[data-act="paper"][data-v="a4"]'))`);
+    await cdp.waitFor(() => document.querySelector('[data-act="paper"][data-v="a4"]').classList.contains('on'));
+    ok('A3 is a named landscape page the print really uses',
+      /print-a3/.test(a3.cls) && a3.page === 'a3sheet' && a3.sheet !== 'none' && a3.toolbar === 'none',
+      `body="${a3.cls}" · sheet page=${a3.page}, prancha ${a3.sheet}, buttons ${a3.toolbar}`);
+
+    await cdp.evaluate(`click(document.querySelector('[data-act="png-axo"]'))`);
+    const pngGone = await cdp.waitFor(() => (window.__dl || []).some((d) => /-axo\.png$/.test(d.name)), 12000).catch(() => false);
+    const png = pngGone ? await cdp.pngFile() : null;
+    const pngDbg = await cdp.evaluate(`({ dl: (window.__dl || []).map((d) => d.name), note: (document.querySelector('.status') || {}).textContent || '' })`);
+    ok('the perspective exports a real PNG drawing',
+      !!png && png.magic === '89504e47' && png.ink > 200 && png.w > 300,
+      png ? `${png.name} ${png.w}×${png.h} px, ${png.ink} ink samples` : `dl=${pngDbg.dl.join(',')} note=${pngDbg.note.slice(0, 90)}`);
+
+    await cdp.evaluate(`click(document.querySelector('[data-act="tab"][data-v="prod"]'))`);
+    await cdp.waitFor(() => !!document.querySelector('[data-act="week-csv"]'));
+    await cdp.evaluate(`click(document.querySelector('[data-act="week-csv"]'))`);
+    await cdp.waitFor(() => (window.__dl || []).some((d) => /^coupe-semaine/.test(d.name)), 6000);
+    const csv = await cdp.downloads();
+    const weekCsv = csv.filter((c) => /^coupe-semaine/.test(c.name)).pop();
+    const body = (weekCsv || {}).text || '';
+    ok('the week exports a spreadsheet with totals', /TOTAL/.test(body) && body.split('\n').length > 3,
+      `${body.split('\n').length} lines`);
+
+    /* ---------- the phone ---------- */
+    await cdp.send('Emulation.setDeviceMetricsOverride', { width: 430, height: 932, deviceScaleFactor: 2, mobile: true });
+    await cdp.evaluate(`click(document.querySelector('[data-act="tab"][data-v="prod"]'))`);
+    await cdp.waitFor(() => !!document.querySelector('.wklist'));
+    const phone = await cdp.evaluate(`({
+      over: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+      tiles: [...document.querySelectorAll('.wksum .wkb')].map(b => Math.round(b.getBoundingClientRect().width)),
+    })`);
+    ok('the week card fits a phone without sideways scroll', phone.over <= 0 && phone.tiles.every((w) => w > 60),
+      `${phone.over} px overflow, tiles ${phone.tiles.join('/')}`);
+
+    /* ---------- persistence across a reload ---------- */
+    await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false });
+    await cdp.send('Page.reload', { ignoreCache: true });
+    await cdp.waitFor(() => document.querySelectorAll('.tab').length === 3);
+    const back = await cdp.evaluate(`(function(){
+      const idx = JSON.parse(localStorage.getItem('dawaleeb:index') || '[]');
+      return { jobs: idx.length, cur: (idx[0] || {}).name || '' };
+    })()`);
+    ok('the order book survives a reload', back.jobs >= 1 && back.cur === NAME, JSON.stringify(back));
+
+    ok('no console error through the whole run', cdp.errors.length === 0, cdp.errors.slice(0, 3).join(' | '));
+  } finally {
+    proc.kill();
+    server.close();
+    try { rmSync(profile, { recursive: true, force: true }); } catch (e) { void e; }
+  }
+
+  const failed = results.filter((r) => !r.pass);
+  console.log(`\n${results.length - failed.length}/${results.length} smoke checks passed`);
+  if (failed.length) process.exitCode = 1;
+}
+
+async function waitCdp() {
+  for (let i = 0; i < 80; i++) {
+    try {
+      const r = await fetch(`http://127.0.0.1:${CDP}/json/version`);
+      if (r.ok) return;
+    } catch (e) {
+      void e;
+    }
+    await new Promise((s) => setTimeout(s, 250));
+  }
+  throw new Error('chrome never answered on ' + CDP);
+}
+
+function connect(wsUrl) {
+  return new Promise((resolve, reject) => {
+    const ws = new WebSocket(wsUrl);
+    const cdp = {
+      ws, seq: 0, pend: new Map(), errors: [], handlers: [],
+      on(fn) { this.handlers.push(fn); },
+      send(method, params = {}) {
+        const id = ++this.seq;
+        return new Promise((res, rej) => {
+          this.pend.set(id, { res, rej });
+          ws.send(JSON.stringify({ id, method, params }));
+        });
+      },
+      async evaluate(expression, awaitIt = false) {
+        const r = await this.send('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: awaitIt });
+        if (r.exceptionDetails) throw new Error((r.exceptionDetails.exception && r.exceptionDetails.exception.description) || r.exceptionDetails.text);
+        return r.result.value;
+      },
+      async waitFor(fn, ms = 10000) {
+        const src = typeof fn === 'function' ? fn.toString() : fn;
+        // a function source has to be called, a plain expression must not
+        const call = typeof fn === 'function' ? `(${src})()` : `(${src})`;
+        const t0 = Date.now();
+        for (;;) {
+          const hit = await this.evaluate(`(function(){try{return ${call};}catch(e){return false}})()`, true);
+          if (hit) return true;
+          if (Date.now() - t0 > ms) throw new Error('timeout waiting for ' + src.slice(0, 70));
+          await this.wait(150);
+        }
+      },
+      wait(ms) { return new Promise((s) => setTimeout(s, ms)); },
+      async downloads() {
+        return this.evaluate(`(async function(){
+          const out = [];
+          for (const d of (window.__dl || [])) {
+            let text = '';
+            try { text = await (await fetch(d.url)).text(); } catch (e) { text = '(gone)'; }
+            out.push({ name: d.name, text });
+          }
+          return out;
+        })()`, true);
+      },
+      async pngFile() {
+        return this.evaluate(`(async function(){
+          const d = (window.__dl || []).filter(x => /\\.png$/.test(x.name)).pop();
+          if (!d) return null;
+          const buf = new Uint8Array(await (await fetch(d.url)).arrayBuffer());
+          const img = await new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = rej; i.src = d.url; });
+          const c = document.createElement('canvas'); c.width = img.naturalWidth; c.height = img.naturalHeight;
+          const g = c.getContext('2d'); g.drawImage(img, 0, 0);
+          const px = g.getImageData(0, 0, c.width, c.height).data;
+          let ink = 0;
+          for (let i = 0; i < px.length; i += 4 * 37) {
+            if (Math.abs(px[i] - 255) > 12 || Math.abs(px[i + 1] - 255) > 12 || Math.abs(px[i + 2] - 255) > 12) ink++;
+          }
+          return { name: d.name, w: img.naturalWidth, h: img.naturalHeight, ink,
+                   magic: [...buf.slice(0, 4)].map((b) => b.toString(16).padStart(2, '0')).join('') };
+        })()`, true);
+      },
+      async installHooks() {
+        await this.evaluate(`(async function(){
+          if (navigator.serviceWorker) for (const r of await navigator.serviceWorker.getRegistrations()) await r.unregister();
+          if (window.caches) for (const k of await caches.keys()) await caches.delete(k);
+        })()`, true);
+        await this.evaluate(`(function(){
+          window.__dl = [];
+          const orig = HTMLAnchorElement.prototype.click;
+          HTMLAnchorElement.prototype.click = function () {
+            if (this.download) window.__dl.push({ name: this.download, url: this.href });
+            return orig.apply(this, arguments);
+          };
+          window.type = function (el, value) {
+            if (!el) throw new Error('no element to type into');
+            el.focus();
+            el.value = value;
+            el.dispatchEvent(new Event('input', { bubbles: true }));
+            el.dispatchEvent(new Event('change', { bubbles: true }));
+          };
+          window.click = function (el) {
+            if (!el) throw new Error('no element to click');
+            el.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+          };
+          window.print = function () { window.__printed = (window.__printed || 0) + 1; };
+        })()`);
+      },
+    };
+    ws.addEventListener('message', (ev) => {
+      let msg;
+      try { msg = JSON.parse(ev.data); } catch (e) { return; }
+      if (msg.id && cdp.pend.has(msg.id)) {
+        const { res, rej } = cdp.pend.get(msg.id);
+        cdp.pend.delete(msg.id);
+        if (msg.error) rej(new Error(msg.error.message));
+        else res(msg.result);
+      } else if (msg.method) {
+        cdp.handlers.forEach((fn) => fn(msg.method, msg.params));
+      }
+    });
+    ws.addEventListener('error', reject);
+    ws.addEventListener('open', () => resolve(cdp));
+  });
+}
+
+main().catch((e) => {
+  console.error('SMOKE ERROR:', e.message);
+  process.exitCode = 2;
+});

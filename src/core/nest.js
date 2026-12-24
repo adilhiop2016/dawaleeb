@@ -73,6 +73,8 @@ export function nest(panels, opts = {}) {
     (groups[k] = groups[k] || []).push(...Array.from({ length: pv.qty }, () => ({
       ref: pv.ref || pv.kind, ar: pv.ar, fr: pv.fr, w: pv.w, h: pv.h, t: pv.t,
       edge: pv.ml / pv.qty, grain: pv.grain || null,
+      // Only the weekly plan sets this: a board shared by three devis has to say whose piece is whose.
+      job: pv.job || null,
     })));
   });
 

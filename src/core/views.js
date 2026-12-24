@@ -27,6 +27,10 @@ export const paperBox = (html, paperMm) => {
 // A4 landscape less the 8 mm margins and the sheet padding is a 278 mm band. These are the paper
 // widths each prancha figure really prints at, so one number drives the grid, the caption and the test.
 export const SHEET_PAPER = { elev: 112, coupe: 38, plan: 175, axo: 166 };
+// The same sheet on A3 landscape (420 mm less 10 mm margins and padding ≈ 400 mm band): every
+// figure keeps its share of the row, only the row grows. Drawn bigger, never re-arranged.
+export const SHEET_PAPER_A3 = { elev: 163, coupe: 55, plan: 254, axo: 241 };
+export const paperFor = (size) => (size === 'a3' ? SHEET_PAPER_A3 : SHEET_PAPER);
 
 const pr = (x, y, z = 0) => [x + KX * z, -y + KY * z];
 const pts = (arr) => arr.map(([a, b]) => `${a.toFixed(2)},${b.toFixed(2)}`).join(' ');

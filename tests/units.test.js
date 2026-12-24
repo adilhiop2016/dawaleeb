@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { defaultProject, clone, hydrate } from '../src/core/model.js';
 import { buildLayout, cutList, drawerBox, composition, hardware, cm, BACK_RECESS, BACK_REVEAL, FRONT_REVEAL, DRAWER_CLEAR } from '../src/core/geometry.js';
 import { quote } from '../src/core/price.js';
-import { front, plan, section, axo, scaleOf, vbSpan, paperBox, SHEET_PAPER, fmt } from '../src/core/views.js';
+import { front, plan, section, axo, scaleOf, vbSpan, paperBox, SHEET_PAPER, SHEET_PAPER_A3, paperFor, fmt } from '../src/core/views.js';
 import { board, resolveMat } from '../src/core/materials.js';
 
 const base = () => clone(defaultProject());
@@ -347,4 +347,28 @@ test('the advisories write the numbers the way the drawings do', async () => {
   const words = advisories(p).flatMap((a) => [a.ar, a.fr]);
   assert.ok(words.length >= 2, `only ${words.length} advisories on the default wardrobe`);
   words.forEach((t) => assert.ok(!/\d\.\d/.test(t), `a dot crept into: ${t}`));
+});
+
+// A3 is the same prancha with a wider row: the shop that prints big gets bigger figures, never a
+// different layout, and the captions still quote a scale the draughtsman can rule.
+test('the A3 sheet is the same prancha scaled up, not rearranged', () => {
+  const s = base();
+  assert.deepEqual(Object.keys(SHEET_PAPER_A3), Object.keys(SHEET_PAPER), 'A3 must carry one band per figure');
+  assert.equal(paperFor('a3'), SHEET_PAPER_A3);
+  assert.equal(paperFor('a4'), SHEET_PAPER);
+  assert.equal(paperFor(undefined), SHEET_PAPER, 'an unknown paper falls back to A4');
+  const ratio = SHEET_PAPER_A3.axo / SHEET_PAPER.axo;
+  Object.keys(SHEET_PAPER).forEach((k) => {
+    const r = SHEET_PAPER_A3[k] / SHEET_PAPER[k];
+    assert.ok(Math.abs(r - ratio) / ratio < 0.06, `${k} grows ×${r.toFixed(3)} while the row grows ×${ratio.toFixed(3)}`);
+  });
+  const band = (svg, mm) => paperBox(String(svg), mm).h;
+  // A3 landscape less 10 mm margins and the sheet padding is a 277 mm tall table.
+  [['elevation', band(front(s, OPT({ doors: true })), SHEET_PAPER_A3.elev)],
+   ['coupe', band(section(s, s.sections[0], OPT({})), SHEET_PAPER_A3.coupe)],
+   ['plan', band(plan(s, OPT({})), SHEET_PAPER_A3.plan)],
+   ['perspective', band(axo(s, OPT({})), SHEET_PAPER_A3.axo)]].forEach(([n, h]) =>
+    assert.ok(h <= 270, `the ${n} is ${h} mm tall on a 277 mm A3 band`),
+  );
+  assert.ok(SHEET_PAPER_A3.elev > SHEET_PAPER.elev && SHEET_PAPER_A3.axo > SHEET_PAPER.axo, 'A3 must draw bigger, not smaller');
 });

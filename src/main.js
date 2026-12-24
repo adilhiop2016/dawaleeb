@@ -5,7 +5,7 @@ import { nestFor, nestSummary, harvestOffcuts, stockArea } from './core/nest.js'
 import { quote, invoice, hardwareRows } from './core/price.js';
 import * as V from './core/views.js';
 import { t } from './core/i18n.js';
-import { downloadCsv, printPage, printDevis } from './core/export.js';
+import { downloadCsv, printPage, printDevis, printLabels, printWeek } from './core/export.js';
 import { BOARDS, board, matPrice, resolveMat, SHEET_PRESETS, sheetOf, isGrained } from './core/materials.js';
 import { KIT_KEY, readKit, writeKit, kitGap, kitDeduct } from './core/kit.js';
 import {
@@ -20,6 +20,9 @@ import { cncModel, toXml, toPointsCsv } from './core/cnc.js';
 import { packProject, unpackProject } from './core/share.js';
 import { POOL_KEY, readPool, writePool, mergeStock } from './core/pool.js';
 import { qrSvg } from './core/qr.js';
+import { weekPlan, weekCsv, weekSheets } from './core/week.js';
+import { labelRows, labelsCsv, labelSheetHtml, labelPages, LABELS_PER_PAGE } from './core/labels.js';
+import { pngFromSvg, prepareSvg, saveBlob } from './core/png.js';
 import { A4, measureOffcut } from './core/photo.js';
 
 let currentId = null;
@@ -31,10 +34,16 @@ let tab = 'editor';
 let sel = { m: 0, r: 0 };
 let margin = 25;
 let dense = true;
+let paper = 'a4';
 let note = '';
 let noteTimer = null;
 let shareQr = null;
 let photo = null;
+// The weekly plan is a bench document, not a project: which devis are on the table is remembered
+// between renders (null = the whole order book) and the last computed plan is kept so the CSV and
+// the print describe exactly the table the shop is looking at.
+let weekIds = null;
+let weekOut = null;
 let kit = readKit();
 let clients = readClients();
 
@@ -123,6 +132,7 @@ function readSettings() {
     if (raw.lang === 'ar' || raw.lang === 'fr') lang = raw.lang;
     if (Number.isFinite(Number(raw.margin))) margin = Math.max(0, Math.min(200, Math.round(Number(raw.margin))));
     if (typeof raw.dense === 'boolean') dense = raw.dense;
+    if (raw.paper === 'a3' || raw.paper === 'a4') paper = raw.paper;
     document.documentElement.dir = lang === 'ar' ? 'rtl' : 'ltr';
   } catch (e) {
     void e;
@@ -130,7 +140,7 @@ function readSettings() {
 }
 function writeSettings() {
   try {
-    localStorage.setItem(SETTINGS_KEY, JSON.stringify({ lang, margin, dense }));
+    localStorage.setItem(SETTINGS_KEY, JSON.stringify({ lang, margin, dense, paper }));
   } catch (e) {
     void e;
   }
@@ -484,9 +494,9 @@ function sheetTab() {
   const g = state.global;
   // The reference prancha draws the elevation twice — with and without leaves — and signs every
   // view with the scale it prints at. V.SHEET_PAPER is the same band the grid gives each figure.
-  const PAPER = V.SHEET_PAPER;
-  const fig = (title, html, paper) =>
-    `<div class="fig"><h4>${title}</h4>${html}<div class="cap">${bi('مقياس', 'Échelle')} 1:${V.scaleOf(paper, V.vbSpan(html))}</div></div>`;
+  const PAPER = V.paperFor(paper);
+  const fig = (title, html, mm) =>
+    `<div class="fig"><h4>${title}</h4>${html}<div class="cap">${bi('مقياس', 'Échelle')} 1:${V.scaleOf(mm, V.vbSpan(html))}</div></div>`;
   const frontDoors = V.front(state, { ...v, doors: g.doorType !== 'none' });
   const frontBare = V.front(state, { ...v, doors: false });
   const coupe = V.section(state, state.sections[0], v);
@@ -503,6 +513,9 @@ function sheetTab() {
       <div><strong>${esc(state.meta.name)}</strong> <span class="mut">${g.L}×${g.H}×${g.P} cm</span></div>
       <div class="row noprint">
         <label class="f">${lang === 'ar' ? 'مقطع' : 'Coupe'}<input type="number" step="5" value="${state.sections[0]}" data-bind="sections.0"></label>
+        <span class="seg" title="${lang === 'ar' ? 'ورق الطباعة' : 'Papier d’impression'}">${['a4', 'a3']
+          .map((k) => `<button class="mini ${paper === k ? 'on' : ''}" data-act="paper" data-v="${k}">${k.toUpperCase()}</button>`).join('')}</span>
+        <button class="btn" data-act="png-axo" title="${lang === 'ar' ? 'صوّر المنظور PNG للواتساب' : 'Enregistrer la perspective en PNG'}">PNG ↓</button>
         <button class="btn" data-act="org">${lang === 'ar' ? 'ترتيب تلقائي' : 'Organiser'}</button>
       </div>
     </div>
@@ -696,6 +709,224 @@ function clientsCard() {
   </div>`;
 }
 
+// The order book, narrowed to what the shop ticked. `weekIds === null` means the whole book.
+function weekPicked() {
+  const list = listProjects();
+  return weekIds ? list.filter((r) => weekIds.includes(r.id)) : list;
+}
+
+/* Week on the saw. The figures sit behind a button on purpose: a plan costs one nesting run per
+ * devis plus one for the batch — nothing for three jobs, a stall for thirty typed mid-keystroke.
+ * The last run stays on screen (greyed when the tick-list moves) so the CSV and the print can only
+ * ever describe the table the shop is looking at. */
+function weekCard() {
+  const A = bi;
+  const list = listProjects();
+  if (!list.length) {
+    return `<div class="card">
+      <h3>${A('قص الأسبوع', 'Coupe de la semaine')}</h3>
+      <div class="mut">${A('ماكاين حتى مشروع محفوظ. سجّل التقديرات (DEV…) ومن بعد اختار اللي كيتقصو فالأسبوع وحّد.',
+        'Aucun projet enregistré. Enregistrez les devis (DEV…), puis cochez ceux de la semaine.')}</div>
+    </div>`;
+  }
+  const ids = weekPicked().map((r) => r.id);
+  const stale = !weekOut || weekOut.ids.join('|') !== ids.join('|');
+  return `<div class="card">
+    <h3>${A('قص الأسبوع', 'Coupe de la semaine')}<span class="chip">${ids.length}/${list.length} ${A('تقدير', 'devis')}</span></h3>
+    <div class="wklist">
+      ${list.map((r) => {
+        const m = (r.data && r.data.meta) || {};
+        const on = ids.includes(r.id);
+        return `<label class="wkjob${on ? ' on' : ''}">
+          <input type="checkbox" data-act="week-toggle" data-v="${r.id}" ${on ? 'checked' : ''}>
+          <b>${esc(m.ref || r.name)}</b>
+          <span class="mut">${esc(m.client || (on ? '' : r.name))}</span>
+          <span class="chip">${r.at.slice(5, 10)}</span>
+        </label>`;
+      }).join('')}
+    </div>
+    <div class="row" style="margin-top:8px">
+      <button class="mini wide" data-act="week-all">${A('كلشي', 'Tout')}</button>
+      <button class="mini wide" data-act="week-none">${A('حتى واحد', 'Aucun')}</button>
+      <button class="btn red" data-act="week-run">${A('حسب الأسبوع', 'Calculer')}</button>
+      ${weekOut ? `<button class="btn" data-act="week-csv">CSV ↓</button>
+      <button class="btn" data-act="week-print">${A('طباعة الورشة', 'Imprimer')}</button>` : ''}
+    </div>
+    ${!ids.length ? `<div class="mut" style="margin-top:8px">${A('اختار الأقل على تقدير واحد.', 'Cochez au moins un devis.')}</div>`
+      : weekOut && stale ? `<div class="chip wkoold" style="margin-top:8px">${A('هاد الأرقام ديال اختيار قديم — عاود حسب.', 'Chiffres périmés : relancez le calcul.')}</div>${weekBody(weekOut.plan, true)}`
+        : weekOut ? weekBody(weekOut.plan, false) : ''}
+  </div>`;
+}
+
+function weekBody(w, dim) {
+  const A = bi;
+  const t = w.totals;
+  const boards = weekSheets(w);
+  const good = t.saved > 0;
+  return `<div class="wksum${dim ? ' dim' : ''}">
+    <div class="wkb"><b>${t.sheets}</b><span>${A('لوح للأسبوع', 'plateaux')}</span></div>
+    <div class="wkb"><b>${t.alone}</b><span>${A('لوحدان', 'par job seul')}</span></div>
+    <div class="wkb${good ? ' good' : ''}"><b>${t.saved > 0 ? '−' : t.saved < 0 ? '+' : ''}${Math.abs(t.saved)}</b><span>${A('لوح موفّر', 'plateaux évités')}</span></div>
+    <div class="wkb${good ? ' good' : ''}"><b>${t.savedMad > 0 ? '' : '−'}${Math.abs(t.savedMad)}</b><span>MAD</span></div>
+  </div>
+  <div class="scroll"><table class="week">
+    <thead><tr><th>${A('المادة', 'Matière')}</th><th>${A('القيس', 'Format')}</th><th class="n">${A('لوح', 'Plaq.')}</th><th class="n">${A('لوحد', 'Seul')}</th><th class="n">${A('موفر', 'Écart')}</th><th class="n">${A('قطع', 'Pièces')}</th><th class="n">${A('تقديرات', 'Jobs')}</th><th class="n">${A('عمّر', 'Rempl.')}</th><th class="n">${A('برّا', 'Hors')}</th></tr></thead>
+    <tbody>${w.mats.map((m) => `<tr>
+      <td><span class="tagdot" style="background:${board(m.mat).look.base};border-color:${board(m.mat).look.dark}"></span>${esc(m.code)} <span class="mut">${m.t} mm</span></td>
+      <td class="n">${m.sheetW}×${m.sheetH}${m.mixed ? ` <span class="chip wkwarn" title="${A('التقديرات ماشي على قس واحد', 'Formats divergents entre devis')}">${A('مختالفة', 'mixte')}</span>` : ''}</td>
+      <td class="n">${m.sheets}</td><td class="n">${m.alone}</td>
+      <td class="n${m.saved > 0 ? ' good' : ''}">${m.saved > 0 ? `−${m.saved}` : m.saved < 0 ? `+${-m.saved}` : '·'}</td>
+      <td class="n">${m.pieces}</td><td class="n">${m.jobs}</td><td class="n">${m.fill}%</td>
+      <td class="n${m.overflow.length ? ' bad' : ''}">${m.overflow.length || ''}</td>
+    </tr>`).join('')}</tbody>
+    <tfoot><tr><td>${A('المجموع', 'Total')}</td><td class="n">${w.grain ? A('مع العرق', 'fil suivi') : A('بلا عرق', 'libre')}</td>
+      <td class="n total">${t.sheets}</td><td class="n">${t.alone}</td>
+      <td class="n total${good ? ' good' : ''}">${good ? `−${t.saved}` : t.saved < 0 ? `+${-t.saved}` : '·'}</td>
+      <td class="n">${t.pieces}</td><td class="n">${t.jobs}</td><td class="n"></td>
+      <td class="n${t.overflow ? ' bad' : ''}">${t.overflow || ''}</td></tr></tfoot>
+  </table></div>
+  <div class="wkboards">
+    ${boards.slice(0, 12).map((b) => `<div class="wkbd">
+      <div class="wkbh">${A('لوح', 'Plaq.')} ${b.sheet} · ${esc(b.code)}${b.fromRem ? ` · ${A('رفضة', 'chute')}` : ''} <span class="chip">${b.fill}%</span></div>
+      <div class="wkps">${b.pieces.slice(0, 14).map((p) => `<span class="wkpu${/⚠/.test(p) ? ' warn' : ''}">${esc(p)}</span>`).join('')}${b.pieces.length > 14 ? `<span class="wkpu more">+${b.pieces.length - 14}</span>` : ''}</div>
+    </div>`).join('')}
+    ${boards.length > 12 ? `<div class="mut">${A(`و${boards.length - 12} لوح خرين — الطباعة كتخرجهم كلهم.`, `Encore ${boards.length - 12} plateau(x) — la feuille imprimée les liste tous.`)}</div>` : ''}
+  </div>
+  <div class="chip" style="margin-top:8px">${A('الأسبوع كيحسب الألواح الجديدة وحدها: الرّفضة اللي فالجهاز ماكتقسمش على التقديرات.',
+    'La semaine ne compte que les plateaux neufs : le stock de chutes n’est pas partagé entre devis.')}</div>`;
+}
+
+/* One label per physical piece, in the order the saw will meet them. */
+function labelsCard(rows) {
+  const A = bi;
+  const pages = labelPages(rows.length);
+  const off = rows.filter((r) => !r.sheet).length;
+  const broken = rows.filter((r) => r.broke).length;
+  const noQr = rows.filter((r) => !r.qr).length;
+  return `<div class="card">
+    <h3>${A('أستيك القطع · رمز QR', 'Étiquettes pièces · QR')}<span class="chip">${rows.length}</span></h3>
+    <div class="row" style="flex-wrap:wrap;gap:5px">
+      <span class="chip">${pages} × A4 · ${LABELS_PER_PAGE}/page</span>
+      ${off ? `<span class="chip wkwarn">${off} ${A('برّا من اللوح', 'hors plan')}</span>` : ''}
+      ${broken ? `<span class="chip wkwarn" title="${A('قطعة مقلّبة ضد عرق اللوح', 'pièce tournées contre le fil')}">${broken} ⚠</span>` : ''}
+      ${noQr ? `<span class="chip wkwarn">${A('رمز طويل بزاف', 'QR trop long')}</span>` : ''}
+    </div>
+    ${rows.length ? `<div class="scroll" style="margin-top:8px"><table class="lbltab">
+      <thead><tr><th>#</th><th>${A('القطعة', 'Pièce')}</th><th class="n">${A('القيس', 'Cote')}</th><th>${A('مادة', 'Mat.')}</th><th class="n">${A('لوح', 'Plaq.')}</th><th class="n">${A('من', 'sur')}</th></tr></thead>
+      <tbody>${rows.slice(0, 9).map((r) => `<tr>
+        <td>${r.id}</td><td>${esc(A(r.ar, r.fr))}${r.rot ? ' ↻' : ''}</td>
+        <td class="n">${Math.round(r.w)}×${Math.round(r.h)}×${r.t}</td><td>${esc(r.code)}</td>
+        <td class="n">${r.sheet || '—'}</td><td class="n">${r.n}/${r.of}</td>
+      </tr>`).join('')}</tbody>
+    </table></div>${rows.length > 9 ? `<div class="mut" style="margin-top:4px">${A(`و${rows.length - 9} قطعة — الطباعة كتخرجهم كلهم.`, `Encore ${rows.length - 9} étiquette(s) sur la feuille imprimée.`)}</div>` : ''}`
+      : `<div class="mut">${A('لا قطعة للتقصير — قصّ التصميم أولاً.', 'Aucune pièce à étiqueter — lancez d’abord le débit.')}</div>`}
+    <div class="row" style="margin-top:8px">
+      <button class="btn red" data-act="labels-print" ${rows.length ? '' : 'disabled'}>${A('طباعة الألواح', 'Imprimer la planche')}</button>
+      <button class="btn" data-act="labels-csv" ${rows.length ? '' : 'disabled'}>CSV ↓</button>
+      <span class="chip">${A('62×40 مم — لصّق على ضهر القطعة.', '62 × 40 mm — collez au dos de la pièce.')}</span>
+    </div>
+  </div>`;
+}
+
+/* Bench documents that exist to be printed and nothing else: the sticker sheet and the weekly board
+ * list. They mount beside #app, stay hidden on screen, and their body class lets the print sheet keep
+ * only the one being printed — so either can be fired from any tab without disturbing the editor. */
+function printDoc(id, html) {
+  let host = document.getElementById(id);
+  if (!host) {
+    host = document.createElement('div');
+    host.id = id;
+    host.className = 'printdoc';
+    document.body.appendChild(host);
+  }
+  host.innerHTML = html;
+  return host;
+}
+
+const slug = (s, fb) => String(s || fb || 'dawaleeb').replace(/[^\w.+-]+/g, '-').replace(/^-+|-+$/g, '') || 'dawaleeb';
+
+// Same plan the prod tab is showing, rebuilt for the handler: clicking print has to describe the
+// boards on screen, and the label rows are cheap enough to recompute rather than cache.
+function currentPlan() {
+  const { panels } = cutList(state);
+  return nestFor(state, panels, { stock: state.stock });
+}
+
+async function exportAxoPng() {
+  const html = V.axo(state, { ...state.view, doors: false });
+  const prep = prepareSvg(html, { scale: 2 });
+  if (!prep) {
+    flash(bi('المنظور ماخرجش قياس — جرّب ترتيب تلقائي.', 'La perspective n’a pas de cadre — relancez Organiser.'));
+    return;
+  }
+  try {
+    const blob = await pngFromSvg(html, { scale: 2 });
+    saveBlob(blob, `${slug(state.meta.ref || state.meta.name, 'armoire')}-axo.png`);
+    flash(bi(`صورة PNG: ${prep.w}×${prep.h} بكسل · ${Math.round(blob.size / 1024)} ك.ب`,
+      `PNG : ${prep.w}×${prep.h} px · ${Math.round(blob.size / 1024)} ko`));
+  } catch (e) {
+    flash(bi(`ما قدرناش نصدّرو الصورة: ${e.message}`, `Rasterisation impossible : ${e.message}`), 12000);
+  }
+}
+
+function weekRun() {
+  const picked = weekPicked();
+  if (!picked.length) {
+    flash(bi('اختار على الأقل تقدير واحد.', 'Cochez au moins un devis.'));
+    return;
+  }
+  weekOut = { ids: picked.map((r) => r.id), plan: weekPlan(picked, null, { grain: state.global.grain !== false }) };
+  const t = weekOut.plan.totals;
+  flash(bi(`الأسبوع: ${t.sheets} لوح بدل ${t.alone} — ${t.saved > 0 ? `توفير ${t.saved} لوح ≈ ${t.savedMad} MAD` : t.saved < 0 ? `زيد ${-t.saved} لوح` : 'نفس العدد'}${t.overflow ? ` · ${t.overflow} قطعة برّا القيس` : ''}`,
+    `Semaine : ${t.sheets} plateaux contre ${t.alone} — ${t.saved > 0 ? `${t.saved} évités ≈ ${t.savedMad} MAD` : t.saved < 0 ? `${-t.saved} en plus` : 'égal'}${t.overflow ? ` · ${t.overflow} hors-format` : ''}`), 12000);
+}
+
+function weekPrint() {
+  if (!weekOut) return;
+  const w = weekOut.plan;
+  const boards = weekSheets(w);
+  const date = state.meta.date || new Date().toISOString().slice(0, 10);
+  printDoc('printWeek', `<div class="wkdoc">
+    <div class="dochead">
+      <div><h4>${bi('قص الأسبوع', 'Coupe de la semaine')}</h4>
+        <div class="docmeta">${esc(state.meta.shop || 'Atelier')} · ${w.totals.jobs} ${bi('تقدير', 'devis')} · ${w.totals.sheets} ${bi('لوح', 'plateaux')} · ${w.totals.pieces} ${bi('قطعة', 'pièces')}</div></div>
+      <div class="docmeta" style="text-align:end">${date}<br>${bi('الورق', 'Papier')} ${paper.toUpperCase()} · ${w.grain ? bi('مع العرق', 'fil suivi') : bi('العرق حر', 'fil libre')}</div>
+    </div>
+    <table><thead><tr><th>${bi('المادة', 'Matière')}</th><th>${bi('القيس', 'Format')}</th><th class="n">${bi('لوح', 'Plaq.')}</th><th class="n">${bi('لوحدان', 'Seul')}</th><th class="n">${bi('موفر', 'Écart')}</th><th class="n">MAD</th><th class="n">${bi('قطع', 'Pièces')}</th><th class="n">${bi('تقديرات', 'Jobs')}</th><th class="n">${bi('عمّر', 'Rempl.')}</th></tr></thead>
+      <tbody>${w.mats.map((m) => `<tr><td>${esc(m.name || m.code)} (${esc(m.code)} · ${m.t} mm)</td><td class="n">${m.sheetW}×${m.sheetH}${m.mixed ? ' *' : ''}</td>
+        <td class="n">${m.sheets}</td><td class="n">${m.alone}</td><td class="n">${m.saved > 0 ? `-${m.saved}` : m.saved || ''}</td><td class="n">${m.savedMad || ''}</td>
+        <td class="n">${m.pieces}</td><td class="n">${m.jobs}</td><td class="n">${m.fill}%</td></tr>`).join('')}</tbody>
+      <tfoot><tr><td>${bi('المجموع', 'Total')}</td><td></td><td class="n">${w.totals.sheets}</td><td class="n">${w.totals.alone}</td>
+        <td class="n">${w.totals.saved > 0 ? `-${w.totals.saved}` : w.totals.saved || ''}</td><td class="n">${w.totals.savedMad || ''}</td>
+        <td class="n">${w.totals.pieces}</td><td class="n">${w.totals.jobs}</td><td></td></tr></tfoot>
+    </table>
+    ${w.mats.some((m) => m.mixed) ? `<div class="foot">${bi('* التقديرات ماشي على قيس اللوح وحّد — تحقق من القطع اللي خرجت برّا.', '* Devis sur des formats différents — vérifiez les pièces hors-format.')}</div>` : ''}
+    ${w.totals.overflow ? `<div class="foot">${bi(`⚠ ${w.totals.overflow} قطعة أكبر من اللوح: تقسيم أو لصق، ماكتقصاش من اللوح.`, `⚠ ${w.totals.overflow} pièce(s) plus grande(s) que le plateau : à débiter ou coller.`)}</div>` : ''}
+    <div class="pagebreak"></div>
+    <h4 class="docsub">${bi('لائحة الألواح', 'Plan de découpe par plateau')}</h4>
+    ${boards.map((b) => `<div class="bs"><div class="bsh">${bi('لوح', 'Plq.')} ${b.sheet} · ${esc(b.code)}${b.fromRem ? ` · ${bi('رفضة', 'chute')}` : ''} · ${b.fill}%</div>
+      <div class="bpl">${b.pieces.map((p, k) => `<span class="bpi">${k + 1}. ${esc(p)}</span>`).join('')}</div></div>`).join('')}
+    <div class="foot">${bi('العدد كيحسب الألواح الجديدة وحدها: رفضة الجهاز ماكتقسمش على التقديرات.', 'Seuls les plateaux neufs sont comptés : les chutes de l’atelier ne sont pas partagées entre devis.')}</div>
+  </div>`);
+  printWeek({ paper });
+}
+
+function labelsPrint() {
+  const rows = labelRows(state.meta, currentPlan(), { lang });
+  if (!rows.length) {
+    flash(bi('لا قطعة للتقصير.', 'Aucune pièce à étiqueter.'));
+    return;
+  }
+  const ref = state.meta.ref || state.meta.name;
+  printDoc('printLabels', `<div class="labelsdoc">
+    <div class="dochead"><div><h4>${esc(ref)} · ${esc(state.meta.client || '')}</h4>
+      <div class="docmeta">${rows.length} ${bi('قطعة', 'pièces')} · <bdi>${labelPages(rows.length)} × A4</bdi> · <bdi>${LABELS_PER_PAGE}/page</bdi></div></div>
+      <div class="docmeta" style="text-align:end">${state.meta.date || ''}<br>${bi('<bdi>62 × 40</bdi> مم', '<bdi>62 × 40 mm</bdi>')}</div></div>
+    ${labelSheetHtml(rows, { lang })}
+  </div>`);
+  printLabels();
+}
+
 function prodTab() {
   const { panels } = cutList(state);
   const n = nestFor(state, panels, { stock: state.stock });
@@ -791,6 +1022,8 @@ function prodTab() {
     ${kitCard(q)}
     ${devisCard()}
     ${clientsCard()}
+    ${weekCard()}
+    ${labelsCard(labelRows(state.meta, n, { lang }))}
   </div>`;
 }
 
@@ -1028,8 +1261,25 @@ document.getElementById('app').addEventListener('click', async (e) => {
   else if (act === 'undo') undo();
   else if (act === 'redo') redo();
   else if (act === 'lang') { lang = lang === 'ar' ? 'fr' : 'ar'; document.documentElement.dir = lang === 'ar' ? 'rtl' : 'ltr'; writeSettings(); render(); }
-  else if (act === 'print') printPage();
+  else if (act === 'print') printPage({ paper });
   else if (act === 'print-devis') printDevis();
+  else if (act === 'paper') { paper = v === 'a3' ? 'a3' : 'a4'; writeSettings(); render(); }
+  else if (act === 'png-axo') await exportAxoPng();
+  else if (act === 'week-toggle') {
+    const cur = weekPicked().map((r) => r.id);
+    weekIds = cur.includes(v) ? cur.filter((x) => x !== v) : [...cur, v];
+    render();
+  } else if (act === 'week-all') { weekIds = null; render(); }
+  else if (act === 'week-none') { weekIds = []; render(); }
+  else if (act === 'week-run') weekRun();
+  else if (act === 'week-csv') {
+    if (weekOut) downloadCsv(weekCsv(weekOut.plan), `coupe-semaine-${new Date().toISOString().slice(0, 10)}.csv`);
+  } else if (act === 'week-print') weekPrint();
+  else if (act === 'labels-print') labelsPrint();
+  else if (act === 'labels-csv') {
+    const rows = labelRows(state.meta, currentPlan(), { lang });
+    if (rows.length) downloadCsv(labelsCsv(rows), `etiquettes-${slug(state.meta.ref || state.meta.name, 'pieces')}.csv`);
+  }
   else if (act === 'csv') exportCsv();
   else if (act === 'csv-hw') downloadCsv(hardwareRows(state), `ferrures-${state.meta.ref || 'armoire'}.csv`);
   else if (act === 'preset') { state = PRESETS[v].build(); sel = { m: 0, r: 0 }; usePool(); render(); }

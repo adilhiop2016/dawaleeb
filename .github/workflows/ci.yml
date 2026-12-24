@@ -16,6 +16,20 @@ jobs:
       - run: npm ci
       - run: npm test
 
+  e2e:
+    needs: test
+    permissions: { contents: read }
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm }
+      - run: npm ci && npm run build
+      # node 22, not 20: the smoke driver talks CDP over the global WebSocket that 20 lacks.
+      - run: npm run e2e
+        env: { CHROME_PATH: /usr/bin/google-chrome }
+
   pages:
     needs: test
     if: github.ref == 'refs/heads/main'

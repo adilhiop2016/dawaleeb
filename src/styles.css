@@ -207,7 +207,14 @@ tfoot td { font-weight: 700; }
 }
 @page { size: A4 landscape; margin: 8mm; }
 @page devis { size: A4 portrait; margin: 12mm; }
+/* The shop that prints the prancha on A3 says so once, in the settings, and the drawing follows.
+   Chrome only honours another paper size through a NAMED @page reached by `page:` on an element. */
+@page a3sheet { size: A3 landscape; margin: 10mm; }
+/* Stickers are cut across the short way of the paper: 3 columns of 62 mm fit A4 portrait exactly. */
+@page labels { size: A4 portrait; margin: 8mm; }
+.labelsdoc { page: labels; }
 .devis { page: devis; }
+body.print-a3 .sheet, body.print-a3 .wkdoc { page: a3sheet; }
 @media print {
   header.top, aside, .toolbar, .toggles, .noprint { display: none !important; }
   main { grid-template-columns: 1fr; padding: 0; }
@@ -228,6 +235,12 @@ tfoot td { font-weight: 700; }
   .devis input, .devis textarea { border-bottom: none; }
   .devis .paytab input, .devis .paytab select { border: none; background: transparent; }
   .pagebreak { break-before: page; }
+  /* The weekly plan and the sticker sheet are bench documents mounted beside #app. While their own
+     body class is on, the workshop disappears and only that page goes to the printer. */
+  body.print-labels #app, body.print-week #app { display: none !important; }
+  body.print-labels #printLabels, body.print-week #printWeek { display: block !important; }
+  body.print-labels .dochead { display: none; }
+  .wkdoc .bs { break-inside: avoid; }
 }
 
 /* Matériaux, rendu et portes */
@@ -259,3 +272,64 @@ label.f.price span { font-size: 10px; color: var(--mut); }
 .photoimg { position: relative; display: block; cursor: crosshair; line-height: 0; -webkit-user-select: none; user-select: none; touch-action: manipulation; }
 .photoimg img { width: 100%; height: auto; display: block; border-radius: 8px; }
 .pdot { position: absolute; transform: translate(-50%, -50%); width: 20px; height: 20px; border-radius: 50%; color: #fff; font-size: 11px; font-weight: 700; line-height: 20px; text-align: center; border: 1.5px solid #fff; box-shadow: 0 1px 3px rgba(0,0,0,.45); pointer-events: none; }
+/* Coupe de la semaine · قص الأسبوع */
+/* A minus sign and a "×" are bidi-neutral: on an RTL page "−4" paints as "4-" and a DEV reference
+   lands at the end of the line. Numbers and bench slips keep their own base direction. */
+.wkb b, table.week .n, .wkdoc .n, .wkpu, .wkdoc .bpi { direction: ltr; unicode-bidi: isolate; }
+.wklist { display: flex; flex-direction: column; gap: 3px; margin-top: 6px; }
+.wkjob { display: flex; align-items: center; gap: 7px; padding: 4px 6px; border: 1px solid var(--line); border-radius: 8px; cursor: pointer; background: #fff; }
+.wkjob.on { border-color: var(--ink); }
+.wkjob b { font-size: 12px; }
+.wkjob .mut { font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.wkjob .chip { margin-inline-start: auto; }
+.wksum { display: flex; gap: 6px; margin-top: 10px; flex-wrap: wrap; }
+.wksum.dim { opacity: .55; }
+.wkb { flex: 1 1 78px; border: 1px solid var(--line); border-radius: 9px; padding: 5px 7px; background: #fcfbf9; }
+.wkb b { display: block; font-size: 17px; line-height: 1.2; }
+.wkb span { font-size: 10px; color: var(--mut); }
+.wkb.good { border-color: var(--ok); background: #f2f9f4; }
+.wkb.good b { color: var(--ok); }
+table.week td.good, td.good { color: var(--ok); font-weight: 700; }
+table.week td.bad { color: var(--red); font-weight: 700; }
+table.week, table.lbltab { font-size: 12px; }
+table.lbltab td, table.lbltab th { padding: 3px 5px; }
+.wkwarn { color: #a4562a; border-color: #e3c8ae; background: #fdf6ef; }
+.wkoold { color: #a4562a; }
+.wkboards { display: flex; flex-direction: column; gap: 6px; margin-top: 10px; }
+.wkbd { border: 1px solid var(--line); border-radius: 8px; padding: 5px 7px; background: #fff; }
+.wkbh { font-size: 11px; font-weight: 700; display: flex; gap: 6px; align-items: center; }
+.wkps { display: flex; flex-wrap: wrap; gap: 3px; margin-top: 4px; }
+.wkpu { font-size: 10px; border: 1px solid var(--line); border-radius: 5px; padding: 1px 5px; background: #faf9f7; }
+.wkpu.warn { border-color: #e3c8ae; background: #fdf6ef; color: #a4562a; }
+.wkpu.more { border-style: dashed; color: var(--mut); }
+/* Documents de atelier · وثائق الورشة */
+.printdoc { display: none; }
+.dochead { display: flex; justify-content: space-between; gap: 8mm; border-bottom: 0.5mm solid var(--ink); padding-bottom: 1.5mm; margin-bottom: 2.5mm; align-items: flex-end; }
+.dochead h4 { margin: 0; font-size: 14pt; }
+.docsub { margin: 0 0 2mm; font-size: 12pt; }
+.docmeta { font-size: 9pt; color: #444; }
+.wkdoc table { width: 100%; border-collapse: collapse; font-size: 9.5pt; }
+.wkdoc th, .wkdoc td { border: 0.25mm solid #999; padding: 1.1mm 1.6mm; text-align: start; }
+.wkdoc th { background: #f0eee9; }
+.wkdoc .n { text-align: end; }
+.wkdoc tfoot td { font-weight: 700; }
+.wkdoc .bs { border: 0.25mm solid #999; border-radius: 1.5mm; padding: 1.5mm 2mm; margin-bottom: 2mm; break-inside: avoid; }
+.wkdoc .bsh { font-weight: 700; font-size: 10pt; }
+/* Two real columns, not CSS multicol: on an RTL page multicol hands the second column a negative
+   offset and the piece list runs off the left edge of the paper. */
+.wkdoc .bpl { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 5mm; font-size: 8.5pt; margin-top: 1mm; }
+.wkdoc .bpi { min-width: 0; }
+.wkdoc .foot { font-size: 8.5pt; color: #444; margin-top: 2mm; }
+.labelsdoc { font-family: system-ui, sans-serif; }
+.labelpage { display: grid; grid-template-columns: repeat(3, 62mm); grid-auto-rows: 40mm; gap: 2mm; }
+.label { border: 0.25mm dashed #9a9a9a; border-radius: 1.5mm; padding: 1.5mm; display: flex; gap: 1.5mm; overflow: hidden; }
+.label .lq { flex: 0 0 22mm; line-height: 0; }
+.label .lq svg { width: 22mm; height: 22mm; display: block; }
+.label .lt { min-width: 0; display: flex; flex-direction: column; gap: 0.4mm; font-size: 8pt; }
+.label .lref { font-weight: 700; font-size: 8.5pt; display: flex; justify-content: space-between; gap: 1mm; }
+.label .lnum { font-weight: 400; color: #555; }
+.label .lname { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.label .ldim { font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 7.5pt; white-space: nowrap; }
+/* The catalogue code is what the edge bander is set for; breaking "MEL-15-BLC" in two reads as two boards. */
+.label .lcode { font-size: 7.5pt; font-weight: 700; color: #333; white-space: nowrap; }
+.label .lsheet { margin-top: auto; font-size: 7.5pt; color: #333; border-top: 0.2mm solid #ddd; padding-top: 0.6mm; }
