@@ -109,6 +109,13 @@ ul.rows li.sel { border-color: var(--red); background: #fff5f6; }
 .toolbar { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 10px; }
 .toggles { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 10px; }
 .toggles label { display: flex; gap: 5px; align-items: center; font-size: 12px; cursor: pointer; }
+/* The render gets a dark mat: a white frame around a lit scene makes the shadows in the picture
+   look blown out, and the atelier judges the doors by exactly those shadows. */
+.rdwrap { margin-top: 10px; padding: 8px; border-radius: 12px; background: #121216; display: flex; justify-content: center; }
+.rdwrap canvas { display: block; width: 100%; max-width: 760px; height: auto; border-radius: 7px; }
+/* An unstarted render is an empty mat, not a black rectangle: a black box reads as a broken picture. */
+.rdwrap canvas.off { display: none; }
+.rdhint { color: #8d8d97; font-size: 12px; padding: 34px 10px; text-align: center; }
 .sheet { background: #fff; border: 1px solid var(--line); border-radius: 12px; padding: 14px; }
 .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
 .grid3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; }

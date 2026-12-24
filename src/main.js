@@ -23,6 +23,7 @@ import { qrSvg } from './core/qr.js';
 import { weekPlan, weekCsv, weekSheets } from './core/week.js';
 import { labelRows, labelsCsv, labelSheetHtml, labelPages, LABELS_PER_PAGE } from './core/labels.js';
 import { pngFromSvg, prepareSvg, saveBlob } from './core/png.js';
+import { createRender3d, RENDER_SIZES } from './core/render3d.js';
 import { A4, measureOffcut } from './core/photo.js';
 
 let currentId = null;
@@ -46,6 +47,11 @@ let weekIds = null;
 let weekOut = null;
 let kit = readKit();
 let clients = readClients();
+
+/* The renderer belongs to the machine, not to the wardrobe: the shop picks a framing once and keeps
+ * it across projects. `rd3` holds the pixel accumulator, which survives the innerHTML rebuilds. */
+let rd = { size: 'preview', lamp: 'studio', strip: true, az: 25, el: 11 };
+let rd3 = null;
 
 const TYPE_LABEL = {
   shelf: ['رفّ', 'Plateau'],
@@ -133,6 +139,11 @@ function readSettings() {
     if (Number.isFinite(Number(raw.margin))) margin = Math.max(0, Math.min(200, Math.round(Number(raw.margin))));
     if (typeof raw.dense === 'boolean') dense = raw.dense;
     if (raw.paper === 'a3' || raw.paper === 'a4') paper = raw.paper;
+    if (raw.rd && typeof raw.rd === 'object') {
+      rd = { ...rd, ...raw.rd, az: Number(raw.rd.az), el: Number(raw.rd.el) };
+      if (!Number.isFinite(rd.az)) rd.az = 25;
+      if (!Number.isFinite(rd.el)) rd.el = 11;
+    }
     document.documentElement.dir = lang === 'ar' ? 'rtl' : 'ltr';
   } catch (e) {
     void e;
@@ -140,7 +151,7 @@ function readSettings() {
 }
 function writeSettings() {
   try {
-    localStorage.setItem(SETTINGS_KEY, JSON.stringify({ lang, margin, dense, paper }));
+    localStorage.setItem(SETTINGS_KEY, JSON.stringify({ lang, margin, dense, paper, rd }));
   } catch (e) {
     void e;
   }
@@ -253,6 +264,7 @@ function render() {
     hit.setAttribute('stroke-width', '0.55');
     hit.setAttribute('stroke-dasharray', '2 1.4');
   }
+  if (tab === 'editor') attachRender();
 }
 
 function header() {
@@ -452,7 +464,88 @@ function editorTab() {
       <span class="chip">${lang === 'ar' ? 'انقر على أي فراغ فالمحرّر لتعديله' : 'Cliquez un compartiment pour le modifier'}</span>
     </div>
   </div>
-  ${selectedCard()}`;
+  ${selectedCard()}
+  ${renderCard()}`;
+}
+
+/* What the tracer is allowed to see: the same numbers the cut list bills, nothing invented for the
+ * picture. Anything that moves a board or a door makes the finished frame stale. */
+function rdSig() {
+  const g = state.global;
+  return [g.L, g.H, g.P, g.panel, g.back, g.plinth, g.doorType, g.hingeType, JSON.stringify(g.mat),
+    state.modules.map((m) => `${m.w}/${m.open}/${m.doors}/${JSON.stringify(m.mat || {})}/${m.rows.map((r) => `${r.type}:${r.h}:${r.qty || 1}:${r.depth || ''}`).join(',')}`).join(';')].join('|');
+}
+
+function renderCard() {
+  const AR = lang === 'ar';
+  const size = RENDER_SIZES[rd.size] || RENDER_SIZES.preview;
+  const done = rd3 && rd3.sample >= size.spp;
+  const stale = rd3 && rd3.sig && rd3.sig !== rdSig();
+  const pct = rd3 ? Math.round(rd3.progress() * 100) : 0;
+  return `<div class="card" style="margin-top:12px">
+    <h3>${AR ? 'تصيير واقعي — تتبع مسار الضوء' : 'Rendu réaliste — tracé de lumière'}</h3>
+    <div class="mut">${AR ? 'يعمل محلياً دون إنترنت · نفس التصميم دون أي تعديل' : 'Local, hors ligne · le même plan, sans aucune modification'}</div>
+    <div class="row" style="margin-top:10px">
+      <span class="seg">${Object.keys(RENDER_SIZES).map((k) => `<button class="mini ${rd.size === k ? 'on' : ''}" data-act="rd-size" data-v="${k}">${AR ? RENDER_SIZES[k].ar : RENDER_SIZES[k].fr}</button>`).join('')}</span>
+      <label class="f">${AR ? 'الإضاءة' : 'Lumière'}<select data-act="rd-lamp">
+        ${[['studio', 'أتيليه · Studio'], ['day', 'نهار · Jour'], ['night', 'ليلي · Nuit']]
+          .map(([k, lab]) => `<option value="${k}" ${rd.lamp === k ? 'selected' : ''}>${AR ? lab.split(' · ')[0] : lab.split(' · ')[1]}</option>`).join('')}
+      </select></label>
+      <label class="f"><input type="checkbox" data-act="rd-strip" ${rd.strip ? 'checked' : ''}>${AR ? 'إضاءة داخلية' : 'Bandeaux LED'}</label>
+    </div>
+    <div class="row">
+      <label class="f">${AR ? 'الزاوية' : 'Azimut'}<input type="range" min="-52" max="52" step="1" value="${rd.az}" data-act="rd-az"></label>
+      <label class="f">${AR ? 'العلوّ' : 'Hauteur'}<input type="range" min="3" max="40" step="1" value="${rd.el}" data-act="rd-el"></label>
+      <span class="chip">${AR ? `${size.w}×${size.h} · ${size.spp} عيّنات/بكسل` : `${size.w}×${size.h} · ${size.spp} éch./px`}</span>
+    </div>
+    <div class="row" style="margin-top:4px">
+      <button class="btn red" data-act="rd-run">${AR ? 'تصيير' : 'Lancer'}</button>
+      <button class="btn" data-act="rd-stop" ${rd3 && rd3.running ? '' : 'disabled'}>${AR ? 'إيقاف' : 'Arrêter'}</button>
+      <button class="btn" data-act="rd-png" ${rd3 && rd3.sample ? '' : 'disabled'}>PNG ↓</button>
+      <span class="chip" id="rdStat">${rdStatText(pct, done, stale)}</span>
+    </div>
+    <div class="rdwrap"><canvas id="rdCanvas" ${rd3 ? '' : 'class="off"'}></canvas>${rd3 ? '' : `<div class="rdhint">${AR ? 'مافيه صورة بعد — اختار المقاس واضغط «تصيير»' : 'Aucune image — choisissez la taille, puis Lancez'}</div>`}</div>
+  </div>`;
+}
+
+function rdStatText(pct, done, stale) {
+  const AR = lang === 'ar';
+  if (!rd3) return AR ? 'ما تصيّر بعد — اضغط «تصيير»' : 'Aucun rendu — lancez le calcul';
+  if (stale) return AR ? 'التصميم تبدّل — أعد التصيير' : 'Plan modifié — relancez le rendu';
+  if (done) return AR ? `كمّل · ${pct}%` : `Terminé · ${pct}%`;
+  if (rd3.running) return AR ? `تصيير… ${pct}%` : `Calcul… ${pct}%`;
+  return AR ? `موقوف · ${pct}%` : `Arrêté · ${pct}%`;
+}
+
+// render() rebuilds the whole pane, so the canvas node is always a fresh one: hand it back to the
+// driver and repaint the accumulator it already holds.
+function attachRender() {
+  const canvas = document.getElementById('rdCanvas');
+  if (!canvas) return;
+  if (rd3 && rd3.accum) {
+    rd3.attach(canvas);
+    rd3.paint();
+  }
+  const bar = document.getElementById('rdStat');
+  if (bar && rd3 && rd3.running) rd3.onProgress = rdProgress;
+}
+
+function rdProgress(frac) {
+  const el = document.getElementById('rdStat');
+  if (el) el.textContent = lang === 'ar' ? `تصيير… ${Math.round(frac * 100)}%` : `Calcul… ${Math.round(frac * 100)}%`;
+}
+
+function rdRun() {
+  const size = RENDER_SIZES[rd.size] || RENDER_SIZES.preview;
+  if (!rd3) {
+    rd3 = createRender3d({ seed: 7, onProgress: rdProgress, onDone: () => { const b = document.querySelector('[data-act="rd-stop"]'); if (b) b.disabled = true; render(); } });
+  }
+  rd3.stop();
+  rd3.build(state, { ...state.view, doors: true, contents: state.view.contents !== false, lamp: rd.lamp, strip: rd.strip }, { az: rd.az, el: rd.el }, rd.size);
+  rd3.sig = rdSig();
+  rd3.attach(document.getElementById('rdCanvas'));
+  rd3.run();
+  render();
 }
 
 function selectedCard() {
@@ -1265,6 +1358,12 @@ document.getElementById('app').addEventListener('click', async (e) => {
   else if (act === 'print-devis') printDevis();
   else if (act === 'paper') { paper = v === 'a3' ? 'a3' : 'a4'; writeSettings(); render(); }
   else if (act === 'png-axo') await exportAxoPng();
+  else if (act === 'rd-run') rdRun();
+  else if (act === 'rd-stop') { if (rd3) rd3.stop(); render(); }
+  else if (act === 'rd-size') { rd.size = v; writeSettings(); render(); }
+  else if (act === 'rd-png') {
+    if (rd3) rd3.download(`dawaleeb-${slug(state.meta.ref || state.meta.name, 'rendu')}.png`);
+  }
   else if (act === 'week-toggle') {
     const cur = weekPicked().map((r) => r.id);
     weekIds = cur.includes(v) ? cur.filter((x) => x !== v) : [...cur, v];
@@ -1452,6 +1551,13 @@ document.getElementById('app').addEventListener('input', (e) => {
       const chip = el.parentElement.querySelector('.chip');
       if (chip) chip.textContent = `${el.value}°`;
       paintCanvas();
+      // the swing is part of the picture, and this path skips a full rebuild, so the render chip has
+      // to be retold here or a dragged door leaves a photo of a wardrobe that no longer exists
+      const rs = document.getElementById('rdStat');
+      if (rs && rd3) {
+        const sz = RENDER_SIZES[rd.size] || RENDER_SIZES.preview;
+        rs.textContent = rdStatText(Math.round(rd3.progress() * 100), rd3.sample >= sz.spp, rd3.sig !== rdSig());
+      }
       persist();
       return;
     }
@@ -1472,6 +1578,13 @@ document.getElementById('app').addEventListener('input', (e) => {
     render();
   } else if (el.dataset.act === 'photo-dim') {
     photo[el.dataset.k] = Number(el.value) || 0;
+  } else if (el.dataset.act === 'rd-az' || el.dataset.act === 'rd-el') {
+    rd[el.dataset.act === 'rd-az' ? 'az' : 'el'] = Number(el.value) || 0;
+    // The framing is cheap to move and expensive to re-trace, so the sliders only mark the frame
+    // stale; the shop presses «تصيير» again when it likes the angle.
+    const st = document.getElementById('rdStat');
+    if (st) st.textContent = lang === 'ar' ? 'الزاوية تبدّلت — أعد التصيير' : 'Cadre modifié — relancez le rendu';
+    writeSettings();
   }
 });
 
@@ -1498,6 +1611,14 @@ document.getElementById('app').addEventListener('change', (e) => {
   } else if (el.dataset.act === 'sheet-preset') {
     const preset = SHEET_PRESETS[Number(el.value)];
     if (preset) set(`matSheets.${el.dataset.v}`, { W: preset.W, H: preset.H });
+  } else if (el.dataset.act === 'rd-lamp') {
+    rd.lamp = el.value;
+    writeSettings();
+    render();
+  } else if (el.dataset.act === 'rd-strip') {
+    rd.strip = el.checked;
+    writeSettings();
+    render();
   } else if (el.dataset.act === 'kit-set') {
     kit = writeKit({ ...kit, [el.dataset.v]: Number(el.value) || 0 });
     render();

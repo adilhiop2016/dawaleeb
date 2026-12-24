@@ -10,7 +10,7 @@ Concepteur paramétrique d'armoires : modèle 3D, planche technique, débit, opt
 ```bash
 npm install
 npm run dev      # http://127.0.0.1:5178/
-npm test         # 168 tests du moteur
+npm test         # 188 tests du moteur
 npm run e2e      # 14 contrôles dans un vrai Chrome sur dist/ (voir CI, job `e2e`)
 npm run build    # dist/ (site) + dist-offline/index.html (fichier unique)
 npm run preview
@@ -32,7 +32,7 @@ impression PDF fonctionnent sans serveur ni internet ; les projets restent dans 
 
 ### CI · ce que vérifie GitHub
 
-Le workflow `ci` a trois jobs : **`test`** (les 168 tests du moteur sous `node --test`),
+Le workflow `ci` a trois jobs : **`test`** (les 188 tests du moteur sous `node --test`),
 **`e2e`** (le smoke `.e2e/smoke.mjs` : `dist/` est servi par `.e2e/serve.mjs`, un vrai Chrome
 headless ouvre la page, change une cote, enregistre un devis, imprime les quatre documents,
 exporte le PNG et le CSV, puis passe en 430 × 932) et **`pages`** (déploiement). Le job `e2e`
@@ -49,6 +49,9 @@ bloquer le site.
 | `src/core/geometry.js` | normalisation, implantation, **nomenclature/débit**, `drawerBox()`, ferrures, cinématique des portes, **`cm()` : seul passage mm → cm** |
 | `src/core/props.js` | placement déterministe du linge (penderie, piles, paniers, réserves, chaussures) |
 | `src/core/views.js` | isométrique, vue de face, coupe A-A, plan (SVG) + rendu procédural |
+| `src/core/scene.js` | **scène du tracer** : chaque pièce du layout devient un OBB yawé (épaisseur réelle du matériau, porte ouverte = vantail pivoté), + stage (sol/mur), `LAMPS` et la rig lumière visée |
+| `src/core/trace.js` | **path tracer maison** : BVH sur tableaux plats, aires lumineuses rectangulaires, rebonds diffus cosinus, tonemap filmique, `sampleBand` / `paintAccum` |
+| `src/core/render3d.js` | **pilote progressif** : un échantillon par bande, `MessageChannel` (pas `setTimeout`), PNG exporté du canvas, `renderStill()` pour l'impression |
 | `src/core/rules.js` | moteur d'avis (tiroir > 90 cm, plateau > 80 cm, porte > 240 cm, profondeur de tiroir, **pièces contre le fil / hors-format du plateau retenu**) |
 | `src/core/nest.js` | placement guillotine **par matériau** (format du plateau venant du projet), **sens du fil**, **12 stratégies tri×insertion**, **stock de chutes**, remplissage et perte |
 | `src/core/cnc.js` | perçages 32 mm et fraisages ⌀35, export XML + points |
@@ -81,6 +84,42 @@ boutons ouvrir / fermer / تحريك) sont **purement cosmétiques** : la nomenc
 ne bougent pas, comme le vérifie le test `opening doors and toggling contents never moves the cut list`.
 Le tirage est déterministe (graine `seed|module|rangée`), donc la même maquette donne le même dessin ;
 le bouton 🎲 mélange.
+
+## التصيير الواقعي · Rendu tracé de lumière
+
+Carte **« تصيير واقعي — تتبع مسار الضوء »** en bas de l'onglet المحرّر. Elle est **purement additive** :
+le dessin SVG, la nomenclature, le débit et le devis ne lisent rien de ce code, et un test vérifie
+qu'un `build()` + `run()` ne modifie **ni le projet ni la cut list**. Le tracer part du **même**
+`buildLayout()` / `doorLeaves()` / `propsFor()` que la planche — une porte à 45° dans le dessin est un
+vantail à 45° dans l'image, avec son épaisseur réelle (`board(mat).t`).
+
+- **Trois tailles** (`RENDER_SIZES`) : **مسودة** 420 × 280 · 8 éch./px, **معاينة** 640 × 430 · 20,
+  **صورة نهائية** 960 × 640 · 48. Le noyau coûte ~7 µs par pixel-échantillon : la مسودة sort en
+  quelques secondes, la معاينة ≈ 50 s, l'image finale ≈ 4–5 min **en tâche de fond**, l'onglet restant
+  cliquable. Rebonds : 2 en مسودة, 3 ailleurs (`prepare()`).
+- **La pompe n'est pas un timer.** Chrome réduit `setTimeout` à ~1 appel/s dès que l'onglet passe en
+  arrière-plan : une مسودة y mettait **142 s**. Un `MessageChannel` n'est pas clampé → **6,5 s**, avec
+  une tranche de 16 ms quand la page est visible et 140 ms quand elle est cachée.
+- **Lumière** : trois ambiances `LAMPS` — **أتيليه · Studio**, **نهار · Jour**, **ليلي · Nuit** — plus la
+  case **إضاءة داخلية** (bandeaux LED des colonnes ouvertes, balisées `'strip'`, émissives seulement
+  quand le vantail est ouvert). Chaque rect est **visé** sur la caisse par `aim()`, et sa puissance est
+  normalisée par la distance et l'aire pour que `power` lise l'irradiance reçue sur les faces avant ;
+  le softbox est placé **au-dessus** du meuble (à hauteur d'œil il frôle les faces et laisse le dessus
+  noir) et un panneau de plafond (`'wash'`) pose la flaque derrière l'armoire qui dit « il y a une pièce ».
+- **Caméra** : azimut −52…52°, élévation 3…40°, cadrage automatique sur la caisse, ratio suivi par la
+  taille choisie. L'export **PNG ↓** vient du canvas (`toDataURL`), pas du SVG.
+- **Péremption** : `rdSig()` hache les cotes globales et, par module, `w/open/doors/mat/rows`. Dès que le
+  hash bouge la pastille dit **« التصميم تبدّل — أعد التصيير »**. Le curseur d'ouverture de porte passe
+  par un chemin rapide qui ne re-rend pas la page : il réécrit donc la pastille lui-même, sinon la photo
+  reste celle d'un placard qui n'existe plus.
+- **Ce qui valide le noyau** (`tests/render3d.test.js`) : un **référence indépendante** — chaque OBB
+  découpé en 12 triangles et résolu par Möller–Trumbore — confrontée à `intersect` / `occluded` sur
+  210 rayons ; un faux contexte 2D pour vérifier que les pixels arrivent bien dans `ImageData.data` ;
+  un test de **couverture des bandes** (le ratio de luminosité ligne 2 / ligne band+2 doit rester entre
+  0,7 et 1,4) qui échoue à 0,17 sur le vieux planning ; et le contrôle que chaque primitive est une
+  vraie pièce avec la bonne épaisseur.
+- **Hors ligne total** : pas d'ouvrier, pas de WASM, pas de texture externe — donc la copie portable
+  `file://` (un seul fichier HTML) image aussi bien que le site.
 
 ## Hypothèses de calcul (à ajuster par atelier)
 
@@ -385,6 +424,11 @@ la paire de **50 cm** (les six autres longueurs viennent du catalogue).
 - **A3 et PNG ne remplacent pas le PDF** : le PNG est rasterisé ×2 par le canvas du navigateur, il est
   fait pour WhatsApp, pas pour être agrandi sur papier ; l'A3 ne change que la bande dessinée (il ne
   réorganise pas les figures), et un A3 imprimé sur une A4 sortira rogné.
-- Le rendu « واقعي » reste de la SVG procédurale (pas de three.js, pas de textures externes) :
-  le veinage est un bruit fractif apparié par face, pas une photographie de panneau.
+- Le rendu « واقعي » de la **planche** reste de la SVG procédurale (pas de three.js, pas de textures
+  externes) : le veinage est un bruit fractif apparié par face, pas une photographie de panneau.
+  La carte التصيير واقعي est un autre chemin (tracé de lumière sur canvas) et ne remplace pas la planche.
+- Le tracer tourne **sur le CPU du poste** : une صورة نهائية 960 × 640 × 48 prend quelques minutes, et
+  l'image est perdue au rechargement de l'onglet (elle n'est pas mise en cache, seule la PNG exportée reste).
+  Les matériaux sont des lois simples (bois diffus + veinage, laqué brillant, chant PVC, tissu mat) :
+  pas de réfraction, pas de miroir, pas de GI avancé — assez pour juger une porte, pas pour un rendu marketing.
 - Le linge est cosmétique : il ne réduit pas le volume utile ni ne change le devis.
