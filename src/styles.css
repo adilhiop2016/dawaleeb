@@ -213,3 +213,7 @@ input[type="range"].fill { width: 58px; }
 label.f.price { gap: 4px; }
 label.f.price span { font-size: 10px; color: var(--mut); }
 @media print { .seg, .swatches { display: none; } }
+.qrblock { margin-top: 8px; display: flex; flex-direction: column; gap: 6px; align-items: flex-start; }
+.qrbox { background: #fff; border: 1px solid var(--line); border-radius: 10px; padding: 6px; line-height: 0; }
+.qrbox svg { display: block; width: 208px; height: 208px; }
+.qrurl { width: 100%; font-size: 11px; font-family: ui-monospace, Menlo, Consolas, monospace; padding: 4px 6px; border: 1px solid var(--line); border-radius: 6px; background: #faf9f7; color: var(--mut); }

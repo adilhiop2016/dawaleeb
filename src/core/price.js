@@ -4,6 +4,19 @@ import { nest } from './nest.js';
 
 const r1 = (n) => Math.round(n * 10) / 10;
 
+// Slide price depends on the pair length. Older saved projects keep a single number;
+// a length missing from the table falls back to the nearest longer one (or the last).
+export function slidePrice(M, len) {
+  const t = M?.slide?.mad;
+  if (typeof t === 'number') return Number(t) || 0;
+  if (!t) return 0;
+  if (t[len] != null && t[len] !== '') return Number(t[len]) || 0;
+  const keys = Object.keys(t).map(Number).filter((n) => Number.isFinite(n)).sort((a, b) => a - b);
+  if (!keys.length) return 0;
+  const near = keys.find((k) => k >= len) ?? keys[keys.length - 1];
+  return Number(t[near]) || 0;
+}
+
 export function quote(p, marginPct = 25, opts = {}) {
   const { panels, stats } = cutList(p);
   const M = p.materials;
@@ -43,9 +56,10 @@ export function quote(p, marginPct = 25, opts = {}) {
   const edgeTotal = Math.round(stats.ml * M.edge.mad_ml);
   const hw = hardware(p).map((h) => {
     const m = M[h.key];
-    const unit = (h.perMl ? m?.mad_ml : m?.mad) ?? 0;
+    const sized = h.len != null;
+    const unit = sized ? slidePrice(M, h.len) : ((h.perMl ? m?.mad_ml : m?.mad) ?? 0);
     return {
-      key: h.key, ar: m?.ar ?? h.ar, fr: m?.fr ?? h.fr, qty: h.qty,
+      key: h.key, len: h.len, ar: sized ? h.ar : (m?.ar ?? h.ar), fr: sized ? h.fr : (m?.fr ?? h.fr), qty: h.qty,
       unitLabel: h.perMl ? 'ml' : 'pc',
       unit, total: Math.round(unit * h.qty),
     };

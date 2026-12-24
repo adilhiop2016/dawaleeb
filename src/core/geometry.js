@@ -328,23 +328,49 @@ export function composition(p) {
   };
 }
 
+export const SLIDE_LENGTHS = [25, 30, 35, 40, 45, 50, 55];
+// The glisse never outruns the box: the longest standard length that still fits the drawer depth.
+export function slideLengthFor(depth) {
+  const fit = SLIDE_LENGTHS.filter((l) => l <= depth);
+  return fit.length ? fit[fit.length - 1] : SLIDE_LENGTHS[0];
+}
+
+const HINGES = {
+  std: { key: 'hinge', ar: 'مفصلة 35mm + embase', fr: 'Charnière 35mm + embase' },
+  soft: { key: 'hingeSoft', ar: 'مفصلة 35mm غلق هادئ + embase', fr: 'Charnière 35mm fermeture douce + embase' },
+  wide: { key: 'hingeWide', ar: 'مفصلة زاوية 165° + embase', fr: 'Charnière 165° + embase' },
+};
+
 export function hardware(p) {
   const L = buildLayout(p);
   const { g, mods } = L;
   const doors = g.doorType === 'none' ? 0 : mods.reduce((s, m) => s + doorCount(g, m), 0);
   const hinged = g.doorType === 'hinged';
   const hinges = hinged ? mods.reduce((s, m) => s + doorCount(g, m) * doorHinges(doorLeafH(g)), 0) : 0;
-  const slides = mods.reduce((s, m) => s + m.rows.filter((r) => r.type === 'drawer').reduce((a, r) => a + (r.qty || 1), 0), 0);
+  // One glisse line per standard length actually needed: a 60 cm carcass takes 50 cm pairs,
+  // a 42 cm TV unit 30 cm pairs, and the quote bills each at its own price.
+  const byLen = new Map();
+  mods.forEach((m) =>
+    m.rows
+      .filter((r) => r.type === 'drawer')
+      .forEach((r) => {
+        const len = slideLengthFor(drawerBox(g, m, r).depth);
+        byLen.set(len, (byLen.get(len) || 0) + (r.qty || 1));
+      })
+  );
   const rails = mods.reduce((s, m) => s + m.rows.filter((r) => r.type === 'hanging').length, 0);
-  const handles = doors + slides;
+  const handles = doors + [...byLen.values()].reduce((s, v) => s + v, 0);
   const feet = g.plinth > 0 ? Math.max(4, Math.ceil(g.L / 60) * 2) : 0;
   // Two tracks span the whole carcass: the upper one carries the leaves, the lower guides them.
   const trackMl = r1((2 * g.L) / 100);
   return [
-    hinges && { key: 'hinge', ar: 'مفصلة 35mm + embase', fr: 'Charnière 35mm + embase', qty: hinges },
+    hinges && { ...(HINGES[g.hingeType] || HINGES.std), qty: hinges },
     g.doorType === 'sliding' && { key: 'slideRail', ar: 'سكة باب جرار علوية + سفلية (متر)', fr: 'Rail coulissant haut + bas (ml)', qty: trackMl, perMl: true },
     g.doorType === 'sliding' && { key: 'slideRoller', ar: 'طقم عجلات + أوقفات (لكل باب)', fr: 'Roulettes + arrêtoirs (par porte)', qty: doors },
-    slides && { key: 'slide', ar: 'سكة درج (زوج)', fr: 'Glisse (paire)', qty: slides },
+    ...SLIDE_LENGTHS.filter((len) => byLen.has(len)).map((len) => ({
+      key: 'slide', len,
+      ar: `سكة درج ${len} سم (زوج)`, fr: `Glisse ${len} cm (paire)`, qty: byLen.get(len),
+    })),
     handles && { key: 'handle', ar: 'مقبض', fr: 'Poignée', qty: handles },
     rails && { key: 'rail', ar: 'أنبوب معلّقة + مساندات', fr: 'Tube penderie + supports', qty: rails },
     feet && { key: 'foot', ar: 'رجل قابل للضبط', fr: 'Pied réglable', qty: feet },

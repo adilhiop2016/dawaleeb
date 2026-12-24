@@ -10,7 +10,7 @@ Concepteur paramétrique d'armoires : modèle 3D, planche technique, débit, opt
 ```bash
 npm install
 npm run dev      # http://127.0.0.1:5178/
-npm test         # 78 tests du moteur
+npm test         # 97 tests du moteur
 npm run build    # dist/ (site) + dist-offline/index.html (fichier unique)
 npm run preview
 ```
@@ -44,6 +44,8 @@ impression PDF fonctionnent sans serveur ni internet ; les projets restent dans 
 | `src/core/price.js` | coût matière **en feuilles débitées** (ou surface nette), **plateaux évités par le stock**, marge, prix client |
 | `src/core/storage.js` | projets multiples (localStorage), import/export JSON |
 | `src/core/share.js` | **lien de partage** : le projet compressé (gzip) voyage dans le fragment `#p=…` de l'URL — le navigateur n'envoie jamais le fragment, aucun serveur |
+| `src/core/qr.js` | **QR vectoriel sans dépendance** : encodeur octet, niveau L, versions 1–40, choix de masque par pénalité, sortie `<svg>` à un seul `<path>` |
+| `src/core/pool.js` | **bibliothèque de chutes partagée** (`dawaleeb:pool`) : lecture/écriture nettoyées, fusion `mergeStock()` des chutes de même matière et dimensions |
 
 ## Rendu · الرسم
 
@@ -88,7 +90,9 @@ le bouton 🎲 mélange.
   `doorLeaves()` / `doorLeafW()` / `doorSpan()` sont la **seule source** : la planche dessinée et la
   nomenclature facturent le même vantail (avant, un coulissant 300 sortait des panneaux de 165 cm).
 - Charnières : 2 (≤ 160 cm), 3 (≤ 240 cm), 4 (> 240 cm) · fraisage ⌀35 à **22,5 mm** du bord de porte,
-  **12 mm** du bord de caisse, à **100 mm** des extrémités.
+  **12 mm** du bord de caisse, à **100 mm** des extrémités. Le type se choisit par projet
+  (`global.hingeType`) : **standard 19**, **fermeture douce 38**, **angle 165° 48** MAD — le nombre de
+  charnières ne change pas, seule la ligne du devis suit (`hinge` / `hingeSoft` / `hingeWide`).
 - Ferrure coulissante **chiffrée** : `2 × L` de **rail au mètre** (haut + bas) + **un jeu de roulettes
   et d'arrêtoirs par vantail** ; aucune charnière n'est facturée sur un coulissant.
 - Chevilles ⌀5 : rangs tous les **32 mm**, premier à **64 mm**, à **37 mm** des bords.
@@ -96,8 +100,13 @@ le bouton 🎲 mélange.
 - Prix par défaut (MAD) : 195/m² mélaminé blanc 18 · 245 chêne · 268 noyer · 250 béton · 145 aggloméré ·
   238 sonoma · 240 terracotta · 250 bleu nuit · 340 massif · 320 laqué · 335 laqué vert sauge ·
   165/m² 15 mm · 95/m² MDF 3 mm (gris 100) · 9/ml chant PVC ·
-  19 charnière · 130 glisse · **95/ml rail coulissant · 140 roulettes+arrêtoirs par vantail** ·
-  28 poignée · 65 tube penderie · 11 pied · 70/m² main d'œuvre · marge 25 %.
+  19 charnière 35 mm · 38 fermeture douce · 48 angle 165° · **glisse par longueur** : 25→95, 30→100,
+  35→110, 40→115, 45→120, 50→130, 55→140 MAD la paire · **95/ml rail coulissant · 140 roulettes+arrêtoirs
+  par vantail** · 28 poignée · 65 tube penderie · 11 pied · 70/m² main d'œuvre · marge 25 %.
+  La longueur de glisse n'est pas saisie à la main : `slideLengthFor(drawerBox().depth)` prend la plus
+  grande longueur standard qui tient dans la caisse (caisse 50 → paire 50 ; profondeur 46 → 36 cm de
+  caisse → paire 35 ; deux banques de profondeurs différentes font **deux lignes** distinctes dans le
+  devis). Un prix de longueur manquant emprunte la longueur supérieure (`slidePrice()`).
   Chaque code du catalogue a son prix éditable (onglet **القص والثمن**), et une surcharge locale est
   mémorisée dans `matPrices` sans toucher au catalogue.
 - **La matière est facturée en feuilles achetées** : `global.buySheets` (défaut `true`) remplace la
@@ -112,6 +121,13 @@ le bouton 🎲 mélange.
   Le bouton **Réserver les chutes du débit** remplace le stock par les rectangles libres ≥ 25 cm du
   plan affiché (dédupliqués et comptés) ; `♻ X m² · N plateaux évités · −Y MAD` vient du même plan,
   calculé en rejouant le débit **sans** stock. Le chant PVC reste facturé sur la pièce reprise.
+- **La bibliothèque de chutes est celle de l'atelier, pas du projet** : `state.stock` est recopié à
+  chaque rendu dans `localStorage['dawaleeb:pool']` (clé séparée). Nouveau projet, modèle type,
+  réinitialisation ou ouverture d'un projet enregistré rechargent la bibliothèque ; un projet importé
+  (JSON ou lien de partage) **fusionne** ses propres chutes dedans (`mergeStock()` : même matière et
+  mêmes dimensions s'additionnent, quantité plafonnée à 99). Un « Vider le stock » vide vraiment la
+  bibliothèque ; l'undo/redo restaure aussi l'état du stock. Au premier lancement d'une version
+  antérieure, le stock du projet en cours amorce la bibliothèque.
 
 ## Sorties
 
@@ -127,6 +143,12 @@ le bouton 🎲 mélange.
   d'accueil ne sont pas touchés et le projet reçu s'enregistre avec « حفظ ». Un lien corrompu est
   refusé avec un message, sans écraser la maquette en cours. En `file://` (copie portable) le bouton
   est masqué : un lien vers un chemin local n'aurait de sens que sur cette machine.
+- **QR du lien** — sous le bouton, le même lien est dessiné en **QR vectoriel** (encodeur maison
+  `qr.js`, niveau L, version choisie selon la longueur ; ~1 510 caractères pour l'armoire 3 portes →
+  version 28) avec le lien en clair dans un champ lecture seule : le téléphone photographie l'écran
+  du poste, sans réseau ni application. Au-delà de **2 953 octets** le QR n'existe pas (capacité
+  maximale du niveau L) : l'application l'écrit et laisse le lien à copier. Le QR disparaît dès
+  que le projet est modifié (il ne représenterait plus l'état affiché).
 - **Devis client** — fiche imprimable isolée à l’atelier : en-tête (nom, téléphone, ville), n° et date, validité, TVA %, acompte %, reste dû, conditions et deux cadres de signature.
 - `Imprimer / PDF` — planche A4 **paysage** vectorielle : élévation avec portes, élévation sans portes,
   coupe A-A, plan, perspective, avis, **nomenclature par panneau** et cartouche. Chaque figure est
@@ -152,7 +174,9 @@ Armoire 2 / 3 / 4 portes, coulissant 300, angle 260, armoire enfant 160, cuisine
 Les projets enregistrés par une version antérieure sont complétés automatiquement au chargement
 (`hydrate()`) : un ancien `panel: 15` devient le panneau 15 mm du catalogue, `shade` devient le niveau
 de rendu, les colonnes reçoivent `open`, `hingeSide`, `mat` et le `fill` du linge par défaut, et les
-rangs reçoivent `bottom: 'back'` — un `depth` absurde (< 10 cm) est jeté plutôt que cru.
+rangs reçoivent `bottom: 'back'` — un `depth` absurde (< 10 cm) est jeté plutôt que cru. Un projet
+sans `hingeType` reçoit la charnière standard, et un ancien prix de glisse unique devient le prix de
+la paire de **50 cm** (les six autres longueurs viennent du catalogue).
 
 ## Limites connues
 
@@ -160,12 +184,17 @@ rangs reçoivent `bottom: 'back'` — un `depth` absurde (< 10 cm) est jeté plu
   côté / largeur × 3 insertions : best-area-fit / best-short-side-fit / bottom-left), compare les plans
   feuille achetée puis surface utilisée, et garde le moins de feuilles ; il reste **sans
   preuve d'optimalité** et ne coupe pas en batch (une pièce = un passage de scie).
-- Le stock de chutes vit **dans le projet** (localStorage et le JSON exporté) : ce n'est pas une
-  bibliothèque d'atelier partagée entre les machines, et une chute n'est pas géolocalisée ni datée.
+- La bibliothèque de chutes est partagée entre **tous les projets de ce navigateur / de cet appareil**
+  (`localStorage['dawaleeb:pool']`) : elle ne suit pas un autre poste, sauf via le JSON ou le lien de
+  partage qui fusionne ses chutes. Une chute n'est pas géolocalisée ni datée.
 - Le kit coulissant est facturé **au forfait** (rail au ml + roulettes par vantail) : joints,
-  brosses, grillottes et serrures ne sont pas chiffrés. La glisse est facturée **à la paire**, sans
-  longueur : `drawerBox()` donne la profondeur à acheter (50 cm par défaut sur une caisse de 60),
-  mais le catalogue ne contient pas encore les variantes 35 / 40 / 45 / 55 cm.
+  brosses, grillottes et serrures ne sont pas chiffrés. Les glisses suivent 7 longueurs standard
+  (25 à 55 cm, `SLIDE_LENGTHS`) : une caisse plus profonde que 55 cm est facturée la paire de 55 cm.
+  Trois types de charnières seulement (standard, fermeture douce, angle 165°) — pas de 110°/155° ni
+  de charnière à amortissement réglable.
+- Le QR est de niveau **L** (correction ~7 %) et en mode octet : un projet très lourd (beaucoup de
+  colonnes, textes longs) peut dépasser 2 953 octets de lien et n'aura pas de QR (le lien reste
+  copiable). Le lecteur du téléphone doit avoir l'écran assez net pour ce symbole dense.
 - Le rendu « واقعي » reste de la SVG procédurale (pas de three.js, pas de textures externes) :
   le veinage est un bruit fractif apparié par face, pas une photographie de panneau.
 - Le linge est cosmétique : il ne réduit pas le volume utile ni ne change le devis.

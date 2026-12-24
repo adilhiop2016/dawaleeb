@@ -8,7 +8,13 @@ export const DEFAULT_MATERIALS = {
   panel3: { ar: 'MDF ظهر 3mm', fr: 'MDF fond 3mm', mad_m2: 95 },
   edge: { ar: 'حافة PVC 2mm', fr: 'Chant PVC 2mm', mad_ml: 9 },
   hinge: { ar: 'مفصلة 35mm', fr: 'Charnière 35mm', mad: 19 },
-  slide: { ar: 'سكة درج (زوج)', fr: 'Glisse (paire)', mad: 130 },
+  hingeSoft: { ar: 'مفصلة 35mm غلق هادئ', fr: 'Charnière 35mm fermeture douce', mad: 38 },
+  hingeWide: { ar: 'مفصلة زاوية 165°', fr: 'Charnière 165°', mad: 48 },
+  // The glisse is bought by its length: the pair that closes a 50 cm box is not the 35 cm one.
+  slide: {
+    ar: 'سكة درج (زوج)', fr: 'Glisse (paire)',
+    mad: { 25: 95, 30: 100, 35: 110, 40: 115, 45: 120, 50: 130, 55: 140 },
+  },
   slideRail: { ar: 'سكة باب جرار علوية + سفلية (متر)', fr: 'Rail coulissant haut + bas (ml)', mad_ml: 95 },
   slideRoller: { ar: 'طقم عجلات + أوقفات (لكل باب)', fr: 'Roulettes + arrêtoirs (par porte)', mad: 140 },
   handle: { ar: 'مقبض', fr: 'Poignée', mad: 28 },
@@ -48,14 +54,21 @@ export function hydrate(p) {
     mat.door = mat.body;
     if (stored.back) mat.back = boardForThickness(stored.back, mat.back);
   }
+  const global = { ...d.global, ...stored, mat, panel: board(mat.body).t, back: board(mat.back).t };
+  if (!['std', 'soft', 'wide'].includes(global.hingeType)) global.hingeType = 'std';
+  const drawn = p.materials || {};
+  const mats = Object.fromEntries(Object.keys(d.materials).map((k) => [k, { ...d.materials[k], ...drawn[k] }]));
+  // Projects saved before glisses were priced by length carry one number: it was the 50 cm pair.
+  if (typeof mats.slide.mad === 'number') mats.slide.mad = { ...d.materials.slide.mad, 50: mats.slide.mad };
+  else mats.slide.mad = { ...d.materials.slide.mad, ...(mats.slide.mad || {}) };
   return {
     ...p,
     meta: { ...d.meta, ...(p.meta || {}) },
-    global: { ...d.global, ...stored, mat, panel: board(mat.body).t, back: board(mat.back).t },
+    global,
     view,
     matPrices: { ...d.matPrices, ...(p.matPrices || {}) },
     stock: cleanStock(p.stock),
-    materials: Object.fromEntries(Object.keys(d.materials).map((k) => [k, { ...d.materials[k], ...(p.materials || {})[k] }])),
+    materials: mats,
     modules: p.modules.map((m) => ({
       ...m,
       open: Number.isFinite(m.open) ? Math.min(125, Math.max(0, m.open)) : 0,
@@ -80,7 +93,7 @@ export function defaultProject() {
       name: 'دولاب غرفة النوم', client: '', ref: '', date: new Date().toISOString().slice(0, 10),
       shop: '', phone: '', city: '', tva: 0, acompte: 30, validity: 15, notes: '',
     },
-    global: { L: 240, H: 240, P: 60, panel: 18, back: 3, plinth: 10, doorType: 'hinged', buySheets: true, mat: { ...DEFAULT_MAT } },
+    global: { L: 240, H: 240, P: 60, panel: 18, back: 3, plinth: 10, doorType: 'hinged', hingeType: 'std', buySheets: true, mat: { ...DEFAULT_MAT } },
     modules: [
       {
         id: 'm1',

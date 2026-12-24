@@ -1,5 +1,5 @@
 import { defaultProject, clone, hydrate, cleanStock } from './core/model.js';
-import { buildLayout, cutList, doorCount, drawerBox, composition } from './core/geometry.js';
+import { buildLayout, cutList, doorCount, drawerBox, composition, SLIDE_LENGTHS } from './core/geometry.js';
 import { advisories } from './core/rules.js';
 import { nest, nestSummary, harvestOffcuts, stockArea } from './core/nest.js';
 import { quote, invoice } from './core/price.js';
@@ -13,6 +13,8 @@ import {
 } from './core/storage.js';
 import { cncModel, toXml, toPointsCsv } from './core/cnc.js';
 import { packProject, unpackProject } from './core/share.js';
+import { POOL_KEY, readPool, writePool, mergeStock } from './core/pool.js';
+import { qrSvg } from './core/qr.js';
 
 let currentId = null;
 
@@ -24,6 +26,7 @@ let margin = 25;
 let dense = true;
 let note = '';
 let noteTimer = null;
+let shareQr = null;
 
 const TYPE_LABEL = {
   shelf: ['رفّ', 'Plateau'],
@@ -84,13 +87,24 @@ function restore() {
 }
 function persist() {
   localStorage.setItem(KEY, JSON.stringify(state));
+  writePool(state.stock);
 }
+// The offcut pool is the shop's, not the project's: switching or starting a project
+// brings the pool along; an imported project adds its own offcuts to it.
+function usePool(extra = null) {
+  state.stock = writePool(extra ? mergeStock(readPool(), extra) : readPool());
+}
+try {
+  if (localStorage.getItem(POOL_KEY) == null) state.stock = writePool(state.stock);
+  else state.stock = readPool();
+} catch (e) { void e; }
 
 let past = [];
 let future = [];
 let mark = { key: null, at: 0 };
 
 function snapshot(key = '') {
+  shareQr = null;
   const now = Date.now();
   if (key && mark.key === key && now - mark.at < 800 && past.length) {
     mark.at = now;
@@ -114,6 +128,7 @@ function flash(text, ms = 7000) {
 
 function undo() {
   if (!past.length) return;
+  shareQr = null;
   future.unshift(JSON.stringify(state));
   state = JSON.parse(past.pop());
   mark = { key: null, at: 0 };
@@ -122,6 +137,7 @@ function undo() {
 }
 function redo() {
   if (!future.length) return;
+  shareQr = null;
   past.push(JSON.stringify(state));
   state = JSON.parse(future.shift());
   mark = { key: null, at: 0 };
@@ -148,7 +164,12 @@ const L = (k) => t(k, lang);
 const bi = (ar, fr) => (lang === 'ar' ? ar : fr);
 const lbl = (type) => (lang === 'ar' ? TYPE_LABEL[type][0] : TYPE_LABEL[type][1]);
 const esc = (v) => String(v ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
-const UNIT_KEYS = { edge: 'mad_ml', hinge: 'mad', slide: 'mad', slideRail: 'mad_ml', slideRoller: 'mad', handle: 'mad', rail: 'mad', foot: 'mad', labor_m2: 'mad' };
+const UNIT_KEYS = { edge: 'mad_ml', hinge: 'mad', hingeSoft: 'mad', hingeWide: 'mad', slideRail: 'mad_ml', slideRoller: 'mad', handle: 'mad', rail: 'mad', foot: 'mad', labor_m2: 'mad' };
+const HINGE_OPTS = [
+  ['std', ['35mm عادية', '35mm standard']],
+  ['soft', ['35mm غلق هادئ', '35mm fermeture douce']],
+  ['wide', ['زاوية 165°', 'Angle 165°']],
+];
 const unitKey = (k) => UNIT_KEYS[k] || 'mad_m2';
 
 const MUTATING = new Set(['preset', 'reset', 'add-module', 'del-module', 'add-row', 'ins', 'del-row', 'up', 'down', 'flex', 'org', 'new', 'open', 'import-json', 'mat', 'quality', 'seed', 'open-all', 'close-all', 'animate', 'stock-add', 'stock-del', 'stock-clear', 'stock-harvest']);
@@ -213,7 +234,16 @@ function projectsCard() {
     ${location.protocol.startsWith('http') ? `<div class="row" style="margin-top:8px">
       <button class="btn" data-act="share-link">${AR ? 'نسخ رابط المشاركة' : 'Copier le lien de partage'}</button>
       ${note ? `<span class="chip" style="color:var(--ok)">${esc(note)}</span>` : ''}
-    </div>` : ''}
+    </div>
+    ${shareQr ? `<div class="qrblock">
+      ${shareQr.svg
+        ? `<div class="qrbox">${shareQr.svg}</div>`
+        : `<div class="chip" style="color:#a4562a">${AR
+          ? `الرابط أطول من رمز QR (الحدّ 2953 حرفًا) — انسخه والصقه في الجهاز الآخر`
+          : `Lien plus long qu’un QR (max 2953 car.) — copiez-le et collez-le sur l’autre appareil`}</div>`}
+      <input type="text" readonly dir="ltr" class="qrurl" value="${esc(shareQr.url)}" onclick="this.select()">
+      ${shareQr.svg ? `<div class="chip">${AR ? 'صوّر الرمز بهاتفك، أو الصق الرابط في الجهاز الآخر' : 'Scannez le code avec le téléphone, ou collez le lien sur l’autre appareil'}</div>` : ''}
+    </div>` : ''}` : ''}
     ${list.length ? `<ul class="rows" style="margin-top:8px">
       ${list.map((r) => `<li class="${r.id === currentId ? 'sel' : ''}">
         <button class="btn" data-act="open" data-v="${r.id}" style="text-align:start">${r.name}<div class="chip">${r.at.slice(0, 10)}</div></button>
@@ -242,6 +272,11 @@ function aside() {
             ${[['hinged', 'hinged'], ['sliding', 'sliding'], ['none', 'none']].map(([v, k]) => `<option value="${v}" ${g.doorType === v ? 'selected' : ''}>${L(k)}</option>`).join('')}
           </select>
         </label>
+        ${g.doorType === 'hinged' ? `<label class="f">${bi('نوع المفصلة', 'Charnières')}
+          <select data-bind="global.hingeType">
+            ${HINGE_OPTS.map(([v, lab]) => `<option value="${v}" ${g.hingeType === v ? 'selected' : ''}>${lang === 'ar' ? lab[0] : lab[1]}</option>`).join('')}
+          </select>
+        </label>` : ''}
         <span class="chip">${L('derived')}: ${g.panel} / ${g.back} mm</span>
       </div>
     </div>
@@ -622,8 +657,12 @@ function prodTab() {
       </div>
       <div class="matlbl" style="margin-top:10px">${lang === 'ar' ? 'العتاد والتجهيز' : 'Ferrures et façonnage'}</div>
       <div class="row">
-        ${[['edge', 'حافة ml'], ['hinge', 'مفصلة'], ['slide', 'سكة درج'], ['slideRail', 'سكة جرار م'], ['slideRoller', 'عجلات جرار'], ['handle', 'مقبض'], ['rail', 'أنبوب'], ['foot', 'رجل'], ['labor_m2', 'يد العمل م²']]
+        ${[['edge', 'حافة ml'], ['hinge', 'مفصلة عادية'], ['hingeSoft', 'مفصلة غلق هادئ'], ['hingeWide', 'مفصلة 165°'], ['slideRail', 'سكة جرار م'], ['slideRoller', 'عجلات جرار'], ['handle', 'مقبض'], ['rail', 'أنبوب'], ['foot', 'رجل'], ['labor_m2', 'يد العمل م²']]
           .map(([k, name]) => { const u = unitKey(k); return `<label class="f">${name}<input type="number" data-bind="materials.${k}.${u}" value="${state.materials[k][u]}"></label>`; }).join('')}
+      </div>
+      <div class="matlbl" style="margin-top:10px">${lang === 'ar' ? 'سكة الدرج حسب الطول (MAD للزوج)' : 'Glisse selon longueur (MAD la paire)'}</div>
+      <div class="row">
+        ${SLIDE_LENGTHS.map((len) => `<label class="f">${len} cm<input type="number" style="width:64px" data-bind="materials.slide.mad.${len}" value="${state.materials.slide.mad[len] ?? ''}"></label>`).join('')}
       </div>
     </div>
     ${devisCard()}
@@ -637,8 +676,8 @@ function stockCard(n) {
   return `<div class="card">
     <h3>${AR ? 'مخزون الرفوض' : 'Stock de chutes'}</h3>
     <div class="mut" style="margin-bottom:8px">${AR
-      ? 'شيّب الرفوض اللي كاينين فالورشة: كل قطعة كتتعمر قبل ما تحل لوح جديد، بنفس المادة والسمك. '
-      : 'Déclarez les chutes de l’atelier : une pièce se débite dans une chute avant d’ouvrir un plateau, à matière et épaisseur identiques. '}<strong>${AR ? 'الباقي من التصنيع' : 'Reste après découpe'}: ${st.reduce((s, r) => s + r.qty, 0)} ${AR ? 'رفضة' : 'chutes'} · ${stockArea(st)} m²</strong></div>
+      ? 'مكتبة الرفوض مشتركة بين جميع المشاريع فهاد الجهاز: شيّب الرفوض اللي كاينين فالورشة، وكل قطعة كتتعمر قبل ما يتحل لوح جديد، بنفس المادة والسمك. '
+      : 'La bibliothèque de chutes est commune à tous les projets de cet appareil : déclarez les chutes de l’atelier, une pièce se débite dans une chute avant d’ouvrir un plateau, à matière et épaisseur identiques. '}<strong>${AR ? 'الباقي من التصنيع' : 'Reste après découpe'}: ${st.reduce((s, r) => s + r.qty, 0)} ${AR ? 'رفضة' : 'chutes'} · ${stockArea(st)} m²</strong></div>
     ${st.length ? `<div class="scroll"><table>
       <thead><tr><th>${AR ? 'المادة' : 'Matière'}</th><th class="n">L</th><th class="n">l</th><th class="n">×${AR ? 'عدد' : 'Qté'}</th><th></th></tr></thead>
       <tbody>${st.map((r, i) => `<tr>
@@ -698,8 +737,8 @@ document.getElementById('app').addEventListener('click', async (e) => {
   else if (act === 'print') printPage();
   else if (act === 'print-devis') printDevis();
   else if (act === 'csv') exportCsv();
-  else if (act === 'preset') { state = PRESETS[v].build(); sel = { m: 0, r: 0 }; render(); }
-  else if (act === 'reset') { state = defaultProject(); render(); }
+  else if (act === 'preset') { state = PRESETS[v].build(); sel = { m: 0, r: 0 }; usePool(); render(); }
+  else if (act === 'reset') { state = defaultProject(); usePool(); render(); }
   else if (act === 'select') { sel = { m: i, r: j }; render(); }
   else if (act === 'ins' || act === 'add-row') { insertRow(Number.isNaN(i) ? sel.m : i, v); }
   else if (act === 'del-row') { state.modules[i].rows.splice(j, 1); render(); }
@@ -728,9 +767,9 @@ document.getElementById('app').addEventListener('click', async (e) => {
   else if (act === 'org') { state.sections = [Math.round(state.global.P / 2)]; render(); }
   else if (act === 'dense') { dense = el.checked; render(); }
   else if (act === 'save') { currentId = saveProject(currentId, state); render(); }
-  else if (act === 'new') { state = defaultProject(); currentId = null; sel = { m: 0, r: 0 }; render(); }
-  else if (act === 'open') { const d = loadProject(v); if (d) { state = hydrate(d); currentId = v; sel = { m: 0, r: 0 }; render(); } }
-  else if (act === 'dup') { currentId = duplicateProject(v); state = hydrate(loadProject(currentId)); render(); }
+  else if (act === 'new') { state = defaultProject(); currentId = null; sel = { m: 0, r: 0 }; usePool(); render(); }
+  else if (act === 'open') { const d = loadProject(v); if (d) { state = hydrate(d); currentId = v; sel = { m: 0, r: 0 }; usePool(); render(); } }
+  else if (act === 'dup') { currentId = duplicateProject(v); state = hydrate(loadProject(currentId)); usePool(); render(); }
   else if (act === 'del') {
     if (window.confirm(lang === 'ar' ? 'حذف هذا المشروع المحفوظ؟' : 'Supprimer ce projet enregistré ?')) {
       deleteProject(v);
@@ -742,16 +781,17 @@ document.getElementById('app').addEventListener('click', async (e) => {
     // The project rides in the URL fragment, which browsers never send to a server.
     const token = await packProject(state);
     const url = `${location.origin + location.pathname}#p=${token}`;
+    shareQr = { url, svg: qrSvg(url) };
     let copied = false;
     try {
       await navigator.clipboard.writeText(url);
       copied = true;
     } catch (err) { void err; }
-    if (copied) flash(bi(`الرابط منسوخ (${url.length} حرفًا) — افتحه في الجهاز الآخر`, `Lien copié (${url.length} caractères) — ouvrez-le sur l'autre appareil`));
-    else window.prompt(bi('انسخ هذا الرابط وافتحه في الجهاز الآخر', "Copiez ce lien et ouvrez-le sur l'autre appareil"), url);
+    if (copied) flash(bi(`الرابط منسوخ (${url.length} حرفًا)${shareQr.svg ? ' — أو صوّر رمز QR' : ''}`, `Lien copié (${url.length} caractères)${shareQr.svg ? ' — ou scannez le QR' : ''}`));
+    else { window.prompt(bi('انسخ هذا الرابط وافتحه في الجهاز الآخر', "Copiez ce lien et ouvrez-le sur l'autre appareil"), url); render(); }
   } else if (act === 'import-json') {
     const d = await pickJson();
-    if (d && d.modules) { state = hydrate(d); currentId = null; render(); }
+    if (d && d.modules) { const h = hydrate(d); usePool(h.stock); state = h; currentId = null; render(); }
   } else if (act === 'cnc-xml') {
     const m = cncModel(state, { dense });
     downloadText(toXml(m), `cnc-${state.meta.ref || 'armoire'}.xml`, 'application/xml');
@@ -869,6 +909,7 @@ async function adoptLink() {
     return;
   }
   state = hydrate(data);
+  usePool(state.stock);
   currentId = null;
   sel = { m: 0, r: 0 };
   past = [];
