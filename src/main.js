@@ -12,6 +12,7 @@ import {
   downloadJson, downloadText, pickJson,
 } from './core/storage.js';
 import { cncModel, toXml, toPointsCsv } from './core/cnc.js';
+import { packProject, unpackProject } from './core/share.js';
 
 let currentId = null;
 
@@ -21,6 +22,8 @@ let tab = 'editor';
 let sel = { m: 0, r: 0 };
 let margin = 25;
 let dense = true;
+let note = '';
+let noteTimer = null;
 
 const TYPE_LABEL = {
   shelf: ['رفّ', 'Plateau'],
@@ -102,6 +105,13 @@ function clampSel() {
   if (!state.modules[sel.m]) sel = { m: 0, r: 0 };
   else if (!state.modules[sel.m].rows[sel.r]) sel = { m: sel.m, r: 0 };
 }
+function flash(text, ms = 7000) {
+  note = text;
+  clearTimeout(noteTimer);
+  noteTimer = setTimeout(() => { note = ''; render(); }, ms);
+  render();
+}
+
 function undo() {
   if (!past.length) return;
   future.unshift(JSON.stringify(state));
@@ -200,6 +210,10 @@ function projectsCard() {
       <button class="btn" data-act="export-json">JSON ↓</button>
       <button class="btn" data-act="import-json">${AR ? 'استيراد' : 'Importer'}</button>
     </div>
+    ${location.protocol.startsWith('http') ? `<div class="row" style="margin-top:8px">
+      <button class="btn" data-act="share-link">${AR ? 'نسخ رابط المشاركة' : 'Copier le lien de partage'}</button>
+      ${note ? `<span class="chip" style="color:var(--ok)">${esc(note)}</span>` : ''}
+    </div>` : ''}
     ${list.length ? `<ul class="rows" style="margin-top:8px">
       ${list.map((r) => `<li class="${r.id === currentId ? 'sel' : ''}">
         <button class="btn" data-act="open" data-v="${r.id}" style="text-align:start">${r.name}<div class="chip">${r.at.slice(0, 10)}</div></button>
@@ -724,7 +738,18 @@ document.getElementById('app').addEventListener('click', async (e) => {
       render();
     }
   } else if (act === 'export-json') downloadJson(state, `${state.meta.ref || 'dawaleeb'}.json`);
-  else if (act === 'import-json') {
+  else if (act === 'share-link') {
+    // The project rides in the URL fragment, which browsers never send to a server.
+    const token = await packProject(state);
+    const url = `${location.href.split('#')[0]}#p=${token}`;
+    let copied = false;
+    try {
+      await navigator.clipboard.writeText(url);
+      copied = true;
+    } catch (err) { void err; }
+    if (copied) flash(bi(`الرابط منسوخ (${url.length} حرفًا) — افتحه في الجهاز الآخر`, `Lien copié (${url.length} caractères) — ouvrez-le sur l'autre appareil`));
+    else window.prompt(bi('انسخ هذا الرابط وافتحه في الجهاز الآخر', "Copiez ce lien et ouvrez-le sur l'autre appareil"), url);
+  } else if (act === 'import-json') {
     const d = await pickJson();
     if (d && d.modules) { state = hydrate(d); currentId = null; render(); }
   } else if (act === 'cnc-xml') {
@@ -828,6 +853,30 @@ function exportCsv() {
 }
 
 render();
+
+async function adoptLink() {
+  const m = /^#p=(.+)$/.exec(location.hash);
+  if (!m) return;
+  const data = await unpackProject(m[1]);
+  try {
+    history.replaceState(null, '', location.pathname + location.search);
+  } catch (e) {
+    void e;
+    location.hash = '';
+  }
+  if (!data) {
+    flash(bi('رابط المشاركة غير صالح', 'Lien de partage invalide'));
+    return;
+  }
+  state = hydrate(data);
+  currentId = null;
+  sel = { m: 0, r: 0 };
+  past = [];
+  future = [];
+  flash(bi('فُتح المشروع من الرابط — اضغط «حفظ» ليَبقى في مشاريعك', 'Projet ouvert depuis le lien — « Enregistrer » pour le garder'));
+}
+window.addEventListener('hashchange', adoptLink);
+adoptLink();
 
 if (import.meta.env?.PROD && location.protocol.startsWith('http') && 'serviceWorker' in navigator) {
   navigator.serviceWorker.register(new URL('sw.js', document.baseURI).href).catch(() => {});

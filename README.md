@@ -10,7 +10,7 @@ Concepteur paramétrique d'armoires : modèle 3D, planche technique, débit, opt
 ```bash
 npm install
 npm run dev      # http://127.0.0.1:5178/
-npm test         # 75 tests du moteur
+npm test         # 78 tests du moteur
 npm run build    # dist/ (site) + dist-offline/index.html (fichier unique)
 npm run preview
 ```
@@ -43,6 +43,7 @@ impression PDF fonctionnent sans serveur ni internet ; les projets restent dans 
 | `src/core/cnc.js` | perçages 32 mm et fraisages ⌀35, export XML + points |
 | `src/core/price.js` | coût matière **en feuilles débitées** (ou surface nette), **plateaux évités par le stock**, marge, prix client |
 | `src/core/storage.js` | projets multiples (localStorage), import/export JSON |
+| `src/core/share.js` | **lien de partage** : le projet compressé (gzip) voyage dans le fragment `#p=…` de l'URL — le navigateur n'envoie jamais le fragment, aucun serveur |
 
 ## Rendu · الرسم
 
@@ -118,6 +119,14 @@ le bouton 🎲 mélange.
 - `CNC XML` — pièces + chants + perçages, avec `material` / `material-name` / `thickness` par pièce.
 - `CSV points` — une ligne par perçage (repère, X, Y, outil).
 - `JSON` — sauvegarde du projet, transférable entre machines.
+- **Lien de partage** (bouton « نسخ رابط المشاركة » dans la carte المشاريع المحفوظة) — le projet
+  entier tient dans le fragment `#p=z…` de l'adresse (~1,4 kB pour une armoire 3 portes) : copié dans
+  le presse-papiers (ou affiché dans une boîte si l'accès au presse-papiers est refusé), il s'ouvre
+  tel quel sur un téléphone ou un autre poste. C'est le navigateur qui décode le fragment
+  (`DecompressionStream`), rien n'est envoyé au serveur ; les projets enregistrés sur l'appareil
+  d'accueil ne sont pas touchés et le projet reçu s'enregistre avec « حفظ ». Un lien corrompu est
+  refusé avec un message, sans écraser la maquette en cours. En `file://` (copie portable) le bouton
+  est masqué : un lien vers un chemin local n'aurait de sens que sur cette machine.
 - **Devis client** — fiche imprimable isolée à l’atelier : en-tête (nom, téléphone, ville), n° et date, validité, TVA %, acompte %, reste dû, conditions et deux cadres de signature.
 - `Imprimer / PDF` — planche A4 **paysage** vectorielle : élévation avec portes, élévation sans portes,
   coupe A-A, plan, perspective, avis, **nomenclature par panneau** et cartouche. Chaque figure est
