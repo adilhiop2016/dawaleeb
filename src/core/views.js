@@ -812,6 +812,57 @@ export function plan(p, opt = {}) {
   );
 }
 
+/* The room as a shop draws it: a top view where the walls and the carcass are dragged, not typed. The
+ * axis is the plan's (y = depth, the door face at y = 0, the fond below it) and the numbers come from
+ * the same `roomOf`, so this figure, the printed PLANTA and the traced corner can never disagree. A
+ * handle pulled through a wall simply stops: the clamp lives in `roomOf`, not here, so the project keeps
+ * what was typed and every reader sees the flat that could actually exist. */
+export function roomEditor(p) {
+  const { g } = buildLayout(p);
+  const room = roomOf(p, g);
+  if (!room) return '';
+  const w = room.wall;
+  const zf = g.P - room.D;
+  // The room is context, not the subject: at most a metre of floor in front of the carcass is drawn, or
+  // the wardrobe shrinks to a sliver in an empty box. Where the flat goes deeper the threshold is broken
+  // off, exactly as the plan breaks its wall stubs.
+  const zTop = Math.max(zf, g.P - 110);
+  const cut = zTop > zf + 0.5;
+  const xL = room.x0 - w;
+  const xR = room.x1 + w;
+  const yB = room.zBack + w;
+  const ink = '#1d1d1f';
+  const brick = '#c3c2c4';
+  const wallBand = (x, y, bw, bh, h) => `<rect x="${x.toFixed(2)}" y="${y.toFixed(2)}" width="${bw.toFixed(2)}" height="${bh.toFixed(2)}" fill="${brick}" stroke="${ink}" stroke-width="0.2"${h ? ` data-h="${h}" style="cursor:${h === 'D' ? 'ns' : 'ew'}-resize" tabindex="0"` : ''}/>`;
+  let s = `<rect x="${xL.toFixed(2)}" y="${zTop.toFixed(2)}" width="${(xR - xL).toFixed(2)}" height="${(yB - zTop).toFixed(2)}" fill="#f7f7f8" stroke="${ink}" stroke-width="0.2"/>`;
+  s += wallBand(xL, room.zBack, xR - xL, w);
+  s += wallBand(xL, zTop, w, yB - zTop);
+  s += wallBand(room.x1, zTop, w, yB - zTop, 'L');
+  // the carcass is the thing being placed, so it carries the déport
+  s += `<rect x="0" y="0" width="${g.L}" height="${g.P}" fill="#eae6e0" stroke="${ink}" stroke-width="0.3" data-h="off" style="cursor:ew-resize" tabindex="0"/>`;
+  s += `<path d="M0 0H${g.L}" stroke="${ink}" stroke-width="1.1"/>`;
+  s += `<text x="${g.L / 2}" y="${g.P / 2 + 1.4}" text-anchor="middle" ${TXT}>${fmt(g.L)} × ${fmt(g.P)}</text>`;
+  // the threshold: how far into the room the flat reaches, and the handle that pulls it
+  s += `<path d="M${xL.toFixed(2)} ${zTop.toFixed(2)}H${xR.toFixed(2)}" stroke="${ink}" stroke-width="0.3" stroke-dasharray="5 3"/>`;
+  const mx = (room.x0 + room.x1) / 2;
+  if (cut) {
+    const brk = (x) => `<path class="brk" d="M${(x - 1.8).toFixed(2)} ${(zTop + 2.6).toFixed(2)}L${(x + 1.8).toFixed(2)} ${(zTop - 2.6).toFixed(2)}" stroke="${ink}" stroke-width="0.3"/>`;
+    s += brk(xL + 16) + brk(xR - 16);
+  }
+  s += `<rect x="${(mx - 8).toFixed(2)}" y="${(zTop - 3.4).toFixed(2)}" width="16" height="6.8" rx="2" fill="#fff" stroke="#d0021b" stroke-width="0.5" data-h="D" style="cursor:ns-resize" tabindex="0"/>`;
+  s += `<path d="M${mx - 3} ${zTop + 0.6}l3 -3l3 3" fill="none" stroke="#d0021b" stroke-width="0.5"/>`;
+  if (room.off > 8) {
+    s += `<path d="M${room.x0.toFixed(2)} ${yB + 4}H0" ${DIM}/>`;
+    s += `<text x="${(room.x0 / 2).toFixed(2)}" y="${yB + 2.4}" text-anchor="middle" ${DTXT}>${fmt(room.off)}</text>`;
+  }
+  s += `<text x="${mx.toFixed(2)}" y="${(zTop - 6).toFixed(2)}" text-anchor="middle" ${DTXT}>${fmtM(room.L)} × ${fmtM(room.D)} م</text>`;
+  return svg(
+    s,
+    `${(xL - 9).toFixed(2)} ${(zTop - 12).toFixed(2)} ${(xR - xL + 18).toFixed(2)} ${(yB - zTop + 22).toFixed(2)}`,
+    '150px',
+  );
+}
+
 // What the saw actually meets, seen from the side: the garment hangs at the tube, the shoes lie along
 // the casier, the folds stack from the back panel forward. Every profile stays inside the carcass — a
 // sleeve through a side panel is a drawing lie, and the shop would cut the shelf short to fit it.

@@ -110,6 +110,49 @@ async function main() {
     ok('a cote change repaints the prancha and its scales', /280/.test(repainted.dims)
       && repainted.caps.join('|') !== before.caps.join('|'), `${repainted.dims} · ${repainted.caps[0]}`);
 
+    /* ---------- the room editor: dragging a wall is the same number the field holds ---------- */
+    await cdp.evaluate(`click(document.querySelector('[data-act="tab"][data-v="editor"]'))`);
+    await cdp.waitFor(() => !!document.querySelector('[data-bind="room.on"]'));
+    await cdp.evaluate(`(function(){ const c = document.querySelector('[data-bind="room.on"]');
+      c.checked = true; c.dispatchEvent(new Event('input', { bubbles: true })); })()`);
+    await cdp.waitFor(() => !!document.querySelector('.roomedit [data-h="off"]'));
+    const roomVal = (k) => cdp.evaluate(`Number(document.querySelector('[data-bind="room.${k}"]').value)`);
+    const off0 = await roomVal('off');
+    const l0 = await roomVal('L');
+    await cdp.evaluate(`drag(document.querySelector('.roomedit [data-h="off"]'), 70, 0)`);
+    await cdp.wait(150);
+    const off1 = await roomVal('off');
+    ok('dragging the wardrobe along the wall moves the déport', off1 > off0 + 8, `${off0} → ${off1} cm`);
+    await cdp.evaluate(`drag(document.querySelector('.roomedit [data-h="L"]'), 90, 0)`);
+    await cdp.wait(150);
+    const l1 = await roomVal('L');
+    ok('pulling the right wall widens the flat', l1 > l0 + 8, `${l0} → ${l1} cm`);
+    await cdp.evaluate(`(function(){ const el = document.querySelector('.roomedit [data-h="off"]');
+      el.focus(); el.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key: 'ArrowLeft', shiftKey: true })); })()`);
+    await cdp.wait(150);
+    ok('the keyboard moves the same handle', (await roomVal('off')) === off1 - 10, `back to ${await roomVal('off')} cm`);
+    await cdp.evaluate(`click(document.querySelector('[data-act="tab"][data-v="sheet"]'))`);
+    await cdp.waitFor(() => !!document.querySelector('.sheet .mut'));
+    const sheetRoom = await cdp.evaluate(`(function(){
+      const s = [...document.querySelectorAll('.sheet svg')].map(x => x.outerHTML).join('');
+      return { metres: /\\d,\\d\\d × \\d,\\d\\d/.test(s), cote: s.indexOf('>${off1}') > -1 };
+    })()`);
+    ok('the printed plan carries the dragged room', sheetRoom.metres && sheetRoom.cote,
+      `metres ${sheetRoom.metres} · déport ${sheetRoom.cote ? off1 : 'missing'}`);
+    await cdp.evaluate(`click(document.querySelector('[data-act="tab"][data-v="editor"]'))`);
+    await cdp.waitFor(() => !!document.querySelector('[data-bind="global.L"]'));
+    // Leave the sheet as the rest of the smoke found it: the room is an opt-in, and switching it back off
+    // is also the proof that nothing the drag wrote is sticky.
+    await cdp.evaluate(`(function(){ const c = document.querySelector('[data-bind="room.on"]');
+      c.checked = false; c.dispatchEvent(new Event('input', { bubbles: true })); })()`);
+    await cdp.wait(200);
+    await cdp.evaluate(`click(document.querySelector('[data-act="tab"][data-v="sheet"]'))`);
+    await cdp.waitFor(() => !!document.querySelector('.sheet .mut'));
+    const roomGone = await cdp.evaluate(`([...document.querySelectorAll('.sheet svg')].map(s => s.outerHTML).join('').indexOf('3,40') < 0)`);
+    ok('switching the room off gives the old sheet back', roomGone);
+    await cdp.evaluate(`click(document.querySelector('[data-act="tab"][data-v="editor"]'))`);
+    await cdp.waitFor(() => !!document.querySelector('[data-bind="global.L"]'));
+
     /* ---------- the order book ---------- */
     await cdp.evaluate(`click(document.querySelector('[data-act="save"]'))`);
     await cdp.wait(200);
@@ -356,6 +399,20 @@ function connect(wsUrl) {
           window.click = function (el) {
             if (!el) throw new Error('no element to click');
             el.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+          };
+          // A pointer gesture, not a click: the room handles answer to pointerdown on the element and
+          // to move/up on the window, which is what a dragged wall really is.
+          window.drag = function (el, dx, dy) {
+            if (!el) throw new Error('no element to drag');
+            const r = el.getBoundingClientRect();
+            const x0 = r.left + r.width / 2;
+            const y0 = r.top + r.height / 2;
+            const at = (t, tgt, x, y) => tgt.dispatchEvent(new PointerEvent(t, {
+              bubbles: true, cancelable: true, pointerId: 7, isPrimary: true, clientX: x, clientY: y,
+            }));
+            at('pointerdown', el, x0, y0);
+            for (let i = 1; i <= 5; i++) at('pointermove', window, x0 + (dx * i) / 5, y0 + (dy * i) / 5);
+            at('pointerup', window, x0 + dx, y0 + dy);
           };
           window.print = function () { window.__printed = (window.__printed || 0) + 1; };
         })()`);

@@ -334,7 +334,9 @@ function roomCard() {
   return `<div class="card">
     <h3>${bi('الغرفة (سم)', 'La pièce (cm)')}</h3>
     <label class="f"><input type="checkbox" data-bind="room.on" ${r.on ? 'checked' : ''}>${bi('أرسم الغرفة حول الدولاب', 'Dessiner la pièce autour')}</label>
-    ${r.on ? `<div class="row" style="margin-top:8px">${FIELDS
+    ${r.on ? `<div class="roomedit" style="margin-top:8px">${V.roomEditor(state)}</div>
+      <p class="mut" style="margin:2px 0 0">${bi('اسحب الدولاب أو الجدار الأيمن أو الحد الأمامي؛ الأسهم تحرّك سنتيمتراً وShift عشرة.', 'Faites glisser l’armoire, le mur droit ou le seuil ; les flèches déplacent de 1 cm, Maj de 10.')}</p>
+      <div class="row" style="margin-top:8px">${FIELDS
       .map(([k, a, f]) => `<label class="f">${bi(a, f)}<input type="number" step="1" min="1" data-bind="room.${k}" value="${r[k]}"></label>`).join('')}</div>`
       : `<p class="mut" style="margin:6px 0 0">${bi('عند التشغيل: زاوية في التصور ثلاثي الأبعاد وجدار مرسوم في البلاطة.', 'Activée : un angle dans le rendu et un mur sur le plan.')}</p>`}
   </div>`;
@@ -1636,6 +1638,75 @@ document.getElementById('app').addEventListener('input', (e) => {
     if (st) st.textContent = lang === 'ar' ? 'الزاوية تبدّلت — أعد التصيير' : 'Cadre modifié — relancez le rendu';
     writeSettings();
   }
+});
+
+/* Dragging the room. The figure and the number fields are the same three values, so a pull writes the
+ * project and repaints only the figure — a full render() would replace the element under the pointer and
+ * end the gesture on the first move. roomOf() does the clamping, so pulling a wall through the carcass
+ * just stops the drawing where a flat stops being a flat. */
+let rdrag = null;
+const roomPoint = (svgEl, ev) => {
+  const r = svgEl.getBoundingClientRect();
+  const vb = String(svgEl.getAttribute('viewBox')).split(' ').map(Number);
+  return [vb[0] + ((ev.clientX - r.left) * vb[2]) / r.width, vb[1] + ((ev.clientY - r.top) * vb[3]) / r.height];
+};
+function roomEditPaint() {
+  const host = document.querySelector('.roomedit');
+  if (!host) return;
+  host.innerHTML = V.roomEditor(state);
+  ['L', 'D', 'H', 'off', 'wall'].forEach((k) => {
+    const i = document.querySelector(`[data-bind="room.${k}"]`);
+    if (i) i.value = state.room[k];
+  });
+}
+function roomNudge(handle, d) {
+  snapshot('room-nudge');
+  state.room[handle] = Math.round(Number(state.room[handle]) + d);
+  persist();
+  roomEditPaint();
+  paintCanvas();
+}
+document.getElementById('app').addEventListener('pointerdown', (e) => {
+  const el = e.target.closest && e.target.closest('[data-h]');
+  if (!el || !el.closest('.roomedit')) return;
+  const p0 = roomPoint(el.ownerSVGElement, e);
+  rdrag = { h: el.dataset.h, x: p0[0], y: p0[1], from: { ...state.room } };
+  snapshot('room-drag');
+  e.preventDefault();
+});
+window.addEventListener('pointermove', (e) => {
+  if (!rdrag) return;
+  const svgEl = document.querySelector('.roomedit svg');
+  if (!svgEl) return;
+  const p = roomPoint(svgEl, e);
+  const r = { ...rdrag.from };
+  if (rdrag.h === 'off') r.off += p[0] - rdrag.x;
+  if (rdrag.h === 'L') r.L += p[0] - rdrag.x;
+  if (rdrag.h === 'D') r.D -= p[1] - rdrag.y;
+  ['off', 'L', 'D'].forEach((k) => { if (r[k] != null) r[k] = Math.round(r[k]); });
+  state.room = r;
+  roomEditPaint();
+});
+window.addEventListener('pointerup', () => {
+  if (!rdrag) return;
+  rdrag = null;
+  persist();
+  paintCanvas();
+});
+
+// The same handles, for a keyboard: the figure is ltr, so « right » is the physical right whatever the
+// interface language, and the threshold reads upward because the fond is drawn below the front face.
+document.addEventListener('keydown', (e) => {
+  const el = e.target.closest && e.target.closest('.roomedit [data-h]');
+  if (!el) return;
+  const step = e.shiftKey ? 10 : 1;
+  const h = el.dataset.h;
+  const d = h === 'D'
+    ? (e.key === 'ArrowUp' ? step : e.key === 'ArrowDown' ? -step : 0)
+    : (e.key === 'ArrowRight' ? step : e.key === 'ArrowLeft' ? -step : 0);
+  if (!d) return;
+  e.preventDefault();
+  roomNudge(h, d);
 });
 
 document.addEventListener('keydown', (e) => {

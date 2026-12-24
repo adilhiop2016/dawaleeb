@@ -108,6 +108,12 @@ vantail à 45° dans l'image, avec son épaisseur réelle (`board(mat).t`).
   n'ajoute que des **souches de mur** à traits de rupture et la cote en mètres (`fmtM` : « 3,60 × 3,40 »).
   Les valeurs sont bornées (`L ≥ déport + caisse + 10`, `D ≥ P + 20`, `H ≥ caisse`, cloison 4…40 cm) et la
   nomenclature ne bouge **pas** : un test fige la cut list avant/après. Éteinte, la planche sort comme avant.
+- **Elle se dessine à la souris** : `roomEditor()` est la même pièce vue de dessus, avec trois poignées —
+  le caisson déplace le **déport**, le mur droit tire **L**, le seuil tire **D** — chacune focalisable
+  (`tabindex`) et sensible aux flèches (1 cm, 10 avec Maj). Le glisser n'appelle **pas** `render()` —
+  l'élément disparaîtrait sous le curseur — il réécrit la figure et les champs, et la planche se repeint au
+  `pointerup`. Vérifié dans un Chrome réel (`.e2e/smoke.mjs`) : déport **40 → 93** cm au glisser, mur
+  **360 → 665**, retour à **83** à la flèche Maj, la cote du plan suit, et éteinte la planche redevient l'ancienne.
 - **Trois tailles** (`RENDER_SIZES`) : **مسودة** 420 × 280 · 8 éch./px, **معاينة** 640 × 430 · 20,
   **صورة نهائية** 960 × 640 · 48. Le noyau coûte ~7 µs par pixel-échantillon : la مسودة sort en
   quelques secondes, la معاينة ≈ 50 s, l'image finale ≈ 4–5 min **en tâche de fond**, l'onglet restant

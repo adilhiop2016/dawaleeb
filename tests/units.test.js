@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { defaultProject, clone, hydrate } from '../src/core/model.js';
 import { buildLayout, cutList, drawerBox, composition, cutOffsets, nextCut, hardware, cm, roomOf, BACK_RECESS, BACK_REVEAL, FRONT_REVEAL, DRAWER_CLEAR } from '../src/core/geometry.js';
 import { quote } from '../src/core/price.js';
-import { front, plan, section, axo, scaleOf, vbSpan, paperBox, paperFor, heroTracks, propsFor, cutMarks, SHEET_PAPER, SHEET_PAPER_A3, fmt } from '../src/core/views.js';
+import { front, plan, section, axo, roomEditor, scaleOf, vbSpan, paperBox, paperFor, heroTracks, propsFor, cutMarks, SHEET_PAPER, SHEET_PAPER_A3, fmt } from '../src/core/views.js';
 import { board, resolveMat } from '../src/core/materials.js';
 
 const base = () => clone(defaultProject());
@@ -558,4 +558,34 @@ test('a leaf swings out of the front plane, not through the wall behind it', () 
   const closed = base();
   closed.modules.forEach((m) => { m.open = 0; });
   assert.equal(swings(plan(closed, OPT({ doors: true }))).length, 0, 'a shut door still draws its swing');
+});
+
+// The room is drawn by hand in the reference app, so the figure has to be the control — with the same
+// numbers the fields hold and the same roomOf the render reads, or the shop drags one wardrobe and buys
+// another.
+test('the room editor hands the three numbers to the pointer', () => {
+  const p = base();
+  assert.equal(roomEditor(p), '', 'a room nobody drew gets no figure');
+  p.room = { ...p.room, on: true };
+  const { g } = buildLayout(p);
+  const s = String(roomEditor(p));
+  assert.ok(!/NaN|undefined/.test(s), 'the figure leaked a number');
+  assert.deepEqual([...s.matchAll(/data-h="(\w+)"/g)].map((m) => m[1]).sort(), ['D', 'L', 'off'],
+    'a handle is missing or invented');
+  assert.equal((s.match(/tabindex="0"/g) || []).length, 3, 'a handle no keyboard can reach');
+  assert.match(s, /3,60 × 3,40/, 'the room is not signed in metres');
+  const box = (h) => {
+    const m = new RegExp(`<rect[^>]*data-h="${h}"[^>]*/>`).exec(s);
+    return /x="([-\d.]+)" y="([-\d.]+)" width="([\d.]+)" height="([\d.]+)"/.exec(m[0]).slice(1).map(Number);
+  };
+  assert.deepEqual(box('off'), [0, 0, g.L, g.P], 'the carcass is not the footprint the engine lays out');
+  assert.ok(box('L')[0] >= g.L, 'the right wall was drawn inside the wardrobe');
+  // a 340 cm flat must not shrink the carcass to a sliver: the threshold is broken off, not followed
+  const [, vy, , vh] = /viewBox="([-\d. ]+)"/.exec(s)[1].split(' ').map(Number);
+  assert.ok(vh < g.P + 170, `the figure is ${vh} cm tall for a ${g.P} cm carcass`);
+  assert.equal((s.match(/class="brk"/g) || []).length, 2, 'a 340 cm flat is drawn whole instead of broken off');
+  const shallow = base();
+  shallow.room = { on: true, L: 300, D: 80, H: 250, off: 10, wall: 12 };
+  assert.equal((String(roomEditor(shallow)).match(/class="brk"/g) || []).length, 0,
+    'a room that fits on the figure still wears break marks');
 });
