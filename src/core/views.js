@@ -253,14 +253,18 @@ function propFace(list, z) {
   return s;
 }
 
+// One seeded list per row: the elevation, the perspective and the coupe all draw the clothes the
+// same seed picked, so a section cannot show a garment the client was never shown.
+function propsRow(p, g, m, r, opt) {
+  const src = (p.modules.find((x) => x.id === m.id) || {}).rows || [];
+  const raw = src.find((x) => x.id === r.id) || {};
+  return rowProps(g, m, r, { seed: opt.seed || p.meta?.ref || 'dlo', fill: r.fill == null ? raw.fill : r.fill });
+}
+
 export function propsFor(p, g, m, opt) {
   if (!opt.contents) return [];
   const out = [];
-  const src = (p.modules.find((x) => x.id === m.id) || {}).rows || [];
-  m.rows.forEach((r) => {
-    const raw = src.find((x) => x.id === r.id) || {};
-    rowProps(g, m, r, { seed: opt.seed || p.meta?.ref || 'dlo', fill: r.fill == null ? raw.fill : r.fill }).forEach((it) => out.push(it));
-  });
+  m.rows.forEach((r) => propsRow(p, g, m, r, opt).forEach((it) => out.push(it)));
   return out;
 }
 
@@ -768,6 +772,91 @@ export function plan(p, opt = {}) {
   return svg(`<defs>${defsFor(uid)}</defs>${s}${swing}${marker}`, `${minX} ${marker ? -16 : -14} ${maxX} ${maxY}`);
 }
 
+// What the saw actually meets, seen from the side: the garment hangs at the tube, the shoes lie along
+// the casier, the folds stack from the back panel forward. Every profile stays inside the carcass — a
+// sleeve through a side panel is a drawing lie, and the shop would cut the shelf short to fit it.
+function sideProfile(it, g, pc, bc, X, Y, slot = 0) {
+  const tone = it.tone || '#8a8a8e';
+  const dark = mix(tone, '#000000', 0.28);
+  const light = mix(tone, '#ffffff', 0.25);
+  const front = pc + 1;
+  const back = g.P - bc - 1;
+  const span = back - front;
+  if (span < 12) return '';
+  if (it.kind === 'shirt' || it.kind === 'dress' || it.kind === 'trouser') {
+    const dep = Math.min(it.kind === 'trouser' ? 17 : it.kind === 'dress' ? 30 : 24, span - 4);
+    const cx = Math.max(front + dep / 2, Math.min(back - dep / 2, g.P - 16));
+    const top = it.y;
+    const bot = it.y - it.len;
+    if (it.kind === 'trouser') {
+      const fold = dep * 0.42;
+      return [
+        `<path d="M${cx} ${Y(top)}c0,-1.5 2.4,-1.7 2.4,0.4" stroke="#6b6b70" stroke-width="0.4" fill="none"/>`,
+        `<polygon points="${pts([[cx - fold, Y(top)], [cx + fold, Y(top)], [cx + fold * 0.8, Y(bot)], [cx - fold * 0.8, Y(bot)]])}" fill="${tone}" stroke="${dark}" stroke-width="0.2"/>`,
+        `<polygon points="${pts([[cx - fold, Y(top)], [cx + fold, Y(top)], [cx + fold * 0.72, Y(top - it.len * 0.86)], [cx - fold * 0.72, Y(top - it.len * 0.86)]])}" fill="${mix(tone, '#000000', 0.16)}" stroke="${dark}" stroke-width="0.2"/>`,
+      ].join('');
+    }
+    const flare = it.kind === 'dress' ? 1.16 : 0.94;
+    const hw = (dep * flare) / 2;
+    return [
+      `<path d="M${cx} ${Y(top)}c0,-1.5 2.4,-1.7 2.4,0.4" stroke="#6b6b70" stroke-width="0.4" fill="none"/>`,
+      `<polygon points="${pts([[cx - dep / 2, Y(top)], [cx + dep / 2, Y(top)], [cx + hw, Y(bot)], [cx - hw, Y(bot)]])}" fill="${tone}" stroke="${dark}" stroke-width="0.22"/>`,
+      `<path d="M${cx - dep / 2} ${Y(top)}L${cx + dep / 2} ${Y(top)}" stroke="${light}" stroke-width="0.5"/>`,
+      `<path d="M${cx - dep * 0.18} ${Y(top - 1)}V${Y(bot + it.len * 0.12)}" stroke="${mix(tone, '#000000', 0.18)}" stroke-width="0.22" fill="none"/>`,
+    ].join('');
+  }
+  if (it.kind === 'shoe') {
+    const len = Math.min(27, span / 2 - 1);
+    const x0 = front + 1 + slot * (len + 2);
+    if (x0 + len > back) return '';
+    const y0 = it.y;
+    return [
+      `<polygon points="${pts([[x0, Y(y0)], [x0 + len, Y(y0)], [x0 + len, Y(y0 + 3.4)], [x0 + len * 0.62, Y(y0 + 7.6)], [x0 + len * 0.3, Y(y0 + 8)], [x0, Y(y0 + 5.4)]])}" fill="${tone}" stroke="${dark}" stroke-width="0.2"/>`,
+      `<path d="M${x0} ${Y(y0 + 1.6)}L${x0 + len} ${Y(y0 + 1.6)}" stroke="${light}" stroke-width="0.4"/>`,
+    ].join('');
+  }
+  if (it.kind === 'stack') {
+    const dep = Math.min(34, span - 4);
+    const x0 = back - dep;
+    let s = '';
+    for (let k = 0; k < it.layers; k++) {
+      const yb = it.y + k * 4.6;
+      const t2 = k % 2 ? it.tone2 || tone : tone;
+      const inset = k % 2 ? 0.9 : 0;
+      s += `<rect x="${X(x0 + inset)}" y="${Y(yb + 4.4)}" width="${(dep - inset * 2).toFixed(2)}" height="4.4" rx="1.1" fill="${t2}" stroke="${mix(t2, '#000000', 0.25)}" stroke-width="0.18"/>`;
+    }
+    return s;
+  }
+  if (it.kind === 'roll') {
+    const dia = Math.min(it.hei || 26, span - 4, (it.y === undefined ? 99 : it.y) + 99);
+    const cx = back - dia / 2;
+    const cy = it.y + dia / 2;
+    return `<circle cx="${X(cx)}" cy="${Y(cy)}" r="${(dia / 2).toFixed(2)}" fill="${tone}" stroke="${dark}" stroke-width="0.2"/><circle cx="${X(cx)}" cy="${Y(cy)}" r="${(dia / 5).toFixed(2)}" fill="none" stroke="${mix(tone, '#000000', 0.22)}" stroke-width="0.2"/>`;
+  }
+  if (it.kind === 'box' || it.kind === 'basket') {
+    const dep = Math.min(it.wid || 34, span - 4);
+    const h = Math.min(it.hei || 22, dep * 0.8);
+    const x0 = back - dep;
+    const bars = it.kind === 'basket'
+      ? `<path d="${[0.3, 0.62].map((k) => `M${X(x0)} ${Y(it.y + h * k)}H${X(x0 + dep)}`).join('')}" stroke="${mix(tone, '#000000', 0.3)}" stroke-width="0.24" fill="none"/>`
+      : '';
+    return `<rect x="${X(x0)}" y="${Y(it.y + h)}" width="${dep.toFixed(2)}" height="${h.toFixed(2)}" fill="${tone}" stroke="${dark}" stroke-width="0.22"/>${bars}${it.lid ? `<rect x="${X(x0 - 0.8)}" y="${Y(it.y + h + 1.6)}" width="${(dep + 1.6).toFixed(2)}" height="1.6" fill="${light}" stroke="${dark}" stroke-width="0.16"/>` : ''}`;
+  }
+  return '';
+}
+
+// The trace slices the row where the saw passes: the garment nearest the cut is the one the section
+// shows, and the casier keeps its shoes lined up the way the depth allows them.
+function nearest(list, offset) {
+  let best = null;
+  let d = Infinity;
+  list.forEach((it) => {
+    const dd = Math.abs(it.x - offset);
+    if (dd < d) { d = dd; best = it; }
+  });
+  return best;
+}
+
 export function section(p, offset, opt = {}) {
   const { g, mods } = buildLayout(p);
   const uid = 'g' + ++gid;
@@ -788,7 +877,10 @@ export function section(p, offset, opt = {}) {
     const cy = Y((r.y0 + r.y1) / 2);
     if (opt.labels) {
       const lab = { shelf: 'رفّ', hanging: 'معلّقة', drawer: 'درج', shoe: 'أحذية', reserve: 'فوقاني' }[r.type];
-      s += `<text x="${g.P / 2}" y="${cy}" text-anchor="middle" ${TXT}>${lab}</text>`;
+      // With the contents drawn the middle of the compartment is a sleeve, so the label moves just
+      // under the shelf above it — the way the reference signs each zone of its CORTE strip.
+      const ly = opt.contents ? Y(r.y1 - 4.4) : cy;
+      s += `<text x="${g.P / 2}" y="${ly}" text-anchor="middle" ${TXT} ${opt.contents ? HALO : ''}>${lab}</text>`;
     }
     if (r.type === 'hanging') s += `<circle cx="${X(g.P - 16)}" cy="${Y(r.y1 - 12)}" r="1.6" fill="${bs.ink}"/>`;
     if (r.type === 'drawer') {
@@ -801,6 +893,12 @@ export function section(p, offset, opt = {}) {
         s += `<path d="M${X(pc)} ${Y(yTop)}H${X(box.depth)}" ${THIN}/>`;
         s += `<rect x="${X(box.depth - pc)}" y="${Y(yTop)}" width="${pc}" height="${box.sideH}" fill="${bs.side}" stroke="${bs.ink}" stroke-width="0.18"/>`;
       });
+    }
+    if (opt.contents && r.type !== 'drawer') {
+      const list = propsRow(p, g, m, r, opt);
+      const near = nearest(list, offset);
+      if (r.type === 'shoe') s += list.slice(0, 2).map((it, k) => sideProfile(it, g, pc, bc, X, Y, k)).join('');
+      else if (near) s += sideProfile(near, g, pc, bc, X, Y);
     }
   });
   if (opt.dims) {

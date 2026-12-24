@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { defaultProject, clone, hydrate } from '../src/core/model.js';
 import { buildLayout, cutList, drawerBox, composition, cutOffsets, nextCut, hardware, cm, BACK_RECESS, BACK_REVEAL, FRONT_REVEAL, DRAWER_CLEAR } from '../src/core/geometry.js';
 import { quote } from '../src/core/price.js';
-import { front, plan, section, axo, scaleOf, vbSpan, paperBox, paperFor, heroTracks, cutMarks, SHEET_PAPER, SHEET_PAPER_A3, fmt } from '../src/core/views.js';
+import { front, plan, section, axo, scaleOf, vbSpan, paperBox, paperFor, heroTracks, propsFor, cutMarks, SHEET_PAPER, SHEET_PAPER_A3, fmt } from '../src/core/views.js';
 import { board, resolveMat } from '../src/core/materials.js';
 
 const base = () => clone(defaultProject());
@@ -322,6 +322,31 @@ test('the coupes are lettered where the carcass actually differs', () => {
 
   const outside = hydrate({ ...clone(defaultProject()), sections: [999, -4] });
   outside.sections.forEach((x) => assert.ok(x > 0 && x < outside.global.L, `a ${x} cm trace is off the carcass`));
+});
+
+// The reference CORTE strip is not an empty box with labels: the saw shows the garment it passes
+// through, the folds on the shelf, a shoe in the casier. Ours draws them from the same seeded list as
+// the elevation, inside the paper the strip already has, and out of the way of the zone label.
+test('the coupe draws the contents the trace passes through', () => {
+  const s = base();
+  const off = String(section(s, 60, OPT({ contents: false })));
+  const on = String(section(s, 60, OPT({ contents: true })));
+  assert.ok(!/polygon/.test(off), 'the plain coupe already drew a garment');
+  assert.equal(vbSpan(off), vbSpan(on), 'the contents cost paper the strip does not have');
+  assert.ok((on.match(/<polygon/g) || []).length >= 2, 'the coupe draws nothing for the contents switch');
+
+  const { g, mods } = buildLayout(s);
+  const hung = propsFor(s, g, mods[0], { contents: true, seed: s.view.seed }).filter(
+    (it) => it.kind === 'shirt' || it.kind === 'dress' || it.kind === 'trouser',
+  );
+  const near = hung.reduce((a, b) => (Math.abs(b.x - 60) < Math.abs(a.x - 60) ? b : a));
+  assert.ok(on.includes(near.tone), `the coupe shows another garment than the one at ${near.x.toFixed(1)} cm`);
+  assert.ok(String(front(s, OPT({ contents: true }))).includes(near.tone), 'the elevation draws another wardrobe than the coupe');
+  assert.ok(!String(section(s, 60, OPT({ contents: true, seed: 'other' }))).includes(near.tone), 'the coupe ignores the seed');
+
+  const labY = (svg) => [...svg.matchAll(/y="(-?[\d.]+)" text-anchor="middle"[^>]*font-size="3\.8"/g)].map((m) => m[1]);
+  assert.equal(labY(on).length, labY(off).length, 'a zone lost its label');
+  assert.notEqual(labY(on).join(), labY(off).join(), 'the label still sits under the sleeve');
 });
 
 // The « + » on the prancha has to find a column nobody has cut yet, and fall silent once the

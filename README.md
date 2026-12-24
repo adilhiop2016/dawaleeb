@@ -326,6 +326,12 @@ vantail à 45° dans l'image, avec son épaisseur réelle (`board(mat).t`).
   ligne hero prend B-B **et** C-C, ce qui garde une planche à trois coupes sur **3 pages** ; une
   quatrième (D-D) tombe dans `.figrow.strips` et coûte la page suivante. Le pas de la ligne vient du
   même objet, donc `tests/units.test.js` vérifie la largeur imprimée et non une copie dans le CSS.
+- **La coupe montre ce que la scie rencontre** — avec **Contenus** activé, `section()` dessine dans la
+  bande étroite le vêtement que la trace coupe (le `rowProps()` le plus proche de l'offset, donc la
+  **même graine que l'élévation** — une autre graine, un autre placard), les plis empilés sur le
+  plateau, le rouleau du coffre et un profil de chaussure dans la casier. Chaque zone garde son
+  étiquette, passée juste sous le plateau du haut : au centre, une manche l'aurait mangée. Le
+  `viewBox` de la bande ne bouge pas — 38 mm, 1:25, toujours trois pages — vérifié sur le PDF imprimé.
 - **Largeurs en millimètres, pas en `fr`** — `sheetTab()` pose `--elev/--coupe/--plan/--axo` sur
   `.sheet`, `styles.css` en fait les colonnes des `.figrow`, et `fig()` signe la légende avec le même
   nombre. Un `1fr` ne promet aucune largeur : la légende aurait pu écrire 1:25 pendant que le dessin
