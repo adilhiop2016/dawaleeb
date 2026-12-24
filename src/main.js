@@ -637,7 +637,7 @@ function sheetTab() {
       ${coupeFig(coupes[0])}
     </div>
     <div class="figrow mid">
-      ${fig(bi('مسقط أفقي', 'Plan'), planView, PAPER.plan)}
+      ${fig(`${bi('مسقط أفقي', 'Plan')} · ${V.fmt(g.P)} ${bi('سم', 'cm')}`, planView, PAPER.plan)}
       <div class="sidecol">
         <div class="fig">
           <h4>${L('warnings')}</h4>

@@ -291,9 +291,14 @@ test('the plan carries its length cote and both cut traces', () => {
   });
   cuts(s).forEach(({ letter, at }) => {
     const labels = [...svg.matchAll(new RegExp(`<text x="([-\\d.]+)" y="[-\\d.]+" text-anchor="middle"[^>]*>${letter}<\\/text>`, 'g'))];
-    assert.equal(labels.length, 2, `the ${letter}-${letter} coupe is not lettered at both ends`);
-    labels.forEach((m) => assert.equal(Number(m[1]), at, `a ${letter} label drifted off its trace`));
+    assert.equal(labels.length, 1, `the ${letter} section is not signed once in its symbol`);
+    assert.equal(Number(labels[0][1]), at, `the ${letter} symbol drifted off its trace`);
+    // The ISO symbol needs its circle on the stem and its caps on the rail, or it reads as a cote.
+    assert.ok(new RegExp(`<circle cx="${at}" cy="[\\d.]+" r="3\\.4"`).test(svg), `no section circle for ${letter}`);
+    const caps = [...svg.matchAll(new RegExp(`<path d="M${at - 4} ([-\\d.]+)H${at + 4}" stroke="#d0021b" stroke-width="0.7"`, 'g'))];
+    assert.equal(caps.length, 2, `the ${letter} rail has ${caps.length} thick caps, not an entry and an exit`);
   });
+  assert.equal((svg.match(/<circle[^>]*r="3\.4"/g) || []).length, s.sections.length, 'a trace lost or gained its symbol');
 });
 
 // Two traces are only worth two strips of paper if they slice two different interiors, and a draft

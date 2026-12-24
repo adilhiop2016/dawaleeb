@@ -332,6 +332,13 @@ vantail à 45° dans l'image, avec son épaisseur réelle (`board(mat).t`).
   plateau, le rouleau du coffre et un profil de chaussure dans la casier. Chaque zone garde son
   étiquette, passée juste sous le plateau du haut : au centre, une manche l'aurait mangée. Le
   `viewBox` de la bande ne bouge pas — 38 mm, 1:25, toujours trois pages — vérifié sur le PDF imprimé.
+- **Le plan signe ses coupes en symboles** — `traceMark()` trace le rail trait-pointillé, deux touches
+  épaisses là où la scie entre et sort, un chevron qui dit de quel côté on regarde la section, et la
+  lettre **une seule fois** dans un cercle au bout d'une tige : deux lettres nues répétaient le titre de
+  la bande et se lisaient comme une cote. Quand le plan porte des traces, la cote totale `240,0` recule
+  d'un cran (`off: 4`) — un cap posé sur son rail devient un simple tick. La pastille du plan porte la
+  **profondeur** (`مسقط أفقي · 60,0 سم`, `fmt(g.P)`), la valeur que la bande CORTE cote déjà en `60,,0` :
+  vérifié sur l'image de page du PDF, pas dans le DOM.
 - **Largeurs en millimètres, pas en `fr`** — `sheetTab()` pose `--elev/--coupe/--plan/--axo` sur
   `.sheet`, `styles.css` en fait les colonnes des `.figrow`, et `fig()` signe la légende avec le même
   nombre. Un `1fr` ne promet aucune largeur : la légende aurait pu écrire 1:25 pendant que le dessin

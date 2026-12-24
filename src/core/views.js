@@ -668,8 +668,10 @@ export function front(p, opt = {}) {
   return svg(`${`<defs>${defsFor(uid)}</defs>`}${s}`, `${-16} ${-g.H - 20} ${g.L + 36} ${g.H + 34}`);
 }
 
-// One cut trace on the plan: dash-dot, an arrow to the side the section is looked from, and the
-// letter repeated at both ends so the shop finds the same rail on a rotated sheet.
+// One cut trace on the plan, signed the way the reference signs its CORTE: the dash-dot rail, thick
+// caps where the saw enters and leaves, a chevron showing which way the section is looked at, and the
+// letter once in a circle on a stem. Two bare letters repeated what the coupe title already says and
+// read as a dimension, not as a section symbol.
 const traceMark =
   (g, X, Y) =>
   ({ at, letter }) => {
@@ -677,11 +679,17 @@ const traceMark =
     if (!Number.isFinite(cut) || cut <= 0 || cut >= g.L) return '';
     const l = String(letter || 'A');
     const x = X(cut);
+    const y0 = Y(-7);
+    const y1 = Y(g.P + 7);
+    const cy = Y(g.P + 13);
     return (
-      `<path d="M${x} ${Y(-8)}V${Y(g.P + 8)}" stroke="#d0021b" stroke-width="0.3" stroke-dasharray="7 2 1.5 2" fill="none"/>` +
-      `<path d="M${x - 1.5} ${Y(g.P + 4.5)}L${x} ${Y(g.P + 8)}L${x + 1.5} ${Y(g.P + 4.5)}" fill="none" stroke="#d0021b" stroke-width="0.3"/>` +
-      `<text x="${x}" y="${Y(-10)}" text-anchor="middle" ${DTXT}>${l}</text>` +
-      `<text x="${x}" y="${Y(g.P + 14)}" text-anchor="middle" ${DTXT}>${l}</text>`
+      `<path d="M${x} ${y0}V${y1}" stroke="#d0021b" stroke-width="0.3" stroke-dasharray="7 2 1.5 2" fill="none"/>` +
+      `<path d="M${x - 4} ${y0}H${x + 4}" stroke="#d0021b" stroke-width="0.7" fill="none"/>` +
+      `<path d="M${x - 4} ${y1}H${x + 4}" stroke="#d0021b" stroke-width="0.7" fill="none"/>` +
+      `<path d="M${x - 1.7} ${y0}L${x} ${Y(-3.4)}L${x + 1.7} ${y0}" fill="none" stroke="#d0021b" stroke-width="0.4"/>` +
+      `<path d="M${x} ${y1}V${(cy - 3.4).toFixed(2)}" stroke="#d0021b" stroke-width="0.3" fill="none"/>` +
+      `<circle cx="${x}" cy="${cy}" r="3.4" fill="#fff" stroke="#d0021b" stroke-width="0.35"/>` +
+      `<text x="${x}" y="${(cy + 1.3).toFixed(2)}" text-anchor="middle" ${DTXT}>${l}</text>`
     );
   };
 
@@ -725,7 +733,9 @@ export function plan(p, opt = {}) {
     }
   });
   if (opt.dims) {
-    s += dimH(0, g.L, 0, fmt(g.L), { above: true, off: 0 });
+    // The section caps sit above the plan edge, so the overall cote steps one rail back whenever the
+    // sheet has traces: a cap landing on the cote reads as a tick, not as a cut.
+    s += dimH(0, g.L, 0, fmt(g.L), { above: true, off: (opt.cuts || []).length ? 4 : 0 });
     s += `<path d="M${g.L + 6} 0V${g.P}" ${DIM}/><text x="${g.L + 8}" y="${g.P / 2}" ${DTXT}>${fmt(g.P)}</text>`;
     mods.forEach((m) => (s += `<text x="${(m.x0 + m.x1) / 2}" y="${g.P - 6.5}" text-anchor="middle" ${DTXT}>${fmt(m.w)}</text>`));
   }
