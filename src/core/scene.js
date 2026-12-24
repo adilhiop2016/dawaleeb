@@ -178,19 +178,28 @@ function hangingPrim(out, id, it, lim, near) {
   const top = it.y - CLOTH.hangerDrop;
   const bot = top - it.len;
   const d = Math.max(4, Math.min(it.depth || CLOTH.depth.shirt, near - 1));
-  // the whole garment slides along the depth with its place on the rail, but never out of the carcass
-  const fa = Math.max(1 - (near - d), Math.min((lim.zMax || near) - near, it.fan || 0));
+  const yaw = it.yaw || 0;
+  /* The whole garment slides along the depth with its place on the rail, but never out of the carcass.
+   * A box turned about the vertical axis reaches further in depth than its own half-thickness — by up to
+   * half a shoulder for a hanger leaned 10° — and the fond is where that extra reach lands. It is paid
+   * for out of the stagger, because a garment that leans through the back panel is the same lie the
+   * printed section already refuses to draw. */
+  const lean = Math.abs(Math.sin(yaw + 0.06));
+  const reach = d / 2 - 1.1 + w * 0.6 * lean + 1.5;
+  const fa = Math.max(1 - (near - d), Math.min((lim.zMax || near) - near + d / 2 - reach, it.fan || 0));
   const zA = near - d + fa;
   const zB = near + fa;
   const zc = -(zA + zB) / 2;
-  const yaw = it.yaw || 0;
   const tone = it.tone || '#8a8a8e';
   const fab = { fabric: it.fabric };
   // the hanger: a hook curled over the tube and two arms sloping to the shoulder points
   out.push(prim(it.x - 0.45, it.x + 0.45, top + 0.2, it.y + 1.9, near - 0.9, near + 1.5, { metal: 1, tone: '#b6bbc1', part: 'hanger', prop: id }));
   for (const sgn of [-1, 1]) {
-    clothBox(out, id, lim, [it.x + sgn * w * 0.42, top + 0.4, zc], [w * 0.5, 0.5, Math.min(1.2, d / 2)], sgn * 0.2 + yaw,
-      { cloth: 0, tone: it.wood || '#c8a87f', matte: 0.55, part: 'hanger', prop: id });
+    // The arm has to be thicker than a shirt's weave and wider than its shoulder: at print distance a
+    // 1 cm hanger is two pixels and disappears, and a hanger hidden inside the cloth is a rail of
+    // boards. Wood showing past the shoulder seam is what says these garments hang on something.
+    clothBox(out, id, lim, [it.x + sgn * w * 0.44, top + 0.5, zc], [w * 0.56, 0.8, Math.min(1.1, d / 2)],
+      sgn * 0.2 + yaw, { cloth: 0, tone: it.wood || '#c8a87f', matte: 0.55, part: 'hanger', prop: id });
   }
   if (it.kind === 'trouser') {
     // folded over the bar or clipped at the waist: a trouser is a waist band and two legs, and the
@@ -202,30 +211,43 @@ function hangingPrim(out, id, it, lim, near) {
     }
     return out;
   }
-  const yoke = top - it.len * 0.22;
-  const waist = top - it.len * 0.6;
-  const wW = w * (it.waist || 0.95);
-  const wH = w * (it.flare || 1.03);
-  clothPrim(out, id, lim, it.x - w, it.x + w, yoke, top + 0.3, zA, zB, { tone, ...fab, theta: yaw });
-  // The shoulder is the narrow part at the very top: the hanger holds the garment at its seams and the
-  // chest only fills out below. Without that step a shirt is a plank from the first centimetre.
-  clothPrim(out, id, lim, it.x - w * 0.8, it.x + w * 0.8, top - 4.5, top + 0.3, zA - 0.4, zA + 1.8,
-    { tone, ...fab, theta: yaw, shade: 1.05 });
-  // the drape: the body falls in panels, each turned a hair and set a couple of centimetres forward or
-  // back of its neighbour, so the column of light running down a shirt is a real ridge the key light
-  // catches and the panel behind it throws a shadow — not a stripe painted on one flat box
-  const panels = Math.max(2, Math.min(3, it.drape || 2));
-  const pw = (wW * 2) / panels;
-  for (let k = 0; k < panels; k++) {
-    const off = (k - (panels - 1) / 2);
-    clothBox(out, id, lim, [it.x + off * pw * 1.02, (waist + yoke) / 2, zc + (k % 2 ? 1.7 : -1.7)],
-      [pw / 2, (yoke - waist) / 2, Math.max(MIN_SLIVER, d / 2 - 1.2)], yaw + off * 0.05, { tone, ...fab, shade: k % 2 ? 0.94 : 1 });
+  /* The outline is what the eye reads first. A garment hangs from the seams the hanger holds, so it is
+   * narrow at the top, full across the chest, drawn in at the waist and away again at the hem; two
+   * stacked rectangles — what this built before — read as packing, not as a shirt. The body is cut into
+   * bands whose half-width follows one profile, and each band falls into the columns the fabric gives it
+   * (`drape`), turned apart and set a centimetre proud or sunken, so the cloth presents creases that
+   * catch the key light instead of one flat plane. */
+  const prof = [[0, 0.72], [0.18, 1], [0.55, it.waist || 0.95], [1, it.flare || 1.03]];
+  const shape = (t) => {
+    let k = 1;
+    while (k < prof.length - 1 && t > prof[k][0]) k += 1;
+    const [ta, a] = prof[k - 1];
+    const [tb, b] = prof[k];
+    return a + (b - a) * Math.min(1, Math.max(0, (t - ta) / (tb - ta)));
+  };
+  const hz = Math.max(MIN_SLIVER, d / 2 - 1.1); // the fold relief stays inside the envelope clothPrim had
+  const BANDS = 3;
+  const cols = Math.max(3, Math.min(4, (it.drape || 2) + 1));
+  for (let k = 0; k < BANDS; k++) {
+    const tm = (k + 0.5) / BANDS;
+    const hw = w * shape(tm);
+    for (let j = 0; j < cols; j++) {
+      const off = j - (cols - 1) / 2;
+      // The creases run the length of the cloth, because that is how fabric falls from a hanger: the
+      // columns differ in depth and in the light they take, the bands only in width. Stepping the bands
+      // forward as well turns a shirt into panelling — a grid of boards, which is what this looked like.
+      clothBox(out, id, lim, [it.x + off * (hw * 2 / cols) * 0.98, top - tm * it.len, zc + off * 1.1],
+        [hw / cols, it.len / BANDS / 2 + 0.35, hz], yaw + off * 0.05 + k * 0.012,
+        { tone, ...fab, shade: 1 - off * 0.06 });
+    }
   }
-  clothPrim(out, id, lim, it.x - wH, it.x + wH, bot, waist, zA + 0.9, zB - 0.3, { tone, ...fab, theta: yaw * 1.5 });
   if (it.sleeve) {
-    const sl = it.len * (it.kind === 'dress' ? 0.32 : 0.44);
+    // The sleeve leaves the shoulder seam, not the widest point, and hangs a finger in front of the body
+    // so it throws onto it. An arm glued flat against a torso is how a shop window mannequin looks.
+    const sl = it.len * (it.kind === 'dress' ? 0.34 : 0.46);
     for (const sgn of [-1, 1]) {
-      clothBox(out, id, lim, [it.x + sgn * (w - 2.4), top - sl / 2 + 0.8, zc], [1.7, sl / 2, Math.min(d * 0.3, 3.2)], sgn * 0.1 + yaw, { tone, ...fab, shade: 0.9 });
+      clothBox(out, id, lim, [it.x + sgn * (w * shape(0.1) - 1.1), top - sl / 2 + 0.7, zc + 1.1],
+        [2.1, sl / 2, Math.min(d * 0.3, 3.2)], sgn * 0.16 + yaw, { tone, ...fab, shade: 0.9 });
     }
   }
   clothPrim(out, id, lim, it.x - w * 0.16, it.x + w * 0.16, top - 2, top + 0.9, zA + d * 0.2, zA + d * 0.8, { tone: it.tone2 || tone, ...fab, shade: 1.06 });
@@ -412,12 +434,27 @@ export function sceneOf(p, opt = {}) {
     });
   }
   const b = bounds(prims);
+  // The close-up has to aim at the clothes, not at the box. Of the rails, the one carrying the most
+  // hangers is the subject — and a tie goes to the column nearest the middle, because a rail hard against
+  // a side panel frames an open door leaf as half the picture. aabb[5] is the end nearest the door face.
+  const rails = prims.filter((q) => q.part === 'rail');
+  const mid = g.L / 2;
+  const rail = rails.length
+    ? rails.reduce((a, c) => {
+      const sa = a.aabb[3] - a.aabb[0];
+      const sc = c.aabb[3] - c.aabb[0];
+      const da = Math.abs((a.aabb[0] + a.aabb[3]) / 2 - mid);
+      const dc = Math.abs((c.aabb[0] + c.aabb[3]) / 2 - mid);
+      return sc > sa + 1 || (Math.abs(sc - sa) <= 1 && dc < da) ? c : a;
+    })
+    : null;
   return {
     prims,
     lights,
     env: { sky: lamp.sky, ground: [0.14, 0.13, 0.12], amb: lamp.amb, dim: opt.lamp === 'night' ? 0.5 : 1 },
     bounds: b,
     target: [g.L / 2, g.H * 0.48, -(P * 0.35)],
+    focus: rail ? [(rail.aabb[0] + rail.aabb[3]) / 2, rail.aabb[1], rail.aabb[5]] : null,
     // Half the front diagonal: the framing then depends on the furniture, not on the room boxes.
     radius: 0.5 * Math.hypot(g.L, g.H),
     dims: { L: g.L, H: g.H, P: g.P, doorType: g.doorType, modules: L.mods.length, prims: prims.length, lights: lights.length },
@@ -460,7 +497,7 @@ export function cameraFor(scene, o = {}) {
   const az = (o.az == null ? 25 : o.az) * D2R;
   const el = (o.el == null ? 11 : o.el) * D2R;
   const fov = (o.fov == null ? 26 : o.fov) * D2R;
-  const t = scene.target;
+  const t = o.target || scene.target;
   const d = o.dist == null ? scene.radius * 3.9 : o.dist;
   const pos = [t[0] + d * Math.sin(az) * Math.cos(el), t[1] + d * Math.sin(el), t[2] + d * Math.cos(az) * Math.cos(el)];
   const fwd = norm([t[0] - pos[0], t[1] - pos[1], t[2] - pos[2]]);
@@ -470,3 +507,16 @@ export function cameraFor(scene, o = {}) {
 }
 
 export { prim, r2, D2R };
+
+/* The reference shots are interiors, not elevations: the lens steps in until the whole wardrobe no
+ * longer fits. Aiming at the rail and dropping toward the hem — a garment hangs *below* its hanger —
+ * keeps the close-up on the clothes, and scaling the distance off the same framing radius means a 120 cm
+ * bureau and a 400 cm armoire get equally tight shots. Nothing here moves geometry: it is a camera. */
+export function frameCam(scene, frame) {
+  if (frame !== 'in') return {};
+  const f = scene.focus;
+  // Just under the rail, not a third of the wardrobe below it: the hangers are the clearest sign that
+  // these are clothes on a rail rather than panels in a box, so the crop has to keep them in shot.
+  const t = f ? [f[0], f[1] - scene.dims.H * 0.07, f[2] + scene.dims.P * 0.55] : scene.target;
+  return { target: t, dist: scene.radius * 1.25, fov: 30 };
+}

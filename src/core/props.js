@@ -88,8 +88,9 @@ export function rowProps(g, m, r, opt = {}) {
         waist: kind === 'dress' ? 0.84 + rnd() * 0.1 : 0.93 + rnd() * 0.07,
         flare: kind === 'dress' ? 1.3 + rnd() * 0.25 : kind === 'trouser' ? 0.96 + rnd() * 0.06 : 1.02 + rnd() * 0.05,
         // A rail is a row of hangers turned a little every which way, and that turn is what gives each
-        // garment its own light. Perfectly parallel hangers merge into one flat sheet.
-        yaw: (rnd() - 0.5) * 0.22,
+        // garment its own light: it decides whether the camera sees the face of the cloth or its edge.
+        // Perfectly parallel hangers merge into one flat sheet however well each one is modelled.
+        yaw: (rnd() - 0.5) * 0.3,
         wood: pick(rnd, WOODS),
         depth: CLOTH.depth[kind],
         // The rail holds a hook every ~13 cm, but a shoulder is 40+ cm: the garments overlap, and a
@@ -99,7 +100,7 @@ export function rowProps(g, m, r, opt = {}) {
         // A packed rail alternates which way the shoulders face and sinks a little deeper with every
         // hanger. That stagger is what throws a shadow onto the neighbour and lets the eye count the
         // pieces; coplanar hangers merge into one curtain however well each one is modelled.
-        fan: (i % 2 ? 4.5 : -3) + (i - (n - 1) / 2) * 0.5,
+        fan: (i % 2 ? 7 : -5) + (i - (n - 1) / 2) * 0.7,
 
       });
     }

@@ -152,6 +152,25 @@ async function main() {
     ok('switching the room off gives the old sheet back', roomGone);
     await cdp.evaluate(`click(document.querySelector('[data-act="tab"][data-v="editor"]'))`);
     await cdp.waitFor(() => !!document.querySelector('[data-bind="global.L"]'));
+    // The close-up is a lens switch on the render card: it selects, it survives the settings file, it
+    // goes back, and it must not quietly spin up a path tracer the shop did not press.
+    const framed = await cdp.evaluate(`(function(){
+      const b = document.querySelector('[data-act="rd-frame"][data-v="in"]');
+      if (!b) return { found: false };
+      const saved = () => (JSON.parse(localStorage.getItem('dawaleeb:settings') || '{}').rd || {}).frame;
+      const on = (v) => document.querySelector('[data-act="rd-frame"][data-v="' + v + '"]').classList.contains('on');
+      click(b);
+      const inState = { on: on('in'), full: on('full'), saved: saved() };
+      click(document.querySelector('[data-act="rd-frame"][data-v="full"]'));
+      return {
+        found: true, inState,
+        back: on('full') && !on('in') && saved() === 'full',
+        launched: !document.querySelector('#rdCanvas.off'),
+      };
+    })()`);
+    ok('the interior framing selects, persists and reverses without launching a render',
+      framed.found && framed.inState.on && !framed.inState.full && framed.inState.saved === 'in' && framed.back && !framed.launched,
+      `found ${framed.found} · «in» ${framed.inState && framed.inState.on} · «full» still on ${framed.inState && framed.inState.full} · saved ${framed.inState && framed.inState.saved} · back ${framed.back} · tracer launched ${framed.launched}`);
 
     /* ---------- the order book ---------- */
     await cdp.evaluate(`click(document.querySelector('[data-act="save"]'))`);

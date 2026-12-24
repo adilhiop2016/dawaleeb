@@ -93,15 +93,27 @@ qu'un `build()` + `run()` ne modifie **ni le projet ni la cut list**. Le tracer 
 `buildLayout()` / `doorLeaves()` / `propsFor()` que la planche — une porte à 45° dans le dessin est un
 vantail à 45° dans l'image, avec son épaisseur réelle (`board(mat).t`).
 
-- **Le linge est un assemblage, pas un pavé** : une pièce pendue = patère + épaules plus étroites que la
-  poitrine + corps en **2–3 panneaux**, chacun tourné de quelques degrés et avancé/reculé de ~2 cm, si bien
-  que l'arête verticale qui court sur une chemise est un vrai pli que la lumière rasante attrape, pas une
-  rayure peinte. Le matériau est **tissé** (`fabric` dans `trace.js` : diffuse + spéculaire rasant,
-  `silk` ≠ `wool`). Toutes les mesures viennent d'**une seule table `CLOTH`** (`props.js`) lue par le tracer
-  **et** par la planche (`sideProfile`, coupes) : la pile dessinée et la pile tracée ont le même pli. Sur
-  une tringle les crochets sont espacés de ~13 cm — le chevauchement est voulu — et un `fan` alterné enfonce
-  chaque vêtement plus ou moins : deux tons identiques côte à côte se lisent comme un seul rideau, ce que
-  aucune photo de référence ne montre.
+- **Le linge est un assemblage, pas un pavé** : une pièce pendue = patère + **silhouette** + corps. La
+  silhouette suit **un seul profil** `prof` (`scene.js`) — épaules 0,72 de la largeur, poitrine 1, taille
+  `waist`, ourlet `flare` — échantillonné en trois bandes, si bien qu'une chemise ne commence plus jamais
+  comme une planche. Chaque bande tombe dans les **colonnes que le tissu lui donne** (`drape`), avancées ou
+  enfoncées de ~1 cm et inclinées de quelques degrés : les plis courent **dans la longueur**, parce que
+  c'est comme ça que le linge tombe d'une patère. Les step par bande avaient été retirés — ils faisaient
+  un quadrillage, c'est-à-dire du lambris, pas une chemise. Le matériau est **tissé** (`fabric` dans
+  `trace.js` : diffuse + spéculaire rasant, `silk` ≠ `wool`). Toutes les mesures viennent d'**une seule
+  table `CLOTH`** (`props.js`) lue par le tracer **et** par la planche (`sideProfile`, coupes) : la pile
+  dessinée et la pile tracée ont le même pli. Sur une tringle les crochets sont espacés de ~13 cm — le
+  chevauchement est voulu — et un `fan` alterné enfonce chaque vêtement plus ou moins : deux tons identiques
+  côte à côte se lisent comme un seul rideau, ce qu'aucune photo de référence ne montre. Ce `fan` est payé
+  sur la place **arrière** (`reach` dans `hangingPrim`) : une boîte tournée déborde sa propre demi-épaisseur,
+  et un vêtement qui penche à travers le fond est le même mensonge que la coupe imprimée refuse déjà.
+- **Le cadrage « داخل · Intérieur »** (`frameCam` dans `scene.js`, bouton sous les tailles) est une
+  **décision de lentille, pas de meuble** : la cible tombe sur la tringle qui porte le plus de cintres — à
+  largeur égale, la plus proche du centre, sinon une porte ouverte occuperait la moitié de l'image — un peu
+  sous le tube et en avant du fond, à `radius × 1,25` avec un fov de 30°. `sceneOf(..., { frame: 'in' })`
+  renvoie **exactement les mêmes primitives** que le cadrage large : un test le fige. Comme les curseurs de
+  caméra, le bouton ne relance rien — il marque l'image périmée, et le magasin retape « تصيير » quand le
+  crop lui plaît.
 - **La pièce tracée** (carte **« الغرفة (سم) »**, éteinte par défaut) : `roomOf()` dans `geometry.js` est la
   **seule** source des murs, lue à la fois par `sceneOf()` et par `plan()`. En 3D elle ferme l'angle regardé
   — fond + retour proche + plafond — et garde les lampes **à l'intérieur** du volume ; sur le plan elle

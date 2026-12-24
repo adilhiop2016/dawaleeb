@@ -50,7 +50,7 @@ let clients = readClients();
 
 /* The renderer belongs to the machine, not to the wardrobe: the shop picks a framing once and keeps
  * it across projects. `rd3` holds the pixel accumulator, which survives the innerHTML rebuilds. */
-let rd = { size: 'preview', lamp: 'studio', strip: true, az: 25, el: 11 };
+let rd = { size: 'preview', lamp: 'studio', strip: true, az: 25, el: 11, frame: 'full' };
 let rd3 = null;
 
 const TYPE_LABEL = {
@@ -140,7 +140,7 @@ function readSettings() {
     if (typeof raw.dense === 'boolean') dense = raw.dense;
     if (raw.paper === 'a3' || raw.paper === 'a4') paper = raw.paper;
     if (raw.rd && typeof raw.rd === 'object') {
-      rd = { ...rd, ...raw.rd, az: Number(raw.rd.az), el: Number(raw.rd.el) };
+      rd = { ...rd, ...raw.rd, az: Number(raw.rd.az), el: Number(raw.rd.el), frame: raw.rd.frame === 'in' ? 'in' : 'full' };
       if (!Number.isFinite(rd.az)) rd.az = 25;
       if (!Number.isFinite(rd.el)) rd.el = 11;
     }
@@ -514,6 +514,8 @@ function renderCard() {
           .map(([k, lab]) => `<option value="${k}" ${rd.lamp === k ? 'selected' : ''}>${AR ? lab.split(' · ')[0] : lab.split(' · ')[1]}</option>`).join('')}
       </select></label>
       <label class="f"><input type="checkbox" data-act="rd-strip" ${rd.strip ? 'checked' : ''}>${AR ? 'إضاءة داخلية' : 'Bandeaux LED'}</label>
+      <span class="seg">${[['full', 'كامل · Entier'], ['in', 'داخل · Intérieur']]
+        .map(([k, lab]) => `<button class="mini ${rd.frame === k ? 'on' : ''}" data-act="rd-frame" data-v="${k}" title="${AR ? 'تأطير الصورة' : 'Cadrage de l’image'}">${AR ? lab.split(' · ')[0] : lab.split(' · ')[1]}</button>`).join('')}</span>
     </div>
     <div class="row">
       <label class="f">${AR ? 'الزاوية' : 'Azimut'}<input type="range" min="-52" max="52" step="1" value="${rd.az}" data-act="rd-az"></label>
@@ -563,7 +565,7 @@ function rdRun() {
     rd3 = createRender3d({ seed: 7, onProgress: rdProgress, onDone: () => { const b = document.querySelector('[data-act="rd-stop"]'); if (b) b.disabled = true; render(); } });
   }
   rd3.stop();
-  rd3.build(state, { ...state.view, doors: true, contents: state.view.contents !== false, lamp: rd.lamp, strip: rd.strip }, { az: rd.az, el: rd.el }, rd.size);
+  rd3.build(state, { ...state.view, doors: true, contents: state.view.contents !== false, lamp: rd.lamp, strip: rd.strip, frame: rd.frame }, { az: rd.az, el: rd.el }, rd.size);
   rd3.sig = rdSig();
   rd3.attach(document.getElementById('rdCanvas'));
   rd3.run();
@@ -1404,6 +1406,15 @@ document.getElementById('app').addEventListener('click', async (e) => {
   else if (act === 'rd-run') rdRun();
   else if (act === 'rd-stop') { if (rd3) rd3.stop(); render(); }
   else if (act === 'rd-size') { rd.size = v; writeSettings(); render(); }
+  else if (act === 'rd-frame') {
+    // Like the camera sliders: the framing is a lens decision, so the picture stays valid and is only
+    // marked stale — the shop presses «تصيير» again when it likes the crop.
+    rd.frame = v;
+    writeSettings();
+    render();
+    const st = document.getElementById('rdStat');
+    if (st && rd3) st.textContent = lang === 'ar' ? 'التأطير تبدّل — أعد التصيير' : 'Cadrage modifié — relancez le rendu';
+  }
   else if (act === 'rd-png') {
     if (rd3) rd3.download(`dawaleeb-${slug(state.meta.ref || state.meta.name, 'rendu')}.png`);
   }

@@ -7,7 +7,7 @@
  * render with the network off.
  */
 import { prepare, sampleBand, paintAccum, mulberry32 } from './trace.js';
-import { sceneOf, cameraFor } from './scene.js';
+import { sceneOf, cameraFor, frameCam } from './scene.js';
 
 /* Sized for the machine the atelier actually owns: the kernel costs about 7 µs per pixel-sample,
  * so a final frame is a few minutes of background work that paints itself while you keep quoting,
@@ -43,7 +43,7 @@ export function createRender3d(opts = {}) {
     // the scene needs the eye side to know which wall of a drawn room the shot looks through
     const scene = sceneOf(project, { ...view, contents: view.contents !== false, az: camOpts.az });
     prepare(scene, { bounces: sizeKey === 'draft' ? 2 : 3, exposure: camOpts.exposure == null ? 1.05 : camOpts.exposure });
-    const cam = cameraFor(scene, { ...camOpts, aspect: size.w / size.h });
+    const cam = cameraFor(scene, { ...camOpts, ...frameCam(scene, view.frame), aspect: size.w / size.h });
     self.scene = scene;
     self.cam = cam;
     self.w = size.w;

@@ -10,7 +10,7 @@ import assert from 'node:assert/strict';
 import { defaultProject, clone } from '../src/core/model.js';
 import { buildLayout, cutList, doorLeaves } from '../src/core/geometry.js';
 import { BOARDS, board } from '../src/core/materials.js';
-import { sceneOf, cameraFor, obb, prim, LAMPS, bounds } from '../src/core/scene.js';
+import { sceneOf, cameraFor, frameCam, obb, prim, LAMPS, bounds } from '../src/core/scene.js';
 import { buildBvh, prepare, intersect, occluded, tonemap, mulberry32, paintAccum, materialOf, surfaceColor } from '../src/core/trace.js';
 import { RENDER_SIZES, createRender3d } from '../src/core/render3d.js';
 import { propsFor } from '../src/core/views.js';
@@ -526,6 +526,24 @@ test('no garment crosses the column it hangs in', () => {
   });
 });
 
+/* A rail is a row of hangers leaned every which way and staggered in depth, and a box turned about the
+ * vertical axis reaches further in depth than its own half-thickness. The stagger is paid for out of the
+ * room behind it, so that no lean puts cloth through the fond on any rail the seed can produce. */
+test('no lean or stagger puts a garment through the back panel', () => {
+  const p = base();
+  const L = buildLayout(p);
+  for (const seed of ['dlo', 'a', 'mm', 'zq7', 'rail-3', '40/60']) {
+    const opt = { contents: true, seed };
+    const s = sceneOf(p, opt);
+    const hung = s.prims.filter((q) => q.part === 'cloth' || q.part === 'hanger');
+    assert.ok(hung.length > 40, `seed ${seed} stocked nothing to test`);
+    for (const q of hung) {
+      assert.ok(q.aabb[2] >= -L.g.P + 0.5, `seed ${seed}: ${q.part} leans ${(-q.aabb[2] - L.g.P).toFixed(1)} cm through the fond`);
+      assert.ok(q.aabb[5] <= -0.5, `seed ${seed}: ${q.part} hangs outside the carcass`);
+    }
+  }
+});
+
 /* A flat tone on a flat box is what made the clothes read as painted card. The cloth has to arrive as
  * cloth: matte, fuzzy at grazing angles, and with a thread count that changes across the panel. */
 test('cloth is woven rather than painted', () => {
@@ -590,4 +608,29 @@ test('a drawn room closes the corner without pushing the lens back', () => {
     'a garment sits behind the fond plane');
   const ceiling = s.prims.filter((q) => q.part === 'wall').map((q) => q.aabb[3]).sort((a, b) => b - a)[0];
   assert.ok(ceiling >= carcass[4], 'the ceiling is below the top of the wardrobe');
+});
+
+/* « داخل · Intérieur » is the framing the reference photos use. It is a lens decision and nothing else:
+ * the traced scene must come out byte-identical, and the close-up has to land on the clothes — the rail
+ * is where they hang from, but a garment occupies the metre *below* it. */
+test('the close-up frames the clothes and never touches the furniture', () => {
+  const p = base();
+  const view = { contents: true, doors: true };
+  const s = sceneOf(p, view);
+  assert.deepEqual(frameCam(s, 'full'), {}, 'the default framing stopped being the old camera');
+  assert.ok(s.focus, 'a wardrobe with a hanging row has no rail to aim at');
+  const f = frameCam(s, 'in');
+  assert.ok(f.dist < s.radius * 2, `the close-up is no closer: ${f.dist} of ${s.radius}`);
+  assert.ok(f.target[2] > s.focus[2], 'the lens aims deeper than the rail, not out at the doors');
+  assert.ok(f.target[1] < s.focus[1], 'the target sits above the rail instead of down the garment');
+  const cam = cameraFor(s, { ...f, aspect: 1.48 });
+  assert.ok(cam.pos[2] > 0, 'the close-up parked the lens inside the carcass');
+  assert.ok(cam.dist < s.radius * 3.9, 'cameraFor ignored the requested distance');
+  assert.equal(sceneOf(p, { ...view, frame: 'in' }).prims.length, s.prims.length, 'the framing changed geometry');
+  const bare = base();
+  bare.global.doorType = 'none';
+  bare.modules.forEach((m) => { m.rows = m.rows.filter((r) => r.type !== 'hanging'); });
+  const nb = sceneOf(bare, view);
+  assert.equal(nb.focus, null, 'a wardrobe with no rail invented a focus');
+  assert.ok(frameCam(nb, 'in').target === nb.target, 'with no rail the close-up lost its fallback');
 });
