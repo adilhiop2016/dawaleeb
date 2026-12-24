@@ -377,6 +377,18 @@ export function cutOffsets(p) {
 }
 
 
+// The shop adds a coupe where the sheet has none yet: the middle of the first column still uncut.
+// Two traces through one column would print the same section twice, so a cut carcass answers null.
+export function nextCut(p, taken = []) {
+  const { g, mods } = buildLayout(p);
+  const column = (x) => (mods.find((m) => x >= m.x0 && x <= m.x1) || {}).id;
+  const used = new Set(taken.map(column));
+  const free = mods.find((m) => !used.has(m.id));
+  if (!free) return null;
+  const at = Math.round((free.x0 + free.x1) / 2);
+  return at > 0 && at < g.L ? at : null;
+}
+
 export const SLIDE_LENGTHS = [25, 30, 35, 40, 45, 50, 55];
 // The glisse never outruns the box: the longest standard length that still fits the drawer depth.
 export function slideLengthFor(depth) {

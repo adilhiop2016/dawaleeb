@@ -46,9 +46,9 @@ bloquer le site.
 | --- | --- |
 | `src/core/model.js` | arborescence du projet, valeurs par défaut, **stock de chutes** et `hydrate()` des anciens fichiers |
 | `src/core/materials.js` | **catalogue de 19 panneaux** : code, épaisseur, prix MAD/m², aspect (uni / bois / pierre) |
-| `src/core/geometry.js` | normalisation, implantation, **nomenclature/débit**, `drawerBox()`, ferrures, cinématique des portes, `composition()`, `cutOffsets()`, **`cm()` : seul passage mm → cm** |
+| `src/core/geometry.js` | normalisation, implantation, **nomenclature/débit**, `drawerBox()`, ferrures, cinématique des portes, `composition()`, `cutOffsets()`, `nextCut()`, **`cm()` : seul passage mm → cm** |
 | `src/core/props.js` | placement déterministe du linge (penderie, piles, paniers, réserves, chaussures) |
-| `src/core/views.js` | isométrique, vue de face, coupes A-A et B-B, plan (SVG) + rendu procédural |
+| `src/core/views.js` | isométrique, vue de face, coupes A-A à D-D, plan (SVG) + rendu procédural, largeurs papier et `heroTracks()` |
 | `src/core/scene.js` | **scène du tracer** : chaque pièce du layout devient un OBB yawé (épaisseur réelle du matériau, porte ouverte = vantail pivoté), + stage (sol/mur), `LAMPS` et la rig lumière visée |
 | `src/core/trace.js` | **path tracer maison** : BVH sur tableaux plats, aires lumineuses rectangulaires, rebonds diffus cosinus, tonemap filmique, `sampleBand` / `paintAccum` |
 | `src/core/render3d.js` | **pilote progressif** : un échantillon par bande, `MessageChannel` (pas `setTimeout`), PNG exporté du canvas, `renderStill()` pour l'impression |
@@ -318,6 +318,14 @@ vantail à 45° dans l'image, avec son épaisseur réelle (`board(mat).t`).
   `cleanSections()` : une vieille sauvegarde avec une seule section garde la place que l’atelier lui
   avait donnée et gagne la seconde **dans une autre colonne** — deux traces dans la même colonne
   dessineraient la même coupe deux fois. `V.cutMarks(state.sections)` est la seule source des lettres.
+- **« + » letter une troisième coupe sans gaspiller de papier** — les pastilles `مقطع A / B / C` règlent
+  chaque trace au clavier, `cut-add` et `cut-del` ajoutent ou retirent une coupe, **une par colonne**
+  jusqu'à quatre : `nextCut()` (`geometry.js`) répond `null` dès que toutes les colonnes sont tracées
+  et le bouton se grise (sur un deux colonnes, il est mort d'emblée). `V.heroTracks()` décide du prix :
+  la perspective retombe sur la largeur d'élévation — 112 mm, donc **1:25 comme les coupes** — et la
+  ligne hero prend B-B **et** C-C, ce qui garde une planche à trois coupes sur **3 pages** ; une
+  quatrième (D-D) tombe dans `.figrow.strips` et coûte la page suivante. Le pas de la ligne vient du
+  même objet, donc `tests/units.test.js` vérifie la largeur imprimée et non une copie dans le CSS.
 - **Largeurs en millimètres, pas en `fr`** — `sheetTab()` pose `--elev/--coupe/--plan/--axo` sur
   `.sheet`, `styles.css` en fait les colonnes des `.figrow`, et `fig()` signe la légende avec le même
   nombre. Un `1fr` ne promet aucune largeur : la légende aurait pu écrire 1:25 pendant que le dessin

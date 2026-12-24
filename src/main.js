@@ -1,5 +1,5 @@
 import { defaultProject, clone, hydrate, cleanStock, cleanPayments, PAY_MODES } from './core/model.js';
-import { buildLayout, cutList, doorCount, drawerBox, composition, cutOffsets, SLIDE_LENGTHS, EDGE_TYPES, EDGE_LABELS, edgeTypeOf } from './core/geometry.js';
+import { buildLayout, cutList, doorCount, drawerBox, composition, cutOffsets, nextCut, SLIDE_LENGTHS, EDGE_TYPES, EDGE_LABELS, edgeTypeOf } from './core/geometry.js';
 import { advisories } from './core/rules.js';
 import { nestFor, nestSummary, harvestOffcuts, stockArea } from './core/nest.js';
 import { quote, invoice, hardwareRows } from './core/price.js';
@@ -235,7 +235,7 @@ const HINGE_OPTS = [
 ];
 const unitKey = (k) => UNIT_KEYS[k] || 'mad_m2';
 
-const MUTATING = new Set(['preset', 'reset', 'add-module', 'del-module', 'add-row', 'ins', 'del-row', 'up', 'down', 'flex', 'org', 'new', 'open', 'import-json', 'mat', 'quality', 'seed', 'open-all', 'close-all', 'animate', 'stock-add', 'stock-del', 'stock-clear', 'stock-harvest', 'photo-add', 'sheet-reset', 'auto-ref', 'pay-add', 'pay-del', 'save-client', 'use-client', 'del-client']);
+const MUTATING = new Set(['preset', 'reset', 'add-module', 'del-module', 'add-row', 'ins', 'del-row', 'up', 'down', 'flex', 'org', 'cut-add', 'cut-del', 'new', 'open', 'import-json', 'mat', 'quality', 'seed', 'open-all', 'close-all', 'animate', 'stock-add', 'stock-del', 'stock-clear', 'stock-harvest', 'photo-add', 'sheet-reset', 'auto-ref', 'pay-add', 'pay-del', 'save-client', 'use-client', 'del-client']);
 
 function render() {
   persist();
@@ -604,16 +604,27 @@ function sheetTab() {
   const q = quote(state, margin, { plan });
   const avis = advisories(state, { plan });
   const coupeFig = (c) => fig(`${bi('قطع', 'Coupe')} ${c.letter}-${c.letter} · ${c.at} ${bi('سم', 'cm')}`, c.svg, PAPER.coupe);
-  return `<div class="sheet" style="--elev:${PAPER.elev}mm;--coupe:${PAPER.coupe}mm;--plan:${PAPER.plan}mm;--axo:${PAPER.axo}mm">
+  // The reference prancha lets the shop letter a third coupe with a « + »: one per column, because
+  // two traces through one column draw the same section twice. B and C ride the perspective row the
+  // way the reference rides its second CORTE, so a three-coupe sheet stays on three pages instead of
+  // spending a fourth on one band; only a fourth coupe falls to its own band.
+  const hero = V.heroTracks(PAPER, coupes.length - 1);
+  const heroCoupes = coupes.slice(1, 1 + hero.coupes);
+  const stripCoupes = coupes.slice(1 + hero.coupes);
+  const axoTrack = hero.axo;
+  const moreCut = nextCut(state, state.sections);
+  const cutCtl = coupes
+    .map(
+      (c, i) =>
+        `<span class="cutctl"><span class="cutname">${bi('مقطع', 'Coupe')} <b>${c.letter}</b></span><input type="number" step="5" value="${c.at}" data-bind="sections.${i}">${coupes.length > 1 ? `<button class="mini x" data-act="cut-del" data-i="${i}" title="${lang === 'ar' ? 'احذف هذا المقطع' : 'Supprimer cette coupe'}">×</button>` : ''}</span>`,
+    )
+    .join('');
+  return `<div class="sheet" style="--elev:${PAPER.elev}mm;--coupe:${PAPER.coupe}mm;--plan:${PAPER.plan}mm;--axo:${axoTrack}mm;--herogap:${hero.gap}px">
     <div class="row" style="justify-content:space-between;margin-bottom:10px">
       <div><strong>${esc(state.meta.name)}</strong> <span class="mut">${g.L}×${g.H}×${g.P} cm</span></div>
       <div class="row noprint">
-        ${coupes
-          .map(
-            (c, i) =>
-              `<label class="f">${lang === 'ar' ? `مقطع ${c.letter}` : `Coupe ${c.letter}`}<input type="number" step="5" value="${c.at}" data-bind="sections.${i}"></label>`,
-          )
-          .join('')}
+        ${cutCtl}
+        <button class="mini" data-act="cut-add" ${moreCut === null ? 'disabled' : ''} title="${moreCut === null ? bi('كل أعمدة الدولاب مقطوعة', 'toutes les colonnes sont coupées') : `${bi('أضف مقطعا', 'ajouter une coupe')} ${String.fromCharCode(65 + coupes.length)}`}">+</button>
         <span class="seg" title="${lang === 'ar' ? 'ورق الطباعة' : 'Papier d’impression'}">${['a4', 'a3']
           .map((k) => `<button class="mini ${paper === k ? 'on' : ''}" data-act="paper" data-v="${k}">${k.toUpperCase()}</button>`).join('')}</span>
         <button class="btn" data-act="png-axo" title="${lang === 'ar' ? 'صوّر المنظور PNG للواتساب' : 'Enregistrer la perspective en PNG'}">PNG ↓</button>
@@ -635,11 +646,12 @@ function sheetTab() {
         ${nomenBlock(q)}
       </div>
     </div>
-    <div class="figrow hero${coupes[1] ? '' : ' solo'}">
-      ${fig(bi('منظور', 'Perspective'), axoView, PAPER.axo)}
-      ${coupes[1] ? coupeFig(coupes[1]) : ''}
+    <div class="figrow hero${coupes[1] ? (hero.coupes > 1 ? ' trio' : '') : ' solo'}">
+      ${fig(bi('منظور', 'Perspective'), axoView, axoTrack)}
+      ${heroCoupes.map(coupeFig).join('')}
       ${titleBlock(q)}
     </div>
+    ${stripCoupes.length ? `<div class="figrow strips">${stripCoupes.map(coupeFig).join('')}</div>` : ''}
   </div>`;
 }
 
@@ -1446,6 +1458,15 @@ document.getElementById('app').addEventListener('click', async (e) => {
   else if (act === 'close-all') { tweenDoors(0); }
   else if (act === 'animate') { tweenDoors(Number(v) || 90); }
   else if (act === 'org') { state.sections = cutOffsets(state); render(); }
+  else if (act === 'cut-add') {
+    const at = nextCut(state, state.sections);
+    if (at) state.sections = [...state.sections, at];
+    render();
+  } else if (act === 'cut-del') {
+    const kept = state.sections.filter((_, i) => i !== Number(el.dataset.i));
+    state.sections = kept.length ? kept : cutOffsets(state);
+    render();
+  }
   else if (act === 'dense') { dense = el.checked; writeSettings(); render(); }
   else if (act === 'save') {
     currentId = saveProject(currentId, state);

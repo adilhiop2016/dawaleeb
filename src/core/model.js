@@ -106,7 +106,7 @@ function cleanSections(stored, p) {
   const seen = new Set();
   [...inside, ...cutOffsets(p)].forEach((n) => {
     const v = Math.round(n);
-    if (out.length >= 2 || v <= 0 || v >= L || seen.has(column(v))) return;
+    if (out.length >= 4 || v <= 0 || v >= L || seen.has(column(v))) return;
     seen.add(column(v));
     out.push(v);
   });

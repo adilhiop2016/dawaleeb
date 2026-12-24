@@ -34,6 +34,15 @@ export const SHEET_PAPER = { elev: 112, coupe: 38, plan: 175, axo: 150 };
 export const SHEET_PAPER_A3 = { elev: 163, coupe: 55, plan: 254, axo: 218 };
 export const paperFor = (size) => (size === 'a3' ? SHEET_PAPER_A3 : SHEET_PAPER);
 
+// The hero row is the perspective, the coupes after A-A, and the cartouche. Its band is fixed, so a
+// third coupe is paid for by the perspective: it falls back to the elevation track and the gaps
+// tighten, and the cartouche keeps its width either way. The same numbers reach the stylesheet as
+// custom properties, so the row, its caption and the budget test describe one layout.
+export const heroTracks = (P, extra) => {
+  const coupes = Math.min(2, Math.max(0, extra));
+  return { coupes, axo: coupes > 1 ? P.elev : P.axo, gap: coupes > 1 ? 8 : 12 };
+};
+
 const pr = (x, y, z = 0) => [x + KX * z, -y + KY * z];
 const pts = (arr) => arr.map(([a, b]) => `${a.toFixed(2)},${b.toFixed(2)}`).join(' ');
 const rad = (d) => (d * Math.PI) / 180;

@@ -1,9 +1,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { defaultProject, clone, hydrate } from '../src/core/model.js';
-import { buildLayout, cutList, drawerBox, composition, cutOffsets, hardware, cm, BACK_RECESS, BACK_REVEAL, FRONT_REVEAL, DRAWER_CLEAR } from '../src/core/geometry.js';
+import { buildLayout, cutList, drawerBox, composition, cutOffsets, nextCut, hardware, cm, BACK_RECESS, BACK_REVEAL, FRONT_REVEAL, DRAWER_CLEAR } from '../src/core/geometry.js';
 import { quote } from '../src/core/price.js';
-import { front, plan, section, axo, scaleOf, vbSpan, paperBox, paperFor, cutMarks, SHEET_PAPER, SHEET_PAPER_A3, fmt } from '../src/core/views.js';
+import { front, plan, section, axo, scaleOf, vbSpan, paperBox, paperFor, heroTracks, cutMarks, SHEET_PAPER, SHEET_PAPER_A3, fmt } from '../src/core/views.js';
 import { board, resolveMat } from '../src/core/materials.js';
 
 const base = () => clone(defaultProject());
@@ -248,6 +248,15 @@ test('every prancha row fits its paper width', () => {
     const cartouche = BAND[size] - used;
     assert.ok(cartouche >= 78, `${size.toUpperCase()} leaves the cartouche ${cartouche.toFixed(1)} mm`);
     assert.ok(used - cartouche > 60, `${size.toUpperCase()} wastes ${BAND[size] - used} mm beside the perspective`);
+    // The shop's « + » puts a second coupe in this row too. The perspective pays for it, so the row
+    // must still hold three figures and a readable cartouche — otherwise the sheet gains a page.
+    const H = heroTracks(P, 2);
+    assert.equal(H.axo, P.elev, `${size.toUpperCase()} keeps the elevation width for the perspective`);
+    const trio = H.axo + H.coupes * P.coupe + 6.4;
+    assert.ok(trio <= BAND[size], `${size.toUpperCase()} three-coupe hero row needs ${trio} mm of ${BAND[size]}`);
+    const trioCart = BAND[size] - trio;
+    assert.ok(trioCart >= 78, `${size.toUpperCase()} leaves the cartouche ${trioCart.toFixed(1)} mm with three coupes`);
+    assert.ok(trioCart <= 120, `${size.toUpperCase()} leaves ${trioCart.toFixed(1)} mm of empty band beside the cartouche`);
   });
 });
 
@@ -313,6 +322,35 @@ test('the coupes are lettered where the carcass actually differs', () => {
 
   const outside = hydrate({ ...clone(defaultProject()), sections: [999, -4] });
   outside.sections.forEach((x) => assert.ok(x > 0 && x < outside.global.L, `a ${x} cm trace is off the carcass`));
+});
+
+// The « + » on the prancha has to find a column nobody has cut yet, and fall silent once the
+// carcass is fully lettered: a third strip repeating the second drawing wastes half an A4 page.
+test('a further coupe is offered only on an uncut column', () => {
+  const wide = base();
+  wide.global.L = 300;
+  wide.modules = ['hanging', 'shelf', 'drawer'].map((type, i) => ({
+    id: `c${i}`,
+    w: 100,
+    doors: 2,
+    open: 0,
+    hingeSide: 'left',
+    mat: {},
+    rows: [{ id: `k${i}`, type, h: 200, fill: 1, ...(type === 'drawer' ? { qty: 3 } : {}) }],
+  }));
+  const { mods } = buildLayout(wide);
+  const column = (x) => (mods.find((m) => x >= m.x0 && x <= m.x1) || {}).id;
+
+  assert.equal(mods.length, 3, 'the three-column carcass lost a column');
+  assert.equal(cutOffsets(wide).length, 2, 'the automatic layout still letters two coupes');
+  const third = nextCut(wide, cutOffsets(wide));
+  assert.ok(third, 'a three-column carcass offers no third coupe');
+  assert.ok(!cutOffsets(wide).map(column).includes(column(third)), 'the new coupe lands on a cut column');
+  assert.equal(nextCut(wide, [...cutOffsets(wide), third]), null, 'a fully lettered carcass offers nothing more');
+  assert.deepEqual(cutMarks([60, 120, 180, 240]).map((c) => c.letter), ['A', 'B', 'C', 'D'], 'the traces lost their letters');
+
+  const kept = hydrate({ ...wide, sections: [40, 130, 260, 20] });
+  assert.deepEqual(kept.sections, [40, 130, 260], 'a saved draft keeps one coupe per column, in the order typed');
 });
 
 // Labels printed on top of each other are unreadable on paper and invisible in the markup, so the
