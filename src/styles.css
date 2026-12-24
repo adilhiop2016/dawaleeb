@@ -117,15 +117,22 @@ ul.rows li.sel { border-color: var(--red); background: #fff5f6; }
 .rdwrap canvas.off { display: none; }
 .rdhint { color: #8d8d97; font-size: 12px; padding: 34px 10px; text-align: center; }
 .sheet { background: #fff; border: 1px solid var(--line); border-radius: 12px; padding: 14px; }
+/* The prancha rows are ruled in millimetres so a caption cannot lie, which makes them wider than a
+   phone. On screen the sheet scrolls sideways instead of re-flowing; the paper always gets the row
+   it was signed for. */
+@media screen { .sheet { overflow-x: auto; } }
 .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
 .grid3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; }
 /* A prancha row is sized so its figures land at the same height: the elevation and the coupe
-   share a row because the section is a narrow strip, not a second elevation. */
+   share a row because the section is a narrow strip, not a second elevation. The tracks come from
+   V.SHEET_PAPER as millimetres, so the width a figure prints at is the width its caption signed. */
 .figrow { display: grid; gap: 12px; margin-top: 12px; align-items: start; }
-.figrow.ortho { grid-template-columns: 1fr 1fr .36fr; }
-.figrow.mid { grid-template-columns: 1.9fr 1fr; }
-.figrow.hero { grid-template-columns: 1.6fr 1fr; }
-.figrow.hero .tblock { margin-top: 0; grid-template-columns: 1fr 1fr; align-content: start; }
+.figrow > * { min-width: 0; }
+.figrow.ortho { grid-template-columns: var(--elev) var(--elev) var(--coupe); }
+.figrow.mid { grid-template-columns: var(--plan) 1fr; }
+.figrow.hero { grid-template-columns: var(--axo) var(--coupe) 1fr; }
+.figrow.hero.solo { grid-template-columns: var(--axo) 1fr; }
+.figrow.hero .tblock { margin-top: 0; grid-template-columns: 1fr; align-content: start; }
 .fig { border: 1px solid var(--line); border-radius: 10px; padding: 8px; background: #fff; }
 .fig svg { display: block; width: 100%; height: auto; }
 .fig h4 { margin: 0 0 6px; font-size: 12px; color: var(--mut); display: flex; justify-content: space-between; gap: 8px; }

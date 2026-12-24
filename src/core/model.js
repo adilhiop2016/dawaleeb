@@ -1,4 +1,5 @@
 import { DEFAULT_MAT, BOARDS, board, EDGE_TYPES } from './materials.js';
+import { cutOffsets, buildLayout } from './geometry.js';
 
 export const COMPARTMENTS = ['shelf', 'hanging', 'drawer', 'shoe', 'reserve'];
 
@@ -89,6 +90,29 @@ export function cleanPayments(list) {
     .sort((a, b) => (a.at === b.at ? a.id.localeCompare(b.id) : a.at.localeCompare(b.at)));
 }
 
+// A draft saved before the prancha lettered a second coupe keeps the trace its shop drew and gains
+// the B-B through another column. An offset outside the carcass would slice empty air, so it is
+// dropped rather than clamped: clamping lands the trace on a side panel and the section reads as a
+// wall. Two traces through one column draw the same section twice, so the sheet gets one per column.
+function cleanSections(stored, p) {
+  const L = p.global.L;
+  const { mods } = buildLayout(p);
+  const column = (x) => (mods.find((m) => x >= m.x0 && x <= m.x1) || {}).id;
+  const inside = (Array.isArray(stored) ? stored : [])
+    .map(Number)
+    .filter((n) => Number.isFinite(n) && n > 0 && n < L)
+    .map(Math.round);
+  const out = [];
+  const seen = new Set();
+  [...inside, ...cutOffsets(p)].forEach((n) => {
+    const v = Math.round(n);
+    if (out.length >= 2 || v <= 0 || v >= L || seen.has(column(v))) return;
+    seen.add(column(v));
+    out.push(v);
+  });
+  return out.length ? out : [Math.round(L / 2)];
+}
+
 export function hydrate(p) {
   if (!p || !Array.isArray(p.modules)) return defaultProject();
   const d = defaultProject();
@@ -112,7 +136,7 @@ export function hydrate(p) {
   // Projects saved before glisses were priced by length carry one number: it was the 50 cm pair.
   if (typeof mats.slide.mad === 'number') mats.slide.mad = { ...d.materials.slide.mad, 50: mats.slide.mad };
   else mats.slide.mad = { ...d.materials.slide.mad, ...(mats.slide.mad || {}) };
-  return {
+  const out = {
     ...p,
     meta: { ...d.meta, ...(p.meta || {}), payments: cleanPayments((p.meta || {}).payments) },
     global,
@@ -138,6 +162,8 @@ export function hydrate(p) {
       }),
     })),
   };
+  out.sections = cleanSections(p.sections, out);
+  return out;
 }
 
 export function defaultProject() {
@@ -184,7 +210,7 @@ export function defaultProject() {
     edgeTypes: {},
     stock: [],
     flexRow: 'r2',
-    sections: [60],
+    sections: [60, 180],
     materials: { ...DEFAULT_MATERIALS },
   };
 }

@@ -359,6 +359,24 @@ export function composition(p) {
   };
 }
 
+// Two coupes must show two different interiors: one rail through the penderie, one through the
+// tiroirs. Slicing the same plateau twice costs paper and teaches the saw nothing, so a carcass
+// with a single column of identical rows is lettered with one trace only.
+export function cutOffsets(p) {
+  const { g, mods } = buildLayout(p);
+  if (!mods.length) return [Math.round(g.L / 2)];
+  const mid = (m) => Math.round((m.x0 + m.x1) / 2);
+  const shape = (m) => m.rows.map((r) => r.type).join();
+  const first = mods.find((m) => m.rows.some((r) => r.type === 'hanging')) || mods[0];
+  const second =
+    mods.find((m) => m !== first && m.rows.some((r) => r.type === 'drawer')) ||
+    mods.find((m) => m !== first && shape(m) !== shape(first)) ||
+    mods.find((m) => m !== first);
+  const a = mid(first);
+  return second && mid(second) !== a ? [a, mid(second)] : [a];
+}
+
+
 export const SLIDE_LENGTHS = [25, 30, 35, 40, 45, 50, 55];
 // The glisse never outruns the box: the longest standard length that still fits the drawer depth.
 export function slideLengthFor(depth) {

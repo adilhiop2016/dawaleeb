@@ -1,5 +1,5 @@
 import { defaultProject, clone, hydrate, cleanStock, cleanPayments, PAY_MODES } from './core/model.js';
-import { buildLayout, cutList, doorCount, drawerBox, composition, SLIDE_LENGTHS, EDGE_TYPES, EDGE_LABELS, edgeTypeOf } from './core/geometry.js';
+import { buildLayout, cutList, doorCount, drawerBox, composition, cutOffsets, SLIDE_LENGTHS, EDGE_TYPES, EDGE_LABELS, edgeTypeOf } from './core/geometry.js';
 import { advisories } from './core/rules.js';
 import { nestFor, nestSummary, harvestOffcuts, stockArea } from './core/nest.js';
 import { quote, invoice, hardwareRows } from './core/price.js';
@@ -592,8 +592,10 @@ function sheetTab() {
     `<div class="fig"><h4>${title}</h4>${html}<div class="cap">${bi('مقياس', 'Échelle')} 1:${V.scaleOf(mm, V.vbSpan(html))}</div></div>`;
   const frontDoors = V.front(state, { ...v, doors: g.doorType !== 'none' });
   const frontBare = V.front(state, { ...v, doors: false });
-  const coupe = V.section(state, state.sections[0], v);
-  const planView = V.plan(state, { ...v, cut: state.sections[0] });
+  // A-A and B-B: the plan letters every trace the sheet cuts, and each coupe is drawn through it.
+  const cuts = V.cutMarks(state.sections);
+  const coupes = cuts.map((c) => ({ ...c, svg: V.section(state, c.at, v) }));
+  const planView = V.plan(state, { ...v, cuts });
   const axoView = V.axo(state, { ...v, doors: false });
   // One quote for the whole sheet: nesting twelve strategies twice would show as a stall on print.
   // The same plan feeds the advisories, so the sheet and its warnings describe one cutting job.
@@ -601,11 +603,17 @@ function sheetTab() {
   const plan = nestFor(state, panels, { stock: state.stock });
   const q = quote(state, margin, { plan });
   const avis = advisories(state, { plan });
-  return `<div class="sheet">
+  const coupeFig = (c) => fig(`${bi('قطع', 'Coupe')} ${c.letter}-${c.letter} · ${c.at} ${bi('سم', 'cm')}`, c.svg, PAPER.coupe);
+  return `<div class="sheet" style="--elev:${PAPER.elev}mm;--coupe:${PAPER.coupe}mm;--plan:${PAPER.plan}mm;--axo:${PAPER.axo}mm">
     <div class="row" style="justify-content:space-between;margin-bottom:10px">
       <div><strong>${esc(state.meta.name)}</strong> <span class="mut">${g.L}×${g.H}×${g.P} cm</span></div>
       <div class="row noprint">
-        <label class="f">${lang === 'ar' ? 'مقطع' : 'Coupe'}<input type="number" step="5" value="${state.sections[0]}" data-bind="sections.0"></label>
+        ${coupes
+          .map(
+            (c, i) =>
+              `<label class="f">${lang === 'ar' ? `مقطع ${c.letter}` : `Coupe ${c.letter}`}<input type="number" step="5" value="${c.at}" data-bind="sections.${i}"></label>`,
+          )
+          .join('')}
         <span class="seg" title="${lang === 'ar' ? 'ورق الطباعة' : 'Papier d’impression'}">${['a4', 'a3']
           .map((k) => `<button class="mini ${paper === k ? 'on' : ''}" data-act="paper" data-v="${k}">${k.toUpperCase()}</button>`).join('')}</span>
         <button class="btn" data-act="png-axo" title="${lang === 'ar' ? 'صوّر المنظور PNG للواتساب' : 'Enregistrer la perspective en PNG'}">PNG ↓</button>
@@ -615,7 +623,7 @@ function sheetTab() {
     <div class="figrow ortho">
       ${fig(bi('الواجهة بأبواب', 'Vue avec portes'), frontDoors, PAPER.elev)}
       ${fig(bi('الواجهة بلا أبواب', 'Vue sans portes'), frontBare, PAPER.elev)}
-      ${fig(`${bi('قطع', 'Coupe')} A-A · ${state.sections[0]} ${bi('سم', 'cm')}`, coupe, PAPER.coupe)}
+      ${coupeFig(coupes[0])}
     </div>
     <div class="figrow mid">
       ${fig(bi('مسقط أفقي', 'Plan'), planView, PAPER.plan)}
@@ -627,8 +635,9 @@ function sheetTab() {
         ${nomenBlock(q)}
       </div>
     </div>
-    <div class="figrow hero">
+    <div class="figrow hero${coupes[1] ? '' : ' solo'}">
       ${fig(bi('منظور', 'Perspective'), axoView, PAPER.axo)}
+      ${coupes[1] ? coupeFig(coupes[1]) : ''}
       ${titleBlock(q)}
     </div>
   </div>`;
@@ -1436,7 +1445,7 @@ document.getElementById('app').addEventListener('click', async (e) => {
   else if (act === 'open-all') { tweenDoors(90); }
   else if (act === 'close-all') { tweenDoors(0); }
   else if (act === 'animate') { tweenDoors(Number(v) || 90); }
-  else if (act === 'org') { state.sections = [Math.round(state.global.P / 2)]; render(); }
+  else if (act === 'org') { state.sections = cutOffsets(state); render(); }
   else if (act === 'dense') { dense = el.checked; writeSettings(); render(); }
   else if (act === 'save') {
     currentId = saveProject(currentId, state);

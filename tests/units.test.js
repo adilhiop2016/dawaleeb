@@ -1,12 +1,14 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { defaultProject, clone, hydrate } from '../src/core/model.js';
-import { buildLayout, cutList, drawerBox, composition, hardware, cm, BACK_RECESS, BACK_REVEAL, FRONT_REVEAL, DRAWER_CLEAR } from '../src/core/geometry.js';
+import { buildLayout, cutList, drawerBox, composition, cutOffsets, hardware, cm, BACK_RECESS, BACK_REVEAL, FRONT_REVEAL, DRAWER_CLEAR } from '../src/core/geometry.js';
 import { quote } from '../src/core/price.js';
-import { front, plan, section, axo, scaleOf, vbSpan, paperBox, SHEET_PAPER, SHEET_PAPER_A3, paperFor, fmt } from '../src/core/views.js';
+import { front, plan, section, axo, scaleOf, vbSpan, paperBox, paperFor, cutMarks, SHEET_PAPER, SHEET_PAPER_A3, fmt } from '../src/core/views.js';
 import { board, resolveMat } from '../src/core/materials.js';
 
 const base = () => clone(defaultProject());
+// The prancha letters its traces in order; the plan and every coupe title read this same list.
+const cuts = (s) => cutMarks(s.sections);
 const find = (panels, kind, id) => panels.find((x) => x.kind === kind && (!id || x.moduleId === id));
 const nH = (svg) => [...String(svg).matchAll(/H([-\d.]+)/g)].map((m) => Number(m[1]));
 
@@ -208,22 +210,45 @@ test('the prancha figures land inside the paper they print on', () => {
   const s = base();
   const P = SHEET_PAPER;
   const band = (svg, mm) => paperBox(String(svg), mm).h;
-  const elev = band(front(s, OPT({ doors: true })), P.elev);
-  const coupe = band(section(s, s.sections[0], OPT({})), P.coupe);
+  const elevSvg = front(s, OPT({ doors: true }));
+  const elev = band(elevSvg, P.elev);
+  const scale = (svg, mm) => scaleOf(mm, vbSpan(String(svg)));
+  const coupes = cuts(s).map((c) => section(s, c.at, OPT({})));
   const planH = band(plan(s, OPT({})), P.plan);
   const axoH = band(axo(s, OPT({})), P.axo);
-  assert.ok(Math.abs(elev - coupe) / elev < 0.12, `ortho row: elevation ${elev} mm against a ${coupe} mm coupe`);
-  [['elevation', elev], ['coupe', coupe], ['plan', planH], ['perspective', axoH]].forEach(([n, h]) =>
+  assert.ok(coupes.length === 2, `the prancha letters ${coupes.length} coupes`);
+  coupes.forEach((svg, i) => {
+    const h = band(svg, P.coupe);
+    assert.ok(Math.abs(elev - h) / elev < 0.12, `row ${i}: elevation ${elev} mm against a ${h} mm coupe`);
+    assert.ok(h <= 194, `the ${cuts(s)[i].letter}-${cuts(s)[i].letter} coupe is ${h} mm tall on a 194 mm band`);
+    assert.ok(h > 70, `a ${h} mm coupe cannot carry the depth cotes`);
+    assert.equal(
+      scale(elevSvg, P.elev),
+      scale(svg, P.coupe),
+      `coupe ${cuts(s)[i].letter} must be measured with the same scale rule as the elevation`,
+    );
+  });
+  [['elevation', elev], ['plan', planH], ['perspective', axoH]].forEach(([n, h]) =>
     assert.ok(h <= 194, `the ${n} is ${h} mm tall on a 194 mm band`),
   );
-  assert.ok(coupe > 70, `a ${coupe} mm coupe cannot carry the depth cotes`);
   assert.ok(axoH > 100, `a ${axoH} mm perspective is not the client's figure`);
-  const scale = (svg, mm) => scaleOf(mm, vbSpan(String(svg)));
-  assert.equal(
-    scale(front(s, OPT({ doors: true })), P.elev),
-    scale(section(s, s.sections[0], OPT({})), P.coupe),
-    'the elevation and its coupe must be measured with one scale rule',
-  );
+});
+
+// The rows are laid out in millimetres taken from the same constants the captions sign with, so a
+// row that overhangs the paper would clip the coupe strip and the cartouche on the printed sheet.
+test('every prancha row fits its paper width', () => {
+  const BAND = { a4: 278, a3: 396 };
+  Object.keys(BAND).forEach((size) => {
+    const P = paperFor(size);
+    const row = (...w) => w.reduce((a, b) => a + b, 0) + 6.4;
+    assert.ok(row(P.elev, P.elev, P.coupe) <= BAND[size], `${size.toUpperCase()} ortho row needs ${row(P.elev, P.elev, P.coupe)} mm of ${BAND[size]}`);
+    assert.ok(row(P.plan) <= BAND[size], `${size.toUpperCase()} plan leaves nothing for the side column`);
+    const used = row(P.axo, P.coupe);
+    assert.ok(used <= BAND[size], `${size.toUpperCase()} hero row needs ${used} mm of ${BAND[size]}`);
+    const cartouche = BAND[size] - used;
+    assert.ok(cartouche >= 78, `${size.toUpperCase()} leaves the cartouche ${cartouche.toFixed(1)} mm`);
+    assert.ok(used - cartouche > 60, `${size.toUpperCase()} wastes ${BAND[size] - used} mm beside the perspective`);
+  });
 });
 
 // The overall width cote and the column cotes are two rails, one above the other: stacked on the
@@ -243,27 +268,58 @@ test('the elevation stacks its width cotes on two rails', () => {
   );
 });
 
-// The plan is where the shop measures the length, and the prancha names its coupe A-A: the length
-// cote and the cut trace have to be drawn, and drawn where the paper can see them.
-test('the plan carries its length cote and the A-A trace', () => {
+// The plan is where the shop measures the length, and the prancha names its coupes A-A and B-B:
+// every trace has to be drawn, lettered, and drawn where the paper can see it.
+test('the plan carries its length cote and both cut traces', () => {
   const s = base();
-  const cut = s.sections[0];
-  const svg = String(plan(s, OPT({ cut })));
+  const svg = String(plan(s, OPT({ cuts: cuts(s) })));
   assert.ok(svg.includes(`>${fmt(s.global.L)}<`), 'the plan lost its overall length cote');
-  const trace = /<path d="M([-\d.]+) [-\d.]+V[-\d.]+" stroke="#d0021b"[^>]*stroke-dasharray="([-\d. ]+)"/.exec(svg);
-  assert.ok(trace, 'the plan has no A-A cut trace');
-  assert.equal(Number(trace[1]), cut, `the cut trace is at ${trace[1]}, not at the coupe ${cut}`);
-  assert.ok(trace[2].startsWith('7 '), 'a plain dashed line reads as a plateau, not as a cut');
-  const labels = [...svg.matchAll(/<text x="([-\d.]+)" y="[-\d.]+" text-anchor="middle"[^>]*>A<\/text>/g)];
-  assert.equal(labels.length, 2, 'a coupe line is lettered A at both ends');
-  labels.forEach((m) => assert.equal(Number(m[1]), cut, 'an A label drifted off the trace'));
+  const traces = [...svg.matchAll(/<path d="M([-\d.]+) [-\d.]+V[-\d.]+" stroke="#d0021b"[^>]*stroke-dasharray="([-\d. ]+)"/g)];
+  assert.equal(traces.length, s.sections.length, `${traces.length} cut traces for ${s.sections.length} coupes`);
+  traces.forEach((t, i) => {
+    assert.equal(Number(t[1]), s.sections[i], `trace ${i} is at ${t[1]}, not at the coupe ${s.sections[i]}`);
+    assert.ok(t[2].startsWith('7 '), 'a plain dashed line reads as a plateau, not as a cut');
+  });
+  cuts(s).forEach(({ letter, at }) => {
+    const labels = [...svg.matchAll(new RegExp(`<text x="([-\\d.]+)" y="[-\\d.]+" text-anchor="middle"[^>]*>${letter}<\\/text>`, 'g'))];
+    assert.equal(labels.length, 2, `the ${letter}-${letter} coupe is not lettered at both ends`);
+    labels.forEach((m) => assert.equal(Number(m[1]), at, `a ${letter} label drifted off its trace`));
+  });
+});
+
+// Two traces are only worth two strips of paper if they slice two different interiors, and a draft
+// saved with one coupe has to gain the second without losing the offset its shop typed.
+test('the coupes are lettered where the carcass actually differs', () => {
+  const s = base();
+  const at = cutOffsets(s);
+  assert.deepEqual(at, s.sections, 'the automatic layout does not match the sections the sheet draws');
+  const { mods } = buildLayout(s);
+  const column = (x) => mods.find((m) => x >= m.x0 && x <= m.x1);
+  assert.notDeepEqual(
+    column(at[0]).rows.map((r) => r.type),
+    column(at[1]).rows.map((r) => r.type),
+    'both coupes go through the same interior',
+  );
+
+  const single = base();
+  single.modules = [single.modules[1]];
+  single.global.L = 120;
+  assert.equal(cutOffsets(single).length, 1, 'one column of drawers has nothing second to show');
+
+  const old = hydrate({ ...clone(defaultProject()), sections: [45] });
+  assert.deepEqual(old.sections.slice(0, 1), [45], 'a draft loses the coupe its shop placed');
+  assert.equal(old.sections.length, 2, 'a draft saved with one coupe has no B-B to print');
+  assert.ok(old.sections[0] !== old.sections[1], 'both traces land on the same rail');
+
+  const outside = hydrate({ ...clone(defaultProject()), sections: [999, -4] });
+  outside.sections.forEach((x) => assert.ok(x > 0 && x < outside.global.L, `a ${x} cm trace is off the carcass`));
 });
 
 // Labels printed on top of each other are unreadable on paper and invisible in the markup, so the
 // plan's own annotations — column widths, drawer bank, coupe letters — must keep their distance.
 test('the plan never stacks two labels in the same place', () => {
   const s = base();
-  const svg = String(plan(s, OPT({ cut: s.sections[0] })));
+  const svg = String(plan(s, OPT({ cuts: cuts(s) })));
   const at = [...svg.matchAll(/<text x="([-\d.]+)" y="([-\d.]+)"[^>]*>([^<]+)<\/text>/g)].map((m) => ({
     x: Number(m[1]),
     y: Number(m[2]),
@@ -286,7 +342,7 @@ test('no prancha figure draws a cote outside its own box', () => {
   const s = base();
   const views = {
     front: front(s, OPT({ doors: true })),
-    plan: plan(s, OPT({ cut: s.sections[0] })),
+    plan: plan(s, OPT({ cuts: cuts(s) })),
     section: section(s, s.sections[0], OPT({})),
     axo: axo(s, OPT({})),
   };

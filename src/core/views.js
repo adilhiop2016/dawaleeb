@@ -24,12 +24,14 @@ export const paperBox = (html, paperMm) => {
   const b = vbBox(html);
   return { w: paperMm, h: b.w ? (paperMm * b.h) / b.w : 0 };
 };
-// A4 landscape less the 8 mm margins and the sheet padding is a 278 mm band. These are the paper
-// widths each prancha figure really prints at, so one number drives the grid, the caption and the test.
-export const SHEET_PAPER = { elev: 112, coupe: 38, plan: 175, axo: 166 };
+// The prancha prints two coupes, so the hero row carries the perspective, a second cut strip and
+// the cartouche: 150 + 38 + the rest of the band. A4 landscape less the 8 mm margins and the sheet
+// padding is a 278 mm row. These are the paper widths each figure really prints at — one number
+// drives the grid tracks, the scale caption and the tests, so a caption cannot lie.
+export const SHEET_PAPER = { elev: 112, coupe: 38, plan: 175, axo: 150 };
 // The same sheet on A3 landscape (420 mm less 10 mm margins and padding ≈ 400 mm band): every
 // figure keeps its share of the row, only the row grows. Drawn bigger, never re-arranged.
-export const SHEET_PAPER_A3 = { elev: 163, coupe: 55, plan: 254, axo: 241 };
+export const SHEET_PAPER_A3 = { elev: 163, coupe: 55, plan: 254, axo: 218 };
 export const paperFor = (size) => (size === 'a3' ? SHEET_PAPER_A3 : SHEET_PAPER);
 
 const pr = (x, y, z = 0) => [x + KX * z, -y + KY * z];
@@ -653,6 +655,28 @@ export function front(p, opt = {}) {
   return svg(`${`<defs>${defsFor(uid)}</defs>`}${s}`, `${-16} ${-g.H - 20} ${g.L + 36} ${g.H + 34}`);
 }
 
+// One cut trace on the plan: dash-dot, an arrow to the side the section is looked from, and the
+// letter repeated at both ends so the shop finds the same rail on a rotated sheet.
+const traceMark =
+  (g, X, Y) =>
+  ({ at, letter }) => {
+    const cut = Number(at);
+    if (!Number.isFinite(cut) || cut <= 0 || cut >= g.L) return '';
+    const l = String(letter || 'A');
+    const x = X(cut);
+    return (
+      `<path d="M${x} ${Y(-8)}V${Y(g.P + 8)}" stroke="#d0021b" stroke-width="0.3" stroke-dasharray="7 2 1.5 2" fill="none"/>` +
+      `<path d="M${x - 1.5} ${Y(g.P + 4.5)}L${x} ${Y(g.P + 8)}L${x + 1.5} ${Y(g.P + 4.5)}" fill="none" stroke="#d0021b" stroke-width="0.3"/>` +
+      `<text x="${x}" y="${Y(-10)}" text-anchor="middle" ${DTXT}>${l}</text>` +
+      `<text x="${x}" y="${Y(g.P + 14)}" text-anchor="middle" ${DTXT}>${l}</text>`
+    );
+  };
+
+// The sheet letters its coupes in the order the shop numbered them, and the plan traces, the
+// figure titles and the coupe fields all read this one list.
+export const cutMarks = (sections) =>
+  (sections || []).map((at, i) => ({ at: Number(at), letter: String.fromCharCode(65 + Math.min(i, 25)) }));
+
 export function plan(p, opt = {}) {
   const { g, mods } = buildLayout(p);
   const uid = 'g' + ++gid;
@@ -692,15 +716,9 @@ export function plan(p, opt = {}) {
     s += `<path d="M${g.L + 6} 0V${g.P}" ${DIM}/><text x="${g.L + 8}" y="${g.P / 2}" ${DTXT}>${fmt(g.P)}</text>`;
     mods.forEach((m) => (s += `<text x="${(m.x0 + m.x1) / 2}" y="${g.P - 6.5}" text-anchor="middle" ${DTXT}>${fmt(m.w)}</text>`));
   }
-  // The prancha names its coupe A-A, so the plan must show the trace and the side the section looks at.
-  const cut = Number(opt.cut);
-  let marker = '';
-  if (Number.isFinite(cut) && cut > 0 && cut < g.L) {
-    const x = X(cut);
-    marker = `<path d="M${x} ${Y(-8)}V${Y(g.P + 8)}" stroke="#d0021b" stroke-width="0.3" stroke-dasharray="7 2 1.5 2" fill="none"/>`;
-    marker += `<path d="M${x - 1.5} ${Y(g.P + 4.5)}L${x} ${Y(g.P + 8)}L${x + 1.5} ${Y(g.P + 4.5)}" fill="none" stroke="#d0021b" stroke-width="0.3"/>`;
-    marker += `<text x="${x}" y="${Y(-10)}" text-anchor="middle" ${DTXT}>A</text><text x="${x}" y="${Y(g.P + 14)}" text-anchor="middle" ${DTXT}>A</text>`;
-  }
+  // The prancha names its coupes A-A and B-B, so the plan must show every trace it has a section
+  // for, and the side each one looks at.
+  const marker = (opt.cuts || []).map(traceMark(g, X, Y)).join('');
   let swing = '';
   if (opt.doors && g.doorType === 'hinged') {
     mods.forEach((m) => {
