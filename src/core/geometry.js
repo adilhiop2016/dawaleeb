@@ -14,7 +14,7 @@ const DRAWER_BOX = 8; // la façade dépasse la caisse du tiroir de 8 cm
 const SLIDE_OVERLAP = 6;
 const clone = (o) => JSON.parse(JSON.stringify(o));
 
-import { board, resolveMat } from './materials.js';
+import { board, resolveMat, isGrained, EDGE_TYPES, EDGE_DEFAULT, EDGE_LABELS } from './materials.js';
 
 // A drawer row's h is the whole bank; each front shares it with reveals.
 export function drawerFrontH(r) {
@@ -198,13 +198,36 @@ export function cutList(p) {
     })
   );
 
-  return { layout: L, panels: out.map(withM2), stats: panelStats(out) };
+  const panels = out.map((x) => withM2(x, edgeTypeOf(p, x.kind)));
+  return { layout: L, panels, stats: panelStats(panels) };
 }
 
-function withM2(item) {
+// Faces the client sees, and the cut-list edge their vein must run along once mounted:
+// a door hangs with the fil along its height, every plate, front and upright along its
+// length. A board without a visible direction (blanc, laqué) gets none, so the packer may
+// turn it freely to save a sheet.
+const GRAIN_AXIS = {
+  door: 'h',
+  side: 'w', upright: 'w', top: 'w', bottom: 'w', shelf: 'w', shoe: 'w', drawerFront: 'w',
+};
+
+// The shop buys PVC chant by thickness, and a door is not edged like a reserve plateau:
+// the atelier picks the band per piece kind (EDGE_TYPES/EDGE_LABELS live with the catalogue).
+export { EDGE_TYPES, EDGE_DEFAULT, EDGE_LABELS };
+
+export function edgeTypeOf(p, kind) {
+  const v = Number(p && p.edgeTypes && p.edgeTypes[kind]);
+  return EDGE_TYPES.includes(v) ? v : EDGE_DEFAULT;
+}
+
+function withM2(item, type) {
   const m2 = (item.w / 100) * (item.h / 100) * item.qty;
   const ml = edgeLength(item);
-  return { ...item, m2: r1(m2), ml: r1(ml) };
+  const axis = GRAIN_AXIS[item.kind];
+  return {
+    ...item, m2: r1(m2), ml: r1(ml), et: ml > 0 ? type : 0,
+    grain: axis && isGrained(item.mat) ? axis : null,
+  };
 }
 
 function edgeLength(item) {
@@ -285,6 +308,8 @@ export function doorHinges(doorH) {
 function panelStats(panels) {
   const byT = {};
   const byMat = {};
+  const mlByType = {};
+  const mlByKind = {};
   let m2 = 0;
   let ml = 0;
   panels.forEach((pv) => {
@@ -299,10 +324,16 @@ function panelStats(panels) {
     byMat[mk].kinds[pv.kind] = (byMat[mk].kinds[pv.kind] || 0) + pv.qty;
     m2 += (pv.w / 100) * (pv.h / 100) * pv.qty;
     ml += edgeLength(pv);
+    if (pv.et) mlByType[pv.et] = (mlByType[pv.et] || 0) + edgeLength(pv);
+    if (pv.ml > 0) mlByKind[pv.kind] = r1((mlByKind[pv.kind] || 0) + pv.ml);
   });
   Object.values(byT).forEach((v) => (v.m2 = r1(v.m2)));
   Object.values(byMat).forEach((v) => (v.m2 = r1(v.m2)));
-  return { byT, byMat, m2: r1(m2), ml: r1(ml), pieces: panels.reduce((s, v) => s + v.qty, 0) };
+  Object.keys(mlByType).forEach((k) => (mlByType[k] = r1(mlByType[k])));
+  return {
+    byT, byMat, mlByType, mlByKind,
+    m2: r1(m2), ml: r1(ml), pieces: panels.reduce((s, v) => s + v.qty, 0),
+  };
 }
 
 // The prancha states what the piece IS before it shows how it is cut: the overall dimensions, how

@@ -1,6 +1,6 @@
-import { cutList, hardware, fmt } from './geometry.js';
+import { cutList, hardware, fmt, EDGE_TYPES, EDGE_DEFAULT, EDGE_LABELS } from './geometry.js';
 import { board, matPrice } from './materials.js';
-import { nest } from './nest.js';
+import { nestFor } from './nest.js';
 
 const r1 = (n) => Math.round(n * 10) / 10;
 
@@ -22,9 +22,9 @@ export function quote(p, marginPct = 25, opts = {}) {
   const M = p.materials;
   const bySheet = opts.bySheet ?? p.global?.buySheets !== false;
   const stock = Array.isArray(p.stock) ? p.stock.filter((s) => s && s.mat) : [];
-  const packed = bySheet ? opts.plan || nest(panels, { stock }) : null;
+  const packed = bySheet ? opts.plan || nestFor(p, panels, { stock }) : null;
   // A second, stock-free run is the only honest way to say how many plates the pool avoided.
-  const bare = bySheet && stock.length ? nest(panels) : null;
+  const bare = bySheet && stock.length ? nestFor(p, panels) : null;
 
   const boardLines = Object.values(stats.byMat)
     .sort((a, b) => b.m2 - a.m2)
@@ -53,7 +53,16 @@ export function quote(p, marginPct = 25, opts = {}) {
   const savedSheets = boardLines.reduce((s, v) => s + v.saved, 0);
   const savedMAD = boardLines.reduce((s, v) => s + Math.round(v.saved * v.sheetM2 * v.unit), 0);
 
-  const edgeTotal = Math.round(stats.ml * M.edge.mad_ml);
+  // Chant is billed by band: the 2 mm of a door leaf and the 0,4 of a reserve plateau are
+  // not bought at the same price, and the atelier chooses the band per piece kind.
+  const edgeLines = EDGE_TYPES.map((ty) => {
+    const ml = stats.mlByType[ty] || 0;
+    if (!(ml > 0)) return null;
+    const lbl = EDGE_LABELS[ty];
+    const unit = Number(M.edge[lbl.price]) || (ty === EDGE_DEFAULT ? Number(M.edge.mad_ml) || 0 : 0);
+    return { type: ty, ar: lbl.ar, fr: lbl.fr, ml, unit, total: Math.round(ml * unit) };
+  }).filter(Boolean);
+  const edgeTotal = edgeLines.reduce((s, e) => s + e.total, 0);
   const hw = hardware(p).map((h) => {
     const m = M[h.key];
     const sized = h.len != null;
@@ -75,7 +84,15 @@ export function quote(p, marginPct = 25, opts = {}) {
     reuseM2,
     savedSheets,
     savedMAD,
-    edge: { ar: M.edge.ar, fr: M.edge.fr, qty: `${fmt(stats.ml)} ml`, unit: M.edge.mad_ml, total: edgeTotal },
+    edge: {
+      ar: M.edge.ar, fr: M.edge.fr, qty: `${fmt(stats.ml)} ml`, ml: stats.ml,
+      // One band only: the classic single line. Mixed: the devis prints q.edge.lines instead.
+      // Effective MAD/ml over all bands: one band shows its own price, a mix shows the average
+      // the client is actually paying, and q.edge.lines carries the split.
+      unit: stats.ml > 0 ? Math.round((edgeTotal / stats.ml) * 10) / 10 : 0,
+      total: edgeTotal,
+      lines: edgeLines,
+    },
     hardware: hw,
     labor: { ar: M.labor_m2.ar, fr: M.labor_m2.fr, qty: `${fmt(stats.m2)} m²`, unit: M.labor_m2.mad, total: labor },
     stats,
@@ -90,7 +107,7 @@ export function quote(p, marginPct = 25, opts = {}) {
 export function hardwareRows(p, q = quote(p)) {
   const rows = [['Article', 'Désignation', 'Désignation AR', 'Longueur cm', 'Unité', 'Quantité', 'Prix MAD', 'Total MAD']];
   q.hardware.forEach((h) => rows.push([h.key, h.fr, h.ar, h.len ?? '', h.unitLabel, h.qty, h.unit, h.total]));
-  rows.push(['edge', q.edge.fr, q.edge.ar, '', 'ml', q.edge.qty.replace(/[^\d.,]/g, ''), q.edge.unit, q.edge.total]);
+  q.edge.lines.forEach((e) => rows.push(['edge', e.fr, e.ar, '', 'ml', e.ml, e.unit, e.total]));
   rows.push(['labor', q.labor.fr, q.labor.ar, '', 'm2', q.labor.qty.replace(/[^\d.,]/g, ''), q.labor.unit, q.labor.total]);
   rows.push(['TOTAL', 'Ferrures et façonnage', 'العتاد والتجهيز', '', '', '', '', q.hardware.reduce((s, h) => s + h.total, 0) + q.edge.total + q.labor.total]);
   return rows;

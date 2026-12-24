@@ -1,4 +1,4 @@
-import { DEFAULT_MAT, BOARDS, board } from './materials.js';
+import { DEFAULT_MAT, BOARDS, board, EDGE_TYPES } from './materials.js';
 
 export const COMPARTMENTS = ['shelf', 'hanging', 'drawer', 'shoe', 'reserve'];
 
@@ -6,7 +6,7 @@ export const DEFAULT_MATERIALS = {
   panel18: { ar: 'ميلامين 18mm', fr: 'Mélaminé 18mm', mad_m2: 195 },
   panel15: { ar: 'ميلامين 15mm', fr: 'Mélaminé 15mm', mad_m2: 165 },
   panel3: { ar: 'MDF ظهر 3mm', fr: 'MDF fond 3mm', mad_m2: 95 },
-  edge: { ar: 'حافة PVC 2mm', fr: 'Chant PVC 2mm', mad_ml: 9 },
+  edge: { ar: 'حافة PVC 2mm', fr: 'Chant PVC 2mm', mad_ml: 9, mad_10: 7, mad_04: 5 },
   hinge: { ar: 'مفصلة 35mm', fr: 'Charnière 35mm', mad: 19 },
   hingeSoft: { ar: 'مفصلة 35mm غلق هادئ', fr: 'Charnière 35mm fermeture douce', mad: 38 },
   hingeWide: { ar: 'مفصلة زاوية 165°', fr: 'Charnière 165°', mad: 48 },
@@ -42,6 +42,30 @@ export function cleanStock(list) {
     .sort((a, b) => b.w * b.h - a.w * a.h);
 }
 
+// Sheet size the supplier actually delivers, per board. A draft with no entry for a board
+// falls back to the catalogue default inside sheetOf(), so an empty table costs nothing.
+function cleanSheets(map) {
+  const out = {};
+  Object.keys(BOARDS).forEach((k) => {
+    const s = map && map[k];
+    if (!s) return;
+    const W = Math.round(Number(s.W) || 0);
+    const H = Math.round(Number(s.H) || 0);
+    if (W >= 30 && H >= 30) out[k] = { W, H };
+  });
+  return out;
+}
+
+// Which PVC band goes on which piece kind; anything unknown bills as the 2 mm reference.
+function cleanEdgeTypes(map) {
+  const out = {};
+  Object.entries(map || {}).forEach(([k, v]) => {
+    const n = Number(v);
+    if (EDGE_TYPES.includes(n)) out[k] = n;
+  });
+  return out;
+}
+
 export function hydrate(p) {
   if (!p || !Array.isArray(p.modules)) return defaultProject();
   const d = defaultProject();
@@ -56,6 +80,10 @@ export function hydrate(p) {
   }
   const global = { ...d.global, ...stored, mat, panel: board(mat.body).t, back: board(mat.back).t };
   if (!['std', 'soft', 'wide'].includes(global.hingeType)) global.hingeType = 'std';
+  // A draft saved before the fil rule existed drew on a free-rotation sheet. Turning the rule
+  // on cannot move a blanc/laqué job (no direction to respect), and it is what the atelier
+  // expects on a bois, so it is the default; the shop can still switch it off per project.
+  global.grain = stored.grain !== false;
   const drawn = p.materials || {};
   const mats = Object.fromEntries(Object.keys(d.materials).map((k) => [k, { ...d.materials[k], ...drawn[k] }]));
   // Projects saved before glisses were priced by length carry one number: it was the 50 cm pair.
@@ -67,6 +95,8 @@ export function hydrate(p) {
     global,
     view,
     matPrices: { ...d.matPrices, ...(p.matPrices || {}) },
+    matSheets: cleanSheets(p.matSheets),
+    edgeTypes: cleanEdgeTypes(p.edgeTypes),
     stock: cleanStock(p.stock),
     materials: mats,
     modules: p.modules.map((m) => ({
@@ -93,7 +123,7 @@ export function defaultProject() {
       name: 'دولاب غرفة النوم', client: '', ref: '', date: new Date().toISOString().slice(0, 10),
       shop: '', phone: '', city: '', tva: 0, acompte: 30, validity: 15, notes: '',
     },
-    global: { L: 240, H: 240, P: 60, panel: 18, back: 3, plinth: 10, doorType: 'hinged', hingeType: 'std', buySheets: true, mat: { ...DEFAULT_MAT } },
+    global: { L: 240, H: 240, P: 60, panel: 18, back: 3, plinth: 10, doorType: 'hinged', hingeType: 'std', buySheets: true, grain: true, mat: { ...DEFAULT_MAT } },
     modules: [
       {
         id: 'm1',
@@ -127,6 +157,8 @@ export function defaultProject() {
     // reference prancha keeps "Base" ticked and "Portas" free.
     view: { base: true, doors: false, dims: true, labels: true, shade: false, quality: 'shaded', contents: true, seed: 'dlo-1' },
     matPrices: {},
+    matSheets: {},
+    edgeTypes: {},
     stock: [],
     flexRow: 'r2',
     sections: [60],

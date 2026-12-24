@@ -38,13 +38,14 @@ impression PDF fonctionnent sans serveur ni internet ; les projets restent dans 
 | `src/core/geometry.js` | normalisation, implantation, **nomenclature/débit**, `drawerBox()`, ferrures, cinématique des portes, **`cm()` : seul passage mm → cm** |
 | `src/core/props.js` | placement déterministe du linge (penderie, piles, paniers, réserves, chaussures) |
 | `src/core/views.js` | isométrique, vue de face, coupe A-A, plan (SVG) + rendu procédural |
-| `src/core/rules.js` | moteur d'avis (tiroir > 90 cm, plateau > 80 cm, porte > 240 cm, profondeur de tiroir…) |
-| `src/core/nest.js` | placement guillotine 280×207 cm, **par matériau**, **12 stratégies tri×insertion**, **stock de chutes**, remplissage et perte |
+| `src/core/rules.js` | moteur d'avis (tiroir > 90 cm, plateau > 80 cm, porte > 240 cm, profondeur de tiroir, **pièces contre le fil / hors-format du plateau retenu**) |
+| `src/core/nest.js` | placement guillotine **par matériau** (format du plateau venant du projet), **sens du fil**, **12 stratégies tri×insertion**, **stock de chutes**, remplissage et perte |
 | `src/core/cnc.js` | perçages 32 mm et fraisages ⌀35, export XML + points |
 | `src/core/price.js` | coût matière **en feuilles débitées** (ou surface nette), **plateaux évités par le stock**, marge, prix client |
 | `src/core/storage.js` | projets multiples (localStorage), import/export JSON |
 | `src/core/share.js` | **lien de partage** : le projet compressé (gzip) voyage dans le fragment `#p=…` de l'URL — le navigateur n'envoie jamais le fragment, aucun serveur |
 | `src/core/qr.js` | **QR vectoriel sans dépendance** : encodeur octet, niveau L, versions 1–40, choix de masque par pénalité, sortie `<svg>` à un seul `<path>` |
+| `src/core/kit.js` | **stock de ferrures par appareil** (`dawaleeb:kit`) : besoin du devis vs ce que l'atelier possède, clé `slide:50` par longueur, déduction à la livraison |
 | `src/core/pool.js` | **bibliothèque de chutes partagée** (`dawaleeb:pool`) : lecture/écriture nettoyées, fusion `mergeStock()` des chutes de même matière et dimensions |
 | `src/core/photo.js` | **mesure d'une chute en photo** : homographie DLT sur les 4 coins d'une feuille A4, les 4 coins de la chute donnent longueur × largeur en cm (arrondi au demi-cm) |
 
@@ -97,7 +98,7 @@ le bouton 🎲 mélange.
 - Ferrure coulissante **chiffrée** : `2 × L` de **rail au mètre** (haut + bas) + **un jeu de roulettes
   et d'arrêtoirs par vantail** ; aucune charnière n'est facturée sur un coulissant.
 - Chevilles ⌀5 : rangs tous les **32 mm**, premier à **64 mm**, à **37 mm** des bords.
-- Guillotine : coupe **3 mm**, marge **2 cm** sur plateau **280 × 207 cm**.
+- Guillotine : coupe **3 mm**, marge **2 cm**, plateau **280 × 207 cm** par défaut.
 - Prix par défaut (MAD) : 195/m² mélaminé blanc 18 · 245 chêne · 268 noyer · 250 béton · 145 aggloméré ·
   238 sonoma · 240 terracotta · 250 bleu nuit · 340 massif · 320 laqué · 335 laqué vert sauge ·
   165/m² 15 mm · 95/m² MDF 3 mm (gris 100) · 9/ml chant PVC ·
@@ -137,6 +138,45 @@ le bouton 🎲 mélange.
   bibliothèque ; l'undo/redo restaure aussi l'état du stock. Au premier lancement d'une version
   antérieure, le stock du projet en cours amorce la bibliothèque.
 
+## Le plateau du fournisseur · مقاس اللوح
+
+- **Le format est une donnée par matériau**, pas une constante du moteur : carte « مقاس اللوح عند المورد »
+  de l'onglet القص والثمن. Presets stapaïens : **280 × 207** (import), **275 × 183** (panneau marocain),
+  **244 × 122** (MDF / miroir), **305 × 152**, plus « مقاس خاص » pour taper L × l à la main. La table
+  `matSheets` du projet ne stocke que les formats réellement modifiés ; « استرجاع » efface la ligne et
+  le catalogue reprend la main (`sheetOf(key, over)`). `boardSizes(p)` alimente ensuite **un seul**
+  `nestFor()` — planche dessinée, réserves de chutes, devis et avis partagent donc le même débit.
+- **Sens du fil (عرق الخشب)** : `global.grain` (défaut `true`, la case « احترام عرق الخشب »). Une pièce
+  de matière *wood* ou *stone* déclare le bord de la nomenclature que suit son veinage — porte **`h`**
+  (vertical, comme un montant), plateau / côté / façade / semelle **`w`** (horizontal). Le veinage du
+  panneau court le long d'**un axe du plateau** : les deux axes sont essayés, et **le plan qui achète
+  le moins de feuilles gagne** (`grainAxis` dans le résultat). Une pièce posée dans la rotation
+  interdite est marquée `broke` : **contour rouge pointillé + ↻** sur la planche, pastille
+  « N pièce(s) posée(s) contre le fil », et un avis dans la prancha — l'atelier peut refuser la feuille
+  au lieu de monter une porte de travers. Un panneau *solid* (blanc, laqué) n'a pas de fil : rien ne
+  tourne, et décocher la case ne change **ni une feuille ni un dirham** sur un job tout en blanc.
+  Éteindre la règle ne peut jamais acheter plus de plateaux (`turns` retombe à 0) — vérifié en test.
+
+## Les chants · الأحزمة
+
+- **Trois bandes PVC au catalogue** : **0,4 mm** (5 MAD/ml), **1 mm** (7), **2 mm** (9, la référence
+  historique `mad_ml`). Prix éditables dans la carte الأحزمة PVC. `p.edgeTypes` associe une bande à
+  chaque nature de pièce (`door`, `shelf`, `side`, `drawerFront`, …) ; une valeur inconnue retombe sur
+  2 mm et un fond de 3 mm rainuré reste **sans chant** (`et = 0`).
+- Le devis détaille **une ligne par bande** (`q.edge.lines`, reprise telle quelle dans le CSV et la
+  prancha) et le `unit` de la ligne `edge` globale est la moyenne pondérée — un projet qui n'a jamais
+  touché au sélecteur facture exactement comme avant (`total = ml × mad_ml`, test inclus).
+
+## Le stock de ferrures · مخزون العتاد
+
+- `src/core/kit.js` tient, par appareil (`localStorage['dawaleeb:kit']`), ce que l'atelier **possède
+  déjà** : une ligne par article, la **longueur de glisse faisant partie de la clé** (`slide:50`,
+  `slide:35`) parce qu'une paire de 35 ne se monte pas sur une caisse de 50.
+- La carte compare besoin (`kitNeed(q)`, hors chant et main d'œuvre) et stock : la colonne
+  **À acheter / ناقص** sort en rouge, et la pastille résume « X pièces à acheter sur Y articles ».
+  **خصم هاد الطلب** décrémente le stock à la livraison (une boîte finie disparaît de la table),
+  **لائحة الناقص (CSV)** ne sort que les manquants — c'est le papier qu'on porte au ferrailleur.
+
 ## Sorties
 
 - `CSV` — nomenclature complète (L × l × épaisseur × **matière / code** × quantité × m² × ml × perçages).
@@ -144,6 +184,9 @@ le bouton 🎲 mélange.
   achat (`hardwareRows()` dans `price.js`) — charnières, **une ligne par longueur de glisse** (colonne
   `Longueur cm`), poignées, tube, pieds, puis chant en ml et main d'œuvre en m², et une ligne `TOTAL`
   qui égale `matériel + chants + main d'œuvre` du devis. C'est la liste qu'on porte au négociant.
+- **CSV des manquants** — bouton « لائحة الناقص (CSV) » dans مخزون العتاد : mêmes articles mais
+  **uniquement ce qui manque** (`Besoin / Stock / À acheter`), pour un ordre d'achat sans double emploi
+  avec l'étagère de l'atelier.
 - `CNC XML` — pièces + chants + perçages, avec `material` / `material-name` / `thickness` par pièce.
 - `CSV points` — une ligne par perçage (repère, X, Y, outil).
 - `JSON` — sauvegarde du projet, transférable entre machines.
@@ -191,6 +234,18 @@ sans `hingeType` reçoit la charnière standard, et un ancien prix de glisse uni
 la paire de **50 cm** (les six autres longueurs viennent du catalogue).
 
 ## Limites connues
+
+- Le sens du fil est porté par la **nature de pièce** (porte verticale, plateau horizontal), pas par la
+  pièce individuelle : deux vantaux d'une même colonne ne peuvent pas avoir des filets différents, et le
+  format saisi par matériau s'applique à toutes ses colonnes. Une pièce qui ne tient pas dans le fil est
+  **posée en travers et signalée** (rouge + ↻ + avis), jamais abandonnée silencieusement — c'est à
+  l'atelier de refuser la feuille ou de changer de format.
+- Le choix du chant est **par nature de pièce** (`edgeTypes.door`, `edgeTypes.shelf`, …) : la table ne
+  distingue pas le chant long du chant court d'un même plateau, ni un chant assorti sur une seule façade.
+- Le stock de ferrures vit dans `localStorage['dawaleeb:kit']`, **par navigateur** : il ne voyage ni dans
+  le JSON du projet ni dans le lien de partage (ce sont des articles d'atelier, pas une donnée de devis),
+  et il n'y a ni historique d'achat ni multi-dépôt.
+
 
 - Le guillotine cherche le meilleur plan sur **12 stratégies** (4 tris : surface / grand côté / petit
   côté / largeur × 3 insertions : best-area-fit / best-short-side-fit / bottom-left), compare les plans

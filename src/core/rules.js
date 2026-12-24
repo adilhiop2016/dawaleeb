@@ -1,7 +1,7 @@
 import { buildLayout, doorCount, doorLeafW, doorLeaves, doorSwing, drawerBox, drawerFrontH, fmt } from './geometry.js';
 import { board, resolveMat } from './materials.js';
 
-export function advisories(p) {
+export function advisories(p, opts = {}) {
   const { g, mods } = buildLayout(p);
   const out = [];
   const push = (level, ar, fr) => out.push({ level, ar, fr });
@@ -113,6 +113,22 @@ export function advisories(p) {
   if (board(resolveMat(p, null, 'back')).t > 8)
     push('info', `الظهر سميك (${board(resolveMat(p, null, 'back')).t} mm): غادي يبنج العلات. استعمل 3-5mm.`,
       `Fond de ${board(resolveMat(p, null, 'back')).t} mm : rigide, l'assemblage en rainure devient difficile.`);
+
+  // What the cutting plan itself says: a piece turned against the fil, or one bigger than the
+  // board, is decided on the sheet, not in the workshop. Reported here so the prancha warns first.
+  const plan = opts.plan;
+  if (plan) {
+    const mats = Object.values(plan);
+    const turned = mats.reduce((s, v) => s + (v.turns || 0), 0);
+    const formats = [...new Set(mats.map((v) => `${v.sheetW} × ${v.sheetH} cm`))].join(' / ');
+    const over = mats.reduce((s, v) => s + (v.overflow ? v.overflow.length : 0), 0);
+    if (turned && g.grain !== false)
+      push('warn', `${turned} قطعة ما لقاتش بلاصتها والعرق موازي للوح، فغاتير تتحوّل 90° فالقص. بدّل مقاس اللوح ديال الخامة، ولا فضّل خشب بلا عرق واضح للأبواب الطويلة.`,
+        `${turned} pièce(s) posée(s) contre le sens du fil par manque de place : changer le format de plateau, ou prendre un panneau sans veinage apparent pour les portes hautes.`);
+    if (over)
+      push('warn', `${over} قطعة أكبر من اللوح المخلّاي (${formats}): خاصك تقصّصها ولا تطلب لوح كبير. المساحة كيتحسابو كاملة فالغسّال.`,
+        `${over} pièce(s) hors-format par rapport aux plateaux retenus (${formats}): débit en deux ou format supérieur — la surface reste facturée.`);
+  }
 
   const uniq = [];
   const seen = new Set();

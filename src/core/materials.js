@@ -1,5 +1,14 @@
 export const SHEET = { W: 280, H: 207 };
 
+// What the Moroccan panel market actually sells. The shop picks one per material,
+// because a 183 × 275 sheet and a 280 × 207 one do not give the same waste.
+export const SHEET_PRESETS = [
+  { W: 280, H: 207, fr: 'Standard import 280 × 207', ar: 'ستاندار 280 × 207' },
+  { W: 275, H: 183, fr: 'Panneau marocain 275 × 183', ar: 'لوح مغربي 275 × 183' },
+  { W: 244, H: 122, fr: 'MDF / miroir 244 × 122', ar: 'MDF / ميروار 244 × 122' },
+  { W: 305, H: 152, fr: 'Grand format 305 × 152', ar: 'فورما كبير 305 × 152' },
+];
+
 const solid = (base, dark, edge, sheen = 0.25) => ({ kind: 'solid', base, dark, edge, sheen });
 const wood = (base, dark, edge, vein, sheen = 0.35) => ({ kind: 'wood', base, dark, edge, vein, sheen, freq: '0.021 0.13', oct: 5, seed: 11 });
 const stone = (base, dark, edge, speck, sheen = 0.2) => ({ kind: 'stone', base, dark, edge, vein: speck, sheen, freq: '0.09 0.07', oct: 3, seed: 5 });
@@ -28,6 +37,19 @@ export const BOARDS = {
 
 export const DEFAULT_MAT = { body: 'blanc18', door: 'blanc18', back: 'mdf3blanc', drawer: 'blanc15' };
 
+// PVC bands the market actually stocks, thinnest first. 2 mm is the band the price table
+// has always carried, so leaving every piece on it reproduces an old quote to the dirham.
+export const EDGE_TYPES = [4, 10, 20];
+export const EDGE_DEFAULT = 20;
+// One band per thickness the atelier stocks. `short` is what fits in the per-piece selector,
+// where the header already says the piece is an edge; `mad_ml` stays the 2 mm reference so a
+// project saved before the choice existed bills exactly as it did.
+export const EDGE_LABELS = {
+  4: { ar: 'حافة PVC 0,4mm', fr: 'Chant PVC 0,4 mm', short: '0,4 mm', price: 'mad_04' },
+  10: { ar: 'حافة PVC 1mm', fr: 'Chant PVC 1 mm', short: '1 mm', price: 'mad_10' },
+  20: { ar: 'حافة PVC 2mm', fr: 'Chant PVC 2 mm', short: '2 mm', price: 'mad_ml' },
+};
+
 export function board(key) {
   return BOARDS[key] || BOARDS.blanc18;
 }
@@ -36,9 +58,24 @@ export function boardKeys() {
   return Object.keys(BOARDS);
 }
 
-export function sheetOf(key) {
+export function sheetOf(key, over) {
   const b = BOARDS[key];
-  return { W: b?.sheetW || SHEET.W, H: b?.sheetH || SHEET.H };
+  const o = over && over[key];
+  const W = Number(o && o.W) || Number(o && o.w) || b?.sheetW || SHEET.W;
+  const H = Number(o && o.H) || Number(o && o.h) || b?.sheetH || SHEET.H;
+  return { W: Math.max(30, Math.round(W)), H: Math.max(30, Math.round(H)) };
+}
+
+// The whole sheet table of one project, for the nesting engine.
+export function boardSizes(p) {
+  const over = (p && p.matSheets) || {};
+  return Object.fromEntries(Object.keys(BOARDS).map((k) => [k, sheetOf(k, over)]));
+}
+
+// Boards with a visible direction: rotating them 90° changes how the piece reads once mounted.
+export function isGrained(key) {
+  const kind = board(key).look?.kind;
+  return kind === 'wood' || kind === 'stone';
 }
 
 export function matPrice(p, key) {

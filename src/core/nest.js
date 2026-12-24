@@ -1,4 +1,14 @@
-import { board, sheetOf } from './materials.js';
+import { board, sheetOf, boardSizes } from './materials.js';
+
+// One door for every cutting plan so the sheet drawn, the harvested offcuts and the
+// devis always describe the same layout: sheet size per material + the grain rule.
+export function nestFor(p, panels, opts = {}) {
+  return nest(panels, {
+    sizes: boardSizes(p),
+    grain: !(p && p.global && p.global.grain === false),
+    ...opts,
+  });
+}
 
 const KERF = 0.3;
 const MARGIN = 2;
@@ -34,6 +44,13 @@ const better = (a, b) => {
   return false;
 };
 
+// rot=false lays a piece with its w on the sheet's W axis and its h on H. The vein of the
+// board runs along one of those two axes (grainAxis), and a grained piece is placed with
+// its own grain edge on that axis — which decides a single rotation.
+function wantRot(pc, grainAxis) {
+  return pc.grain ? pc.grain !== grainAxis : false;
+}
+
 // Offcuts the workshop already owns: same unit as the sheet (cm), one entry per material.
 function stockRects(stock, matKey) {
   if (!Array.isArray(stock)) return [];
@@ -54,25 +71,35 @@ export function nest(panels, opts = {}) {
   panels.forEach((pv) => {
     const k = pv.mat || String(pv.t);
     (groups[k] = groups[k] || []).push(...Array.from({ length: pv.qty }, () => ({
-      ref: pv.ref || pv.kind, ar: pv.ar, fr: pv.fr, w: pv.w, h: pv.h, t: pv.t, edge: pv.ml / pv.qty,
+      ref: pv.ref || pv.kind, ar: pv.ar, fr: pv.fr, w: pv.w, h: pv.h, t: pv.t,
+      edge: pv.ml / pv.qty, grain: pv.grain || null,
     })));
   });
 
   const result = {};
   const strategies = opts.strategy ? [{ sort: opts.strategy.sort || 'area', fit: opts.strategy.fit || 'baf' }] : STRATEGIES;
+  const grain = opts.grain !== false;
   Object.entries(groups).forEach(([matKey, list]) => {
-    const size = sheetOf(matKey);
+    const size = (opts.sizes && opts.sizes[matKey]) || sheetOf(matKey);
     const sheetW = opts.sheetW ?? size.W;
     const sheetH = opts.sheetH ?? size.H;
     const usableW = sheetW - 2 * MARGIN;
     const usableH = sheetH - 2 * MARGIN;
-    const base = list.map((x, i) => ({ ...x, area: x.w * x.h, i }));
+    // 'w' / 'h' name the cut-list edge the vein runs along. A plain `true` (an older caller)
+    // is read as the length, and 'v' as the height, which is how the shop says "montant".
+    const axisOf = (x) => (!grain ? null : x.grain === 'v' ? 'h' : x.grain === true ? 'w' : x.grain === 'w' || x.grain === 'h' ? x.grain : null);
+    const base = list.map((x, i) => ({ ...x, area: x.w * x.h, i, grain: axisOf(x) }));
     const rems = stockRects(opts.stock, matKey);
 
+    // The board vein runs along one sheet axis. Both are tried — a workshop may turn the
+    // panel on the table — and the plan that buys fewer sheets wins.
     let best = null;
-    strategies.forEach((st) => {
-      const plan = pack(base, { ...st, usableW, usableH, rems });
-      if (!best || better(planScore(plan), planScore(best.plan))) best = { st, plan };
+    const orientations = base.some((x) => x.grain) ? ['w', 'h'] : [null];
+    orientations.forEach((axis) => {
+      strategies.forEach((st) => {
+        const plan = pack(base, { ...st, usableW, usableH, rems, grainAxis: axis });
+        if (!best || better(planScore(plan), planScore(best.plan))) best = { st, plan, axis };
+      });
     });
 
     const { plan } = best;
@@ -87,7 +114,9 @@ export function nest(panels, opts = {}) {
       mat: matKey, code: board(matKey).code, name: board(matKey).fr, t: board(matKey).t,
       sheetW, sheetH,
       strategy: best.st,
+      grainAxis: best.axis || null,
       stock: rems.length,
+      turns: plan.turns,
       rems: plan.sheets.filter((s) => s.rem && s.pieces.length).map(cells),
       sheets: plan.sheets.filter((s) => !s.rem).map(cells),
       overflow: plan.overflow,
@@ -98,49 +127,59 @@ export function nest(panels, opts = {}) {
 }
 
 function pack(base, cfg) {
-  const { sort, fit, usableW, usableH, rems = [] } = cfg;
+  const { sort, fit, usableW, usableH, rems = [], grainAxis } = cfg;
   const cmp = (a, b) => SORTS[sort](a, b) || a.i - b.i;
   const pieces = base.slice().sort(cmp);
   const score = FITS[fit];
   // An offcut is already paid for and has no clamping margin: it is used whole.
   const sheets = rems.map((r) => ({ rem: true, w: r.w, h: r.h, pieces: [], free: [{ x: 0, y: 0, w: r.w, h: r.h }] }));
   const overflow = [];
+  let turns = 0;
 
   pieces.forEach((pc) => {
-    let spot = null;
-    sheets.forEach((s, si) => {
-      const found = findSpot(s.free, pc, score);
-      if (found) {
-        // Take what is in the shop before opening a sheet.
-        const rank = [s.rem ? 0 : 1, ...found.score];
-        if (!spot || better(rank, spot.score)) spot = { ...found, sheet: si, score: rank };
+    // The fil of a grained board runs along one sheet axis, so a grained piece has exactly
+    // one correct rotation. Only when that way cannot be placed is it turned, and the plan
+    // counts the piece so the atelier can refuse the sheet instead of mounting it crooked.
+    const modes = pc.grain ? [[wantRot(pc, grainAxis)], [!wantRot(pc, grainAxis)]] : [[false, true]];
+    for (let mi = 0; mi < modes.length; mi++) {
+      const rots = modes[mi];
+      const broke = mi > 0;
+      let spot = null;
+      sheets.forEach((s, si) => {
+        const found = findSpot(s.free, pc, score, rots);
+        if (found) {
+          // Take what is in the shop before opening a sheet.
+          const rank = [s.rem ? 0 : 1, ...found.score];
+          if (!spot || better(rank, spot.score)) spot = { ...found, sheet: si, score: rank };
+        }
+      });
+      if (spot) {
+        const s = sheets[spot.sheet];
+        s.pieces.push({ ...pc, x: spot.x, y: spot.y, w: spot.w, h: spot.h, rot: spot.rot, broke });
+        s.free = splitFree(s.free, spot);
+        if (broke) turns++;
+        return;
       }
-    });
-    if (spot) {
-      const s = sheets[spot.sheet];
-      s.pieces.push({ ...pc, x: spot.x, y: spot.y, w: spot.w, h: spot.h, rot: spot.rot });
-      s.free = splitFree(s.free, spot);
+      const fits = rots.some((rot) => (rot ? pc.h : pc.w) <= usableW + 1e-6 && (rot ? pc.w : pc.h) <= usableH + 1e-6);
+      if (!fits) continue;
+      const s = { pieces: [], free: [{ x: MARGIN, y: MARGIN, w: usableW, h: usableH }] };
+      const first = findSpot(s.free, pc, score, rots);
+      s.pieces.push({ ...pc, x: first.x, y: first.y, w: first.w, h: first.h, rot: first.rot, broke });
+      s.free = splitFree(s.free, first);
+      sheets.push(s);
+      if (broke) turns++;
       return;
     }
-    const fits = (pc.w <= usableW + 1e-6 && pc.h <= usableH + 1e-6) || (pc.h <= usableW + 1e-6 && pc.w <= usableH + 1e-6);
-    if (!fits) {
-      overflow.push(pc);
-      return;
-    }
-    const s = { pieces: [], free: [{ x: MARGIN, y: MARGIN, w: usableW, h: usableH }] };
-    const first = findSpot(s.free, pc, score);
-    s.pieces.push({ ...pc, x: first.x, y: first.y, w: first.w, h: first.h, rot: first.rot });
-    s.free = splitFree(s.free, first);
-    sheets.push(s);
+    overflow.push(pc);
   });
 
-  return { sheets, overflow };
+  return { sheets, overflow, turns };
 }
 
-function findSpot(frees, pc, score) {
+function findSpot(frees, pc, score, rots = [false, true]) {
   let best = null;
   for (const f of frees) {
-    for (const rot of [false, true]) {
+    for (const rot of rots) {
       const w = rot ? pc.h : pc.w;
       const h = rot ? pc.w : pc.h;
       if (w <= f.w + 1e-6 && h <= f.h + 1e-6) {
