@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { defaultProject } from '../src/core/model.js';
 import { quote, invoice } from '../src/core/price.js';
 import { hydrate } from '../src/core/model.js';
+import { buildLayout, roomOf } from '../src/core/geometry.js';
 
 test('invoice chains TVA on HT and deposit on TTC', () => {
   const q = quote(defaultProject(), 25);
@@ -30,8 +31,25 @@ test('hydrate backfills new fields into projects saved by an older build', () =>
   assert.equal(h.global.panel, 18);
   assert.equal(h.view.base, true);
   assert.equal(h.materials.hinge.mad, 19);
+  assert.deepEqual(h.room, defaultProject().room, 'a project saved before the room was drawn has no walls');
+  assert.equal(h.room.on, false, 'an old client file must not suddenly gain a room on the sheet');
   assert.equal(quote(h, 25).price > 0, true);
   assert.equal(hydrate(null).modules.length, defaultProject().modules.length);
+});
+
+test('a half-typed room falls back to a flat that exists, not to NaN walls', () => {
+  const p = defaultProject();
+  p.room = { on: true, L: 'abc', D: null, H: '', off: -30, wall: 8 };
+  const h = hydrate(p);
+  assert.equal(h.room.on, true, 'the switch is the client\'s, junk typed beside it is not');
+  assert.equal(h.room.wall, 8, 'a wall thickness someone typed is kept');
+  const g = buildLayout(h).g;
+  const r = roomOf(h, g);
+  assert.ok(r.L >= r.off + g.L, `the wall came out ${r.L}`);
+  assert.ok(r.D >= g.P, `the depth came out ${r.D}`);
+  assert.ok(r.H >= g.H && r.H <= 400, `the ceiling came out ${r.H}`);
+  assert.equal(r.off, 0, 'a negative déport puts the carcass through the wall');
+  [r.wall, r.off, r.L, r.D, r.H, r.x0, r.x1, r.zBack].forEach((v) => assert.ok(Number.isFinite(v), 'a room figure came out NaN'));
 });
 
 const sliding = () => {

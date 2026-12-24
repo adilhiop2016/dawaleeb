@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { defaultProject, clone, hydrate } from '../src/core/model.js';
-import { buildLayout, cutList, drawerBox, composition, cutOffsets, nextCut, hardware, cm, BACK_RECESS, BACK_REVEAL, FRONT_REVEAL, DRAWER_CLEAR } from '../src/core/geometry.js';
+import { buildLayout, cutList, drawerBox, composition, cutOffsets, nextCut, hardware, cm, roomOf, BACK_RECESS, BACK_REVEAL, FRONT_REVEAL, DRAWER_CLEAR } from '../src/core/geometry.js';
 import { quote } from '../src/core/price.js';
 import { front, plan, section, axo, scaleOf, vbSpan, paperBox, paperFor, heroTracks, propsFor, cutMarks, SHEET_PAPER, SHEET_PAPER_A3, fmt } from '../src/core/views.js';
 import { board, resolveMat } from '../src/core/materials.js';
@@ -334,19 +334,24 @@ test('the coupes are lettered where the carcass actually differs', () => {
 // the elevation, inside the paper the strip already has, and out of the way of the zone label.
 test('the coupe draws the contents the trace passes through', () => {
   const s = base();
-  const off = String(section(s, 60, OPT({ contents: false })));
-  const on = String(section(s, 60, OPT({ contents: true })));
+  // One seed for both drawings, or the test compares two wardrobes and proves nothing.
+  const seed = 'dlo';
+  const off = String(section(s, 60, OPT({ contents: false, seed })));
+  const on = String(section(s, 60, OPT({ contents: true, seed })));
   assert.ok(!/polygon/.test(off), 'the plain coupe already drew a garment');
   assert.equal(vbSpan(off), vbSpan(on), 'the contents cost paper the strip does not have');
-  assert.ok((on.match(/<polygon/g) || []).length >= 2, 'the coupe draws nothing for the contents switch');
+  // Which garment the cut lands on is the seed's business, and a dress is one polygon while a trouser
+  // is two — so the switch is proved by the shapes it adds to the strip, not by one shape kind.
+  const shapes = (svg) => (svg.match(/<(polygon|circle|rect)\b/g) || []).length;
+  assert.ok(shapes(on) - shapes(off) >= 2, 'the coupe draws nothing for the contents switch');
 
   const { g, mods } = buildLayout(s);
-  const hung = propsFor(s, g, mods[0], { contents: true, seed: s.view.seed }).filter(
+  const hung = propsFor(s, g, mods[0], { contents: true, seed }).filter(
     (it) => it.kind === 'shirt' || it.kind === 'dress' || it.kind === 'trouser',
   );
   const near = hung.reduce((a, b) => (Math.abs(b.x - 60) < Math.abs(a.x - 60) ? b : a));
   assert.ok(on.includes(near.tone), `the coupe shows another garment than the one at ${near.x.toFixed(1)} cm`);
-  assert.ok(String(front(s, OPT({ contents: true }))).includes(near.tone), 'the elevation draws another wardrobe than the coupe');
+  assert.ok(String(front(s, OPT({ contents: true, seed }))).includes(near.tone), 'the elevation draws another wardrobe than the coupe');
   assert.ok(!String(section(s, 60, OPT({ contents: true, seed: 'other' }))).includes(near.tone), 'the coupe ignores the seed');
 
   const labY = (svg) => [...svg.matchAll(/y="(-?[\d.]+)" text-anchor="middle"[^>]*font-size="3\.8"/g)].map((m) => m[1]);
@@ -495,4 +500,62 @@ test('the A3 sheet is the same prancha scaled up, not rearranged', () => {
     assert.ok(h <= 270, `the ${n} is ${h} mm tall on a 277 mm A3 band`),
   );
   assert.ok(SHEET_PAPER_A3.elev > SHEET_PAPER.elev && SHEET_PAPER_A3.axo > SHEET_PAPER.axo, 'A3 must draw bigger, not smaller');
+});
+
+/* The room is a presentation layer: it may change the plan and the render and must never change a board.
+ * These hold that line, and hold the door swing on the side of the drawing where a leaf can actually
+ * open — the client reads the plan as the wall it measured at the flat. */
+test('roomOf clamps a flat that could not hold this carcass', () => {
+  const p = base();
+  const { g } = buildLayout(p);
+  assert.equal(roomOf(p, g), null, 'a room nobody drew must not appear on the sheet');
+  p.room = { on: true, L: 100, D: 10, H: 60, off: 900, wall: 100 };
+  const r = roomOf(p, g);
+  assert.ok(r.L >= r.off + g.L + 10, `a ${r.L} cm wall cannot hold a ${g.L} cm carcass at ${r.off} cm déport`);
+  assert.ok(r.D >= g.P + 20, 'the room is shallower than the wardrobe is deep');
+  assert.ok(r.H >= g.H, 'the ceiling comes in below the top of the wardrobe');
+  assert.equal(r.wall, 40, 'a wall thicker than plaster is not a cloison');
+  assert.equal(r.x0, -r.off, 'the déport is measured from the near wall to the left of the carcass');
+  assert.ok(Math.abs(r.x1 - (r.x0 + r.L)) < 0.05, 'the far wall is not one wall-length away');
+  assert.equal(r.zBack, g.P, 'the back wall rides the fond plane, not the door face');
+});
+
+test('a drawn room costs the plan paper, never a board', () => {
+  const p = base();
+  p.modules.forEach((m) => { m.open = 100; });
+  const boards = () => JSON.stringify(cutList(p).panels.map((x) => [x.kind, x.w, x.h, x.qty]));
+  const cutBefore = boards();
+  const plain = plan(p, OPT({ doors: true }));
+  p.room = { ...p.room, on: true };
+  const room = plan(p, OPT({ doors: true }));
+  assert.equal(boards(), cutBefore, 'the walls changed the cut list');
+  assert.match(room, /3,60 × 3,40/, 'the room is never labelled in its own metres');
+  assert.ok(!/3,60 × 3,40/.test(plain), 'a room nobody drew still speaks');
+  const box = (svg) => /viewBox="([-\d. ]+)"/.exec(String(svg))[1].split(' ').map(Number);
+  const [px, py, pw, ph] = box(plain);
+  const [rx, ry, rw, rh] = box(room);
+  assert.ok(rw - pw < 90 && rx - px > -90, `the walls swallow the drawing: ${pw} → ${rw} cm wide`);
+  assert.ok(Math.abs(rh - ph) < 40 && Math.abs(py - ry) < 2, 'the walls moved the front bands of the figure');
+});
+
+test('a leaf swings out of the front plane, not through the wall behind it', () => {
+  const p = base();
+  p.modules.forEach((m) => { m.open = 100; });
+  p.room = { ...p.room, on: true };
+  const s = String(plan(p, OPT({ doors: true })));
+  // The swing is the only polyline that leaves the front plane in a run of steps; a carcass outline
+  // starts with the same "M<x> 0L" and would be read as a leaf by a looser pattern.
+  const swings = (svg) => [...String(svg).matchAll(/ d="([^"]+)"/g)].map((m) => m[1])
+    .filter((d) => /^M[-\d.]+ 0L/.test(d) && (d.match(/L/g) || []).length > 6);
+  const arcs = swings(s);
+  assert.ok(arcs.length >= 2, 'an open hinged door drew no swing');
+  const ys = (d) => [...d.matchAll(/ ([-\d.]+)/g)].map((m) => Number(m[1]));
+  arcs.forEach((d) => {
+    const v = ys(d);
+    assert.ok(Math.max(...v) <= 0.01, `a leaf swings behind the fond: ${d.slice(0, 40)}`);
+    assert.ok(Math.min(...v) < -30, 'a 100° swing barely left the hinge');
+  });
+  const closed = base();
+  closed.modules.forEach((m) => { m.open = 0; });
+  assert.equal(swings(plan(closed, OPT({ doors: true }))).length, 0, 'a shut door still draws its swing');
 });

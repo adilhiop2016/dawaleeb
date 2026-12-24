@@ -141,6 +141,7 @@ export function hydrate(p) {
     meta: { ...d.meta, ...(p.meta || {}), payments: cleanPayments((p.meta || {}).payments) },
     global,
     view,
+    room: { ...d.room, ...(p.room || {}) },
     matPrices: { ...d.matPrices, ...(p.matPrices || {}) },
     matSheets: cleanSheets(p.matSheets),
     edgeTypes: cleanEdgeTypes(p.edgeTypes),
@@ -205,6 +206,10 @@ export function defaultProject() {
     // The working canvas is the carcass: leaves are a preview you switch on, the way the
     // reference prancha keeps "Base" ticked and "Portas" free.
     view: { base: true, doors: false, dims: true, labels: true, shade: false, quality: 'shaded', contents: true, seed: 'dlo-1' },
+    // The flat the wardrobe is built for, in centimetres: the wall it stands against, the depth of
+    // the room, the ceiling height, and the gap from the near wall to the carcass. Off by default —
+    // a quote for a shop fitting has no room to draw.
+    room: { on: false, L: 360, D: 340, H: 250, off: 40, wall: 12 },
     matPrices: {},
     matSheets: {},
     edgeTypes: {},

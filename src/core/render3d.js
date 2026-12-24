@@ -40,7 +40,8 @@ export function createRender3d(opts = {}) {
 
   self.build = (project, view, camOpts, sizeKey) => {
     const size = RENDER_SIZES[sizeKey] || RENDER_SIZES.preview;
-    const scene = sceneOf(project, { ...view, contents: view.contents !== false });
+    // the scene needs the eye side to know which wall of a drawn room the shot looks through
+    const scene = sceneOf(project, { ...view, contents: view.contents !== false, az: camOpts.az });
     prepare(scene, { bounces: sizeKey === 'draft' ? 2 : 3, exposure: camOpts.exposure == null ? 1.05 : camOpts.exposure });
     const cam = cameraFor(scene, { ...camOpts, aspect: size.w / size.h });
     self.scene = scene;

@@ -1,6 +1,6 @@
-import { buildLayout, BACK_RECESS, cm, doorLeaves, doorSpan, doorSwing, drawerBox, drawerStack, fmt } from './geometry.js';
+import { buildLayout, BACK_RECESS, cm, doorLeaves, doorSpan, doorSwing, drawerBox, drawerStack, fmt, fmtM, roomOf } from './geometry.js';
 import { board, resolveMat } from './materials.js';
-import { rowProps } from './props.js';
+import { rowProps, CLOTH } from './props.js';
 
 const KX = -0.42;
 const KY = -0.26;
@@ -179,8 +179,8 @@ function propFace(list, z) {
     const light = mix(tone, '#ffffff', 0.25);
     if (it.kind === 'shirt' || it.kind === 'dress' || it.kind === 'trouser') {
       const w = it.wid / 2;
-      const top = it.y - 3;
-      const bot = it.y - 3 - it.len;
+      const top = it.y - CLOTH.hangerDrop;
+      const bot = top - it.len;
       const hook = pr(it.x, it.y, z);
       s += `<path d="M${hook[0]} ${hook[1]}c0,-1.6 2.6,-1.8 2.6,0.5" stroke="#6b6b70" stroke-width="0.5" fill="none"/>`;
       if (it.kind === 'trouser') {
@@ -193,7 +193,7 @@ function propFace(list, z) {
         s += `<polygon points="${pts([wL, wR, cR, cM2, cM, cL])}" fill="${tone}" stroke="${dark}" stroke-width="0.22"/>`;
         s += `<path d="M${wL[0]} ${wL[1]}L${wR[0]} ${wR[1]}" stroke="${light}" stroke-width="0.7"/>`;
       } else {
-        const flare = it.kind === 'dress' ? 1.45 : 1.05;
+        const flare = it.flare;
         const a = pr(it.x - w, top, z);
         const b = pr(it.x + w, top, z);
         const c = pr(it.x + w * flare, bot, z);
@@ -210,14 +210,14 @@ function propFace(list, z) {
     } else if (it.kind === 'stack') {
       const lw = it.wid;
       for (let k = 0; k < it.layers; k++) {
-        const y0 = it.y + k * 5.2;
+        const y0 = it.y + k * CLOTH.foldPitch;
         const t2 = k % 2 ? it.tone2 || tone : tone;
         const a = pr(it.x - lw / 2, y0, z);
         const b2 = pr(it.x + lw / 2, y0, z);
-        const c = pr(it.x + lw / 2, y0 + 4.6, z);
-        const d = pr(it.x - lw / 2, y0 + 4.6, z);
+        const c = pr(it.x + lw / 2, y0 + CLOTH.foldH, z);
+        const d = pr(it.x - lw / 2, y0 + CLOTH.foldH, z);
         s += `<polygon points="${pts([a, b2, c, d])}" fill="${t2}" stroke="${mix(t2, '#000000', 0.25)}" stroke-width="0.2"/>`;
-        s += `<polygon points="${pts([pr(it.x - lw / 2, y0 + 4.6, z), pr(it.x - lw / 2, y0 + 4.6, z - 7), pr(it.x + lw / 2, y0 + 4.6, z - 7), c])}" fill="${mix(t2, '#000000', 0.2)}" stroke="none" opacity="0.55"/>`;
+        s += `<polygon points="${pts([pr(it.x - lw / 2, y0 + CLOTH.foldH, z), pr(it.x - lw / 2, y0 + CLOTH.foldH, z - 7), pr(it.x + lw / 2, y0 + CLOTH.foldH, z - 7), c])}" fill="${mix(t2, '#000000', 0.2)}" stroke="none" opacity="0.55"/>`;
         s += `<path d="M${a[0] + 1} ${((a[1] + d[1]) / 2).toFixed(2)}h${(lw - 2).toFixed(2)}" stroke="${mix(t2, '#ffffff', 0.4)}" stroke-width="0.3"/>`;
       }
     } else if (it.kind === 'box' || it.kind === 'basket') {
@@ -564,21 +564,21 @@ function propsFront(list) {
     const light = mix(tone, '#ffffff', 0.22);
     if (it.kind === 'shirt' || it.kind === 'dress' || it.kind === 'trouser') {
       const w = it.wid / 2;
-      const top = it.y - 3;
-      const bot = it.y - 3 - it.len;
+      const top = it.y - CLOTH.hangerDrop;
+      const bot = top - it.len;
       s += `<path d="M${it.x} ${-it.y}v-2.6" stroke="#6b6b70" stroke-width="0.5" fill="none"/>`;
       if (it.kind === 'trouser') {
         s += `<polygon points="${pts([[it.x - w, -top], [it.x + w, -top], [it.x + w * 0.95, -bot], [it.x + w * 0.12, -(bot + it.len * 0.16)], [it.x - w * 0.12, -(bot + it.len * 0.16)], [it.x - w * 0.95, -bot]])}" fill="${tone}" stroke="${dark}" stroke-width="0.22"/>`;
         return;
       }
-      const flare = it.kind === 'dress' ? 1.45 : 1.05;
+      const flare = it.flare;
       s += `<polygon points="${pts([[it.x - w * 1.2, -(top + 1)], [it.x - w * 0.86, -(top - it.len * 0.3)], [it.x - w * 0.86, -top]])}" fill="${light}" stroke="${dark}" stroke-width="0.18"/>`;
       s += `<polygon points="${pts([[it.x + w * 1.2, -(top + 1)], [it.x + w * 0.86, -(top - it.len * 0.3)], [it.x + w * 0.86, -top]])}" fill="${mix(tone, '#000000', 0.18)}" stroke="${dark}" stroke-width="0.18"/>`;
       s += `<polygon points="${pts([[it.x - w, -top], [it.x + w, -top], [it.x + w * flare, -bot], [it.x - w * flare, -bot]])}" fill="${tone}" stroke="${dark}" stroke-width="0.22"/>`;
     } else if (it.kind === 'stack') {
       for (let k = 0; k < it.layers; k++) {
         const t2 = k % 2 ? it.tone2 || tone : tone;
-        s += `<rect x="${it.x - it.wid / 2}" y="${-(it.y + k * 5.2 + 4.6)}" width="${it.wid}" height="4.6" fill="${t2}" stroke="${mix(t2, '#000000', 0.25)}" stroke-width="0.2"/>`;
+        s += `<rect x="${it.x - it.wid / 2}" y="${-(it.y + k * CLOTH.foldPitch + CLOTH.foldH)}" width="${it.wid}" height="${CLOTH.foldH}" fill="${t2}" stroke="${mix(t2, '#000000', 0.25)}" stroke-width="0.2"/>`;
       }
     } else if (it.kind === 'box' || it.kind === 'basket') {
       const h = it.hei || it.wid * 0.62;
@@ -673,20 +673,21 @@ export function front(p, opt = {}) {
 // letter once in a circle on a stem. Two bare letters repeated what the coupe title already says and
 // read as a dimension, not as a section symbol.
 const traceMark =
-  (g, X, Y) =>
+  (g, X, Y, sh = 0, back = 0) =>
   ({ at, letter }) => {
     const cut = Number(at);
     if (!Number.isFinite(cut) || cut <= 0 || cut >= g.L) return '';
     const l = String(letter || 'A');
     const x = X(cut);
-    const y0 = Y(-7);
-    const y1 = Y(g.P + 7);
-    const cy = Y(g.P + 13);
+    // `sh` lifts the chevrons clear of an open door's swing, `back` drops the letter clear of a wall.
+    const y0 = Y(-7 - sh);
+    const y1 = Y(g.P + 7 + back);
+    const cy = Y(g.P + 13 + back);
     return (
       `<path d="M${x} ${y0}V${y1}" stroke="#d0021b" stroke-width="0.3" stroke-dasharray="7 2 1.5 2" fill="none"/>` +
       `<path d="M${x - 4} ${y0}H${x + 4}" stroke="#d0021b" stroke-width="0.7" fill="none"/>` +
       `<path d="M${x - 4} ${y1}H${x + 4}" stroke="#d0021b" stroke-width="0.7" fill="none"/>` +
-      `<path d="M${x - 1.7} ${y0}L${x} ${Y(-3.4)}L${x + 1.7} ${y0}" fill="none" stroke="#d0021b" stroke-width="0.4"/>` +
+      `<path d="M${x - 1.7} ${y0}L${x} ${Y(-3.4 - sh)}L${x + 1.7} ${y0}" fill="none" stroke="#d0021b" stroke-width="0.4"/>` +
       `<path d="M${x} ${y1}V${(cy - 3.4).toFixed(2)}" stroke="#d0021b" stroke-width="0.3" fill="none"/>` +
       `<circle cx="${x}" cy="${cy}" r="3.4" fill="#fff" stroke="#d0021b" stroke-width="0.35"/>` +
       `<text x="${x}" y="${(cy + 1.3).toFixed(2)}" text-anchor="middle" ${DTXT}>${l}</text>`
@@ -732,54 +733,83 @@ export function plan(p, opt = {}) {
       s += `<path d="M${X(m.x0 + 4)} ${Y(z)}H${X(m.x1 - 4)}" stroke="${bs.ink}" stroke-width="0.9"/>`;
     }
   });
-  if (opt.dims) {
-    // The section caps sit above the plan edge, so the overall cote steps one rail back whenever the
-    // sheet has traces: a cap landing on the cote reads as a tick, not as a cut.
-    s += dimH(0, g.L, 0, fmt(g.L), { above: true, off: (opt.cuts || []).length ? 4 : 0 });
-    s += `<path d="M${g.L + 6} 0V${g.P}" ${DIM}/><text x="${g.L + 8}" y="${g.P / 2}" ${DTXT}>${fmt(g.P)}</text>`;
-    mods.forEach((m) => (s += `<text x="${(m.x0 + m.x1) / 2}" y="${g.P - 6.5}" text-anchor="middle" ${DTXT}>${fmt(m.w)}</text>`));
-  }
   // The prancha names its coupes A-A and B-B, so the plan must show every trace it has a section
   // for, and the side each one looks at.
-  const marker = (opt.cuts || []).map(traceMark(g, X, Y)).join('');
+  // The leaves open out of the FRONT plane — the y = 0 edge of this figure, where the drawer bands
+  // start — so their swing, the section chevrons and the overall cote all ride up that side together.
+  // Drawn past the fond they would open the wardrobe through the wall it stands against.
+  const withLeaves = opt.doors && g.doorType === 'hinged';
   let swing = '';
-  if (opt.doors && g.doorType === 'hinged') {
+  const xs = [0, g.L];
+  const ys = [0, g.P];
+  if (withLeaves) {
     mods.forEach((m) => {
       const th = openOf(p.modules.find((x) => x.id === m.id) || {}, g);
+      if (th < 1) return;
       doorLeaves(g, m).forEach((lf) => {
         const hx = lf.hingeLeft ? lf.x0 : lf.x1;
         const dir = lf.hingeLeft ? 1 : -1;
         const ang = Math.max(6, th);
-        let arc = `M${hx + dir * lf.dw} ${g.P}`;
+        let arc = `M${hx + dir * lf.dw} 0`;
         for (let a = 10; a <= ang; a += 10) {
           const sw = doorSwing(lf, a);
-          arc += `L${sw.fx.toFixed(2)} ${(g.P - sw.fz).toFixed(2)}`;
+          arc += `L${sw.fx.toFixed(2)} ${sw.fz.toFixed(2)}`;
         }
         swing += `<path d="${arc}" ${THIN} stroke-dasharray="3 2"/>`;
         const sw = doorSwing(lf, ang);
-        swing += `<path d="M${hx} ${g.P}L${sw.fx.toFixed(2)} ${(g.P - sw.fz).toFixed(2)}" fill="none" stroke="${ds.ink}" stroke-width="1.6" stroke-linecap="round"/>`;
-        if (th > 1) {
-          const other = hx + dir * lf.dw;
-          swing += `<path d="M${other} ${g.P}L${hx} ${g.P}" stroke="#8a8a8e" stroke-width="0.2" stroke-dasharray="2 2"/>`;
-        }
+        swing += `<path d="M${hx} 0L${sw.fx.toFixed(2)} ${sw.fz.toFixed(2)}" fill="none" stroke="${ds.ink}" stroke-width="1.6" stroke-linecap="round"/>`;
+        if (th > 1) swing += `<path d="M${hx + dir * lf.dw} 0L${hx} 0" stroke="#8a8a8e" stroke-width="0.2" stroke-dasharray="2 2"/>`;
+        xs.push(sw.fx, hx);
+        ys.push(sw.fz);
       });
     });
   }
-  const xs = [0, g.L];
-  const ys = [0, g.P];
-  mods.forEach((m) => {
-    const th = openOf(p.modules.find((x) => x.id === m.id) || {}, g);
-    if (th < 1) return;
-    doorLeaves(g, m).forEach((lf) => {
-      const sw = doorSwing(lf, Math.max(6, th));
-      xs.push(sw.fx, lf.hingeLeft ? lf.x0 : lf.x1);
-      ys.push(g.P - sw.fz);
-    });
-  });
-  const minX = Math.min(...xs) - 14;
-  const maxX = Math.max(...xs) - Math.min(...xs) + 34;
-  const maxY = Math.max(...ys) - Math.min(...ys) + 34;
-  return svg(`<defs>${defsFor(uid)}</defs>${s}${swing}${marker}`, `${minX} ${marker ? -16 : -14} ${maxX} ${maxY}`);
+  const leafReach = Math.max(0, ...ys.map((v) => -v));
+  const sh = leafReach ? leafReach + 3.6 : 0;
+  // A drawn room is context, not the subject: the walls are stubs broken off at the figure's edge, so
+  // the carcass keeps the scale the shop reads its cotes at.
+  const room = roomOf(p, g);
+  const back = room ? 1.5 + room.wall : 0;
+  if (room) {
+    const wg = 1.5;
+    const wy = g.P + wg;
+    const wf = mix(bs.side, '#9a9aa2', 0.5);
+    const stub = Math.min(room.D - wg, 58);
+    const brk = (x, y) => `<path d="M${(x - 1.8).toFixed(2)} ${(y + 2.6).toFixed(2)}L${(x + 1.8).toFixed(2)} ${(y - 2.6).toFixed(2)}" stroke="${bs.ink}" stroke-width="0.3"/>`;
+    const xw0 = room.x0 - room.wall;
+    const xw1 = Math.min(room.x1 + room.wall, g.L + 40);
+    s += `<rect x="${X(xw0)}" y="${Y(wy)}" width="${(xw1 - xw0).toFixed(2)}" height="${room.wall}" fill="${wf}" stroke="${bs.ink}" stroke-width="0.2"/>`;
+    s += brk(xw1 - 1, wy + room.wall / 2);
+    s += `<rect x="${X(xw0)}" y="${Y(wy - stub)}" width="${room.wall}" height="${stub}" fill="${wf}" stroke="${bs.ink}" stroke-width="0.2"/>`;
+    s += brk(xw0 + room.wall / 2, wy - stub + 1);
+    if (room.x1 < g.L + 40) {
+      s += `<rect x="${X(room.x1)}" y="${Y(wy - stub)}" width="${room.wall}" height="${stub + room.wall}" fill="${wf}" stroke="${bs.ink}" stroke-width="0.2"/>`;
+      s += brk(room.x1 + room.wall / 2, wy - stub + 1);
+    }
+    xs.push(xw0);
+    ys.push(wy + room.wall, wy - stub);
+    if (opt.labels) {
+      s += `<text x="${X(xw0 + 1)}" y="${Y(wy + room.wall + 5)}" ${DTXT}>${fmtM(room.L)} × ${fmtM(room.D)}</text>`;
+      if (room.off > 3) s += `<text x="${X(room.x0 + room.off / 2)}" y="${Y(g.P - 2.5)}" text-anchor="middle" ${DTXT}>${fmt(room.off)}</text>`;
+    }
+  }
+  if (opt.dims) {
+    // The section caps sit above the plan edge, so the overall cote steps one rail back whenever the
+    // sheet has traces — or whenever the leaves are open, since they own that band outright.
+    s += dimH(0, g.L, 0, fmt(g.L), { above: true, off: ((opt.cuts || []).length ? 4 : 0) + sh });
+    s += `<path d="M${g.L + 6} 0V${g.P}" ${DIM}/><text x="${g.L + 8}" y="${g.P / 2}" ${DTXT}>${fmt(g.P)}</text>`;
+    mods.forEach((m) => (s += `<text x="${(m.x0 + m.x1) / 2}" y="${g.P - 6.5}" text-anchor="middle" ${DTXT}>${fmt(m.w)}</text>`));
+    if (room) s += dimH(room.x0, g.L, g.P, fmt(room.off), { above: false, off: back + 6 });
+  }
+  const marker = (opt.cuts || []).map(traceMark(g, X, Y, sh, back)).join('');
+  const xLo = Math.min(...xs) - 14;
+  // Above the front edge the bands stack: the swing itself, then the chevrons lifted clear of it, then
+  // the overall cote. ys already reaches to the swing tip, so only the two rails above it are added.
+  const yLo = Math.min(...ys) - (marker ? 16 : 14) - (leafReach ? 7.6 : 0);
+  return svg(
+    `<defs>${defsFor(uid)}</defs>${s}${swing}${marker}`,
+    `${xLo} ${yLo} ${Math.max(...xs) + 20 - xLo} ${Math.max(...ys) + 18 + back - yLo}`,
+  );
 }
 
 // What the saw actually meets, seen from the side: the garment hangs at the tube, the shoes lie along
@@ -830,10 +860,10 @@ function sideProfile(it, g, pc, bc, X, Y, slot = 0) {
     const x0 = back - dep;
     let s = '';
     for (let k = 0; k < it.layers; k++) {
-      const yb = it.y + k * 4.6;
+      const yb = it.y + k * CLOTH.foldPitch;
       const t2 = k % 2 ? it.tone2 || tone : tone;
       const inset = k % 2 ? 0.9 : 0;
-      s += `<rect x="${X(x0 + inset)}" y="${Y(yb + 4.4)}" width="${(dep - inset * 2).toFixed(2)}" height="4.4" rx="1.1" fill="${t2}" stroke="${mix(t2, '#000000', 0.25)}" stroke-width="0.18"/>`;
+      s += `<rect x="${X(x0 + inset)}" y="${Y(yb + CLOTH.foldH)}" width="${(dep - inset * 2).toFixed(2)}" height="${CLOTH.foldH}" rx="1.1" fill="${t2}" stroke="${mix(t2, '#000000', 0.25)}" stroke-width="0.18"/>`;
     }
     return s;
   }

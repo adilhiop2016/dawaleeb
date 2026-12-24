@@ -391,20 +391,52 @@ function boxNormal(p, px, py, pz, out) {
  * BOARDS already carries what a panel looks like (base/dark/vein/sheen/kind), so the tracer reads
  * the same catalogue the SVG skins use: a lacquered door gets a tight highlight, a melamine a wide
  * soft one, and a grained board gets veins from fbm instead of a flat fill. */
+/* Where the light goes on a garment. A knit swallows it, silk throws it back, and everything with a
+ * nap sits above 0.75 roughness with a grazing sheen from the fibres standing at the surface. The
+ * warp/weft pair is the thread count: it decides the frequency of the weave in `surfaceColor`, so a
+ * jersey and a denim are not the same cloth in a slightly different colour. */
+const FABRIC = {
+  cotton: { rough: 0.82, spec: 0.05, sheen: 0.5, warp: 5.6, weft: 4.8 },
+  linen: { rough: 0.86, spec: 0.04, sheen: 0.42, warp: 3.2, weft: 2.8 },
+  knit: { rough: 0.9, spec: 0.03, sheen: 0.62, warp: 4.2, weft: 2.4 },
+  denim: { rough: 0.78, spec: 0.06, sheen: 0.34, warp: 6.6, weft: 2.1 },
+  wool: { rough: 0.94, spec: 0.02, sheen: 0.72, warp: 2.5, weft: 2.2 },
+  silk: { rough: 0.34, spec: 0.3, sheen: 0.9, warp: 8.6, weft: 7.8 },
+};
+const scale = (c, k) => [Math.min(1, c[0] * k), Math.min(1, c[1] * k), Math.min(1, c[2] * k)];
+const phase = (s) => {
+  let h = 2166136261;
+  for (let i = 0; i < s.length; i++) h = Math.imul(h ^ s.charCodeAt(i), 16777619);
+  return (h >>> 0) % 9973;
+};
+
 const cache = new Map();
 export function materialOf(p) {
-  const toneKey = p.tone && !p.mat ? 'tone:' + p.tone + (p.metal ? 'm' : 'd') + (p.matte || 0) : null;
+  const toneKey = p.tone && !p.mat
+    ? 'tone:' + p.tone + (p.metal ? 'm' : 'd') + (p.matte || 0) + (p.cloth ? 'w' + (p.fabric || '') : '')
+    : null;
   const key = toneKey || p.mat || 'blanc18';
   const cached = cache.get(key);
   if (cached) return cached;
   let m;
   if (toneKey) {
     const al = hexLinear(p.tone);
+    const cl = p.cloth ? FABRIC[p.fabric] || FABRIC.cotton : null;
     m = {
-      albedo: al, dark: al, vein: al, edge: p.band ? hexLinear(p.band) : al, metal: !!p.metal, kind: 'solid',
-      rough: p.metal ? 0.16 : p.rough != null ? p.rough : 0.55,
-      spec: p.metal ? 0.85 : p.matte ? 0.05 : 0.2,
-      freq: '0.02 0.12', oct: 2, seed: 3,
+      albedo: al,
+      dark: cl ? scale(al, 0.5) : al,
+      vein: cl ? scale(al, 1.5) : al,
+      edge: p.band ? hexLinear(p.band) : al,
+      metal: !!p.metal,
+      kind: cl ? 'weave' : 'solid',
+      rough: p.metal ? 0.16 : cl ? cl.rough : p.rough != null ? p.rough : 0.55,
+      spec: p.metal ? 0.85 : cl ? cl.spec : p.matte ? 0.05 : 0.2,
+      sheen: cl ? cl.sheen : 0,
+      warp: cl ? cl.warp : 0,
+      weft: cl ? cl.weft : 0,
+      freq: '0.02 0.12',
+      oct: 2,
+      seed: cl ? phase(String(p.tone) + p.fabric) : 3,
     };
   } else {
     const b = board(p.mat);
@@ -477,6 +509,23 @@ export function surfaceColor(p, mat, x, y, z, out, fine = true) {
   else if (g === 'z') { u = x * 0.85 + y * 0.3; v = z * 0.075; }
   else { u = y * 0.85 + z * 0.3; v = x * 0.075; }
   const sh = p.shade || 1;
+  if (mat.kind === 'weave') {
+    /* Cloth is not a panel. What the eye reads on a garment is the slow column of light running down
+     * its drape, with a thread count on top of it — and both come from the world position rather than
+     * from a UV a box does not have, so a fold keeps its weave when the panel turns. Below the second
+     * bounce only the drape survives: a weave nobody sees directly cannot alias either. */
+    const s = mat.seed;
+    const drape = fbm((x + z) * 0.62, y * 0.05, 2, s);
+    let t = (drape - 0.5) * 0.55;
+    if (fine) t += (vnoise((x + z) * mat.warp, y * 0.9, s + 21) - 0.5) * 0.2
+      + (vnoise((x + z) * 0.9, y * mat.weft, s + 41) - 0.5) * 0.16;
+    const c = t > 0 ? mat.vein : mat.dark;
+    const k = Math.min(1, Math.abs(t)) * (fine ? 1 : 0.55);
+    out[0] = (mat.albedo[0] + (c[0] - mat.albedo[0]) * k) * sh;
+    out[1] = (mat.albedo[1] + (c[1] - mat.albedo[1]) * k) * sh;
+    out[2] = (mat.albedo[2] + (c[2] - mat.albedo[2]) * k) * sh;
+    return out;
+  }
   if (mat.kind === 'solid') {
     if (!fine) {
       out[0] = mat.albedo[0] * sh;
@@ -672,6 +721,15 @@ export function shade(scene, ro, rd, rng, depth, out) {
   or += ar * envc[0] * kenv;
   og += ag * envc[1] * kenv;
   ob += ab * envc[2] * kenv;
+  /* Cloth is fuzzy: the fibres standing at the surface throw the room back at grazing angles, which is
+   * the pale rim a real shirt has where it turns away from the lamp. A tighter highlight cannot fake
+   * it, because that would follow the light and this follows the view. */
+  if (mat.sheen) {
+    const rim = Math.pow(1 - NdV, 3) * mat.sheen * 0.55;
+    or += ar * (envc[0] + 0.22) * rim;
+    og += ag * (envc[1] + 0.22) * rim;
+    ob += ab * (envc[2] + 0.22) * rim;
+  }
 
   if (depth >= scene.bounces) {
     out[0] = or;

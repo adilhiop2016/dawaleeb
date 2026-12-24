@@ -5,8 +5,9 @@
  * right-handed room where +Z comes toward the eye, so every engine depth is negated here and the
  * camera never has to know about the draughting convention. Units stay centimetres.
  */
-import { buildLayout, cm, doorLeaves, doorSpan, doorSwing, drawerStack } from './geometry.js';
+import { buildLayout, cm, doorLeaves, doorSpan, doorSwing, drawerStack, roomOf } from './geometry.js';
 import { board, resolveMat } from './materials.js';
+import { CLOTH } from './props.js';
 import { propsFor } from './views.js';
 
 const D2R = Math.PI / 180;
@@ -128,31 +129,188 @@ function addDoors(out, p, L) {
 }
 
 /* Clothes come from propsFor, the same seeded list the axo paints, so a render never shows a
- * garment the drawing does not have. Each item is extruded to the depth it really occupies. */
+ * garment the drawing does not have.
+ *
+ * A garment is not one box. The eye reads a wardrobe full of clothes from their silhouette — a
+ * shoulder line, two sleeves hanging free, a hem that flares, folds that never stack squarely — and
+ * a single slab in a flat tone is exactly why the old render looked like a model of a wardrobe
+ * rather than a wardrobe with something in it. Each item is therefore extruded into its parts, and
+ * every part is clamped inside the module it hangs in: a sleeve through a side panel is the same lie
+ * the printed section already refuses to draw. */
+const MIN_SLIVER = 0.45; // a wall thinner than this costs a ray and shows nothing
+
+/* Keep a footprint inside the column. A garment wider than the space left between two uprights is
+ * not moved aside — fabric presses against the panel, so it squashes. Returns the centre and the
+ * half-width the column actually allows, which is never more than the requested one. */
+function fitX(lim, cx, rx) {
+  const x0 = Math.max(lim.x0, cx - rx);
+  const x1 = Math.min(lim.x1, cx + rx);
+  if (x1 - x0 < MIN_SLIVER * 2) return null;
+  return [(x0 + x1) / 2, Math.min(rx, (x1 - x0) / 2)];
+}
+
+function clothPrim(out, id, lim, x0, x1, y0, y1, zA, zB, o = {}) {
+  const { theta = 0, ...rest } = o;
+  const fit = fitX(lim, (x0 + x1) / 2, Math.abs(x1 - x0) / 2);
+  if (!fit) return out;
+  const e = [fit[1], Math.abs(y1 - y0) / 2, Math.abs(zB - zA) / 2];
+  if (e.some((v) => v < MIN_SLIVER)) return out;
+  out.push(obb([fit[0], (y0 + y1) / 2, -(zA + zB) / 2], e, theta, { cloth: 1, matte: 1, part: 'cloth', prop: id, ...rest }));
+  return out;
+}
+
+/* A yawed part: the fit has to follow the turned footprint, not the unturned one, or a flared hem
+ * rotated 3° would quietly cross the upright it is supposed to hang clear of. `c` is WORLD space
+ * here (negative depth), unlike clothPrim, because a yaw is meaningless without an axis to turn on. */
+function clothBox(out, id, lim, c, e, theta = 0, o = {}) {
+  const ct = Math.abs(Math.cos(theta));
+  const st = Math.abs(Math.sin(theta));
+  const sweep = e[0] * ct + e[2] * st; // how far the turned box reaches from its axis
+  const fit = fitX(lim, c[0], sweep);
+  if (!fit) return out;
+  const squeeze = Math.min(1, fit[1] / sweep);
+  out.push(obb([fit[0], c[1], c[2]], [e[0] * squeeze, e[1], e[2]], theta, { cloth: 1, matte: 1, part: 'cloth', prop: id, ...o }));
+  return out;
+}
+
+function hangingPrim(out, id, it, lim, near) {
+  const w = (it.span || it.wid) / 2;
+  const top = it.y - CLOTH.hangerDrop;
+  const bot = top - it.len;
+  const d = Math.max(4, Math.min(it.depth || CLOTH.depth.shirt, near - 1));
+  // the whole garment slides along the depth with its place on the rail, but never out of the carcass
+  const fa = Math.max(1 - (near - d), Math.min((lim.zMax || near) - near, it.fan || 0));
+  const zA = near - d + fa;
+  const zB = near + fa;
+  const zc = -(zA + zB) / 2;
+  const yaw = it.yaw || 0;
+  const tone = it.tone || '#8a8a8e';
+  const fab = { fabric: it.fabric };
+  // the hanger: a hook curled over the tube and two arms sloping to the shoulder points
+  out.push(prim(it.x - 0.45, it.x + 0.45, top + 0.2, it.y + 1.9, near - 0.9, near + 1.5, { metal: 1, tone: '#b6bbc1', part: 'hanger', prop: id }));
+  for (const sgn of [-1, 1]) {
+    clothBox(out, id, lim, [it.x + sgn * w * 0.42, top + 0.4, zc], [w * 0.5, 0.5, Math.min(1.2, d / 2)], sgn * 0.2 + yaw,
+      { cloth: 0, tone: it.wood || '#c8a87f', matte: 0.55, part: 'hanger', prop: id });
+  }
+  if (it.kind === 'trouser') {
+    // folded over the bar or clipped at the waist: a trouser is a waist band and two legs, and the
+    // legs parting from each other is the whole difference between it and a rectangle.
+    const hip = top - it.len * 0.18;
+    clothPrim(out, id, lim, it.x - w, it.x + w, hip, top, zA, zB, { tone, ...fab, theta: yaw });
+    for (const sgn of [-1, 1]) {
+      clothBox(out, id, lim, [it.x + sgn * w * 0.5, (bot + hip) / 2, zc], [w * 0.44, (hip - bot) / 2, Math.min(d / 2, 3.4)], sgn * 0.025 + yaw, { tone, ...fab });
+    }
+    return out;
+  }
+  const yoke = top - it.len * 0.22;
+  const waist = top - it.len * 0.6;
+  const wW = w * (it.waist || 0.95);
+  const wH = w * (it.flare || 1.03);
+  clothPrim(out, id, lim, it.x - w, it.x + w, yoke, top + 0.3, zA, zB, { tone, ...fab, theta: yaw });
+  // The shoulder is the narrow part at the very top: the hanger holds the garment at its seams and the
+  // chest only fills out below. Without that step a shirt is a plank from the first centimetre.
+  clothPrim(out, id, lim, it.x - w * 0.8, it.x + w * 0.8, top - 4.5, top + 0.3, zA - 0.4, zA + 1.8,
+    { tone, ...fab, theta: yaw, shade: 1.05 });
+  // the drape: the body falls in panels, each turned a hair and set a couple of centimetres forward or
+  // back of its neighbour, so the column of light running down a shirt is a real ridge the key light
+  // catches and the panel behind it throws a shadow — not a stripe painted on one flat box
+  const panels = Math.max(2, Math.min(3, it.drape || 2));
+  const pw = (wW * 2) / panels;
+  for (let k = 0; k < panels; k++) {
+    const off = (k - (panels - 1) / 2);
+    clothBox(out, id, lim, [it.x + off * pw * 1.02, (waist + yoke) / 2, zc + (k % 2 ? 1.7 : -1.7)],
+      [pw / 2, (yoke - waist) / 2, Math.max(MIN_SLIVER, d / 2 - 1.2)], yaw + off * 0.05, { tone, ...fab, shade: k % 2 ? 0.94 : 1 });
+  }
+  clothPrim(out, id, lim, it.x - wH, it.x + wH, bot, waist, zA + 0.9, zB - 0.3, { tone, ...fab, theta: yaw * 1.5 });
+  if (it.sleeve) {
+    const sl = it.len * (it.kind === 'dress' ? 0.32 : 0.44);
+    for (const sgn of [-1, 1]) {
+      clothBox(out, id, lim, [it.x + sgn * (w - 2.4), top - sl / 2 + 0.8, zc], [1.7, sl / 2, Math.min(d * 0.3, 3.2)], sgn * 0.1 + yaw, { tone, ...fab, shade: 0.9 });
+    }
+  }
+  clothPrim(out, id, lim, it.x - w * 0.16, it.x + w * 0.16, top - 2, top + 0.9, zA + d * 0.2, zA + d * 0.8, { tone: it.tone2 || tone, ...fab, shade: 1.06 });
+  return out;
+}
+
+function stackPrim(out, id, it, lim, near) {
+  const w = it.wid / 2;
+  const d = Math.max(6, Math.min(it.depth || 26, near - 1));
+  const zA = near - d;
+  const zc = -(zA + near) / 2;
+  const inset = it.inset || 0.6;
+  const tilt = it.tilt || 0;
+  for (let k = 0; k < it.layers; k++) {
+    const y0 = it.y + k * CLOTH.foldPitch;
+    // no two folds land squarely on each other, and the pile drifts as it rises
+    const lean = tilt * (k + 1) + (((k * 7919) % 7) - 3) * 0.004;
+    const shrink = inset * (k % 2 ? 1 : 0.45) + k * 0.1;
+    clothBox(out, id, lim, [it.x + lean * 22, y0 + CLOTH.foldH / 2, zc + lean * 9],
+      [Math.max(MIN_SLIVER, w - shrink), CLOTH.foldH / 2, Math.max(MIN_SLIVER, d / 2 - shrink * 0.6)], lean,
+      { tone: k % 2 ? (it.tone2 || it.tone) : (it.tone || '#8a8a8e'), fabric: it.fabric, shade: 1 - k * 0.012 });
+  }
+  return out;
+}
+
+/* A rolled blanket is a cylinder, and the tracer only knows boxes — so the roundness is bought with
+ * chamfers: the depth narrows as the pile rises, which is what a silhouette reads as a curve. */
+function rollPrim(out, id, it, lim, near) {
+  const w = it.wid / 2;
+  const h = it.hei || w;
+  const d = Math.max(6, Math.min(it.depth || h, near - 1));
+  const tone = it.tone || '#d9cbb6';
+  const steps = [[0, h * 0.66, 0], [h * 0.66, h * 0.88, 0.16], [h * 0.88, h, 0.34]];
+  steps.forEach(([y0, y1, cut]) => clothPrim(out, id, lim, it.x - w, it.x + w, it.y + y0, it.y + y1,
+    near - d + d * cut, near - d * cut, { tone, fabric: it.fabric || 'wool', shade: 1 - cut * 0.35 }));
+  return out;
+}
+
+function shoePrim(out, id, it, lim, near) {
+  const w = it.wid / 2;
+  const h = Math.min(it.h || 8, 9.5);
+  const d = Math.max(8, Math.min(h * 2.8, near - 1));
+  const tone = it.tone || '#2c2c30';
+  for (const sgn of [-1, 1]) {
+    const cx = it.x + sgn * w * 0.5;
+    const hw = Math.min(w * 0.42, 5.5);
+    clothPrim(out, id, lim, cx - hw, cx + hw, it.y, it.y + h * 0.26, near - d, near, { tone, shade: 0.62, fabric: null });
+    // the toe is low and the instep high: one box of one height is a brick with a lace on it
+    clothPrim(out, id, lim, cx - hw, cx + hw * (it.toe || 0.6), it.y + h * 0.26, it.y + h * 0.7, near - d + 1.2, near - 0.6, { tone, fabric: null });
+    clothPrim(out, id, lim, cx - hw, cx + hw * 0.24, it.y + h * 0.26, it.y + h, near - d * 0.42, near, { tone, fabric: null, shade: 1.08 });
+  }
+  return out;
+}
+
+function cratePrim(out, id, it, lim, near) {
+  const w = it.wid / 2;
+  const h = it.hei || it.wid * 0.62;
+  const d = Math.max(6, Math.min(it.depth || h * 1.15, near - 1));
+  const basket = it.kind === 'basket';
+  const tone = it.tone || '#b7a58a';
+  out.push(prim(it.x - w, it.x + w, it.y, it.y + h, near - d, near,
+    { tone, matte: 1, cloth: basket ? 1 : 0, fabric: basket ? 'wool' : null, part: basket ? 'cloth' : 'box', prop: id }));
+  // a lid or a rim: the thin slab on top is the shadow line that says the box is open or closed
+  const rim = basket ? 1.5 : 1.1;
+  out.push(prim(it.x - w - (basket ? 0.5 : 0), it.x + w + (basket ? 0.5 : 0), it.y + h, it.y + h + rim,
+    near - d - (basket ? 0.5 : 0), near + (basket ? 0.5 : 0),
+    { tone, matte: 1, cloth: basket ? 1 : 0, fabric: basket ? 'wool' : null, shade: basket ? 1.1 : 0.78, part: basket ? 'cloth' : 'box', prop: id }));
+  return out;
+}
+
 function addProps(out, p, L, opt) {
   if (!opt.contents) return;
   const { g, mods } = L;
   const P = g.P;
   const near = P - 8;
+  let id = 0;
   mods.forEach((m) => {
+    const lim = { x0: m.x0 + 0.6, x1: m.x1 - 0.6, zMax: P - 1 };
     propsFor(p, g, m, opt).forEach((it) => {
-      const tone = it.tone || '#8a8a8e';
-      if (it.kind === 'shirt' || it.kind === 'dress' || it.kind === 'trouser') {
-        const w = it.wid / 2;
-        const top = it.y - 3;
-        out.push(prim(it.x - w, it.x + w, top - it.len, top, near - 19, near, { tone, matte: 1, soft: 1, part: 'cloth' }));
-      } else if (it.kind === 'stack') {
-        out.push(prim(it.x - it.wid / 2, it.x + it.wid / 2, it.y, it.y + it.layers * 5.2, near - 23, near, { tone, matte: 1, part: 'cloth' }));
-      } else if (it.kind === 'box' || it.kind === 'basket') {
-        const h = it.hei || it.wid * 0.62;
-        out.push(prim(it.x - it.wid / 2, it.x + it.wid / 2, it.y, it.y + h, near - 27, near, { tone, matte: 0.85, part: 'box' }));
-      } else if (it.kind === 'roll') {
-        const h = it.hei || it.wid * 0.5;
-        out.push(prim(it.x - it.wid / 2, it.x + it.wid / 2, it.y, it.y + h, near - 21, near, { tone, matte: 1, soft: 1, part: 'cloth' }));
-      } else if (it.kind === 'shoe') {
-        const w = it.wid / 2;
-        out.push(prim(it.x - w * 0.92, it.x + w * 0.92, it.y, it.y + 8, near - 25, near - 5, { tone, matte: 1, part: 'shoe' }));
-      }
+      const n = id++;
+      if (it.kind === 'shirt' || it.kind === 'dress' || it.kind === 'trouser') hangingPrim(out, n, it, lim, near);
+      else if (it.kind === 'stack') stackPrim(out, n, it, lim, near);
+      else if (it.kind === 'roll') rollPrim(out, n, it, lim, near);
+      else if (it.kind === 'shoe') shoePrim(out, n, it, lim, near);
+      else if (it.kind === 'box' || it.kind === 'basket') cratePrim(out, n, it, lim, near);
     });
   });
 }
@@ -185,16 +343,40 @@ export function sceneOf(p, opt = {}) {
    * the fond so the key has something to bounce off. Both stay in engine depths — a bigger z is a
    * deeper piece — so `back` really means "behind the carcass" here too. */
   const reach = Math.max(g.L, g.H) * 2.2;
-  const back = P + 10;
-  prims.push(prim(-reach, reach, -3, 0, -reach, back, { tone: lamp.floor, matte: 0.5, rough: 0.3, part: 'floor' }));
-  prims.push(prim(-reach, reach, 0, g.H * 2.2, back, back + 4, { tone: lamp.wall, matte: 0.92, part: 'wall' }));
+  /* With a room drawn, the same stage becomes the flat the wardrobe will live in: the carcass keeps
+   * its coordinates and the walls are placed around it — one mounting gap behind the fond, `off`
+   * clear of the near wall. Only the two walls the eye is looking at are built; the wall the camera
+   * stands behind would fill the frame with paint and put the whole room in shadow, which is why an
+   * archviz shot always shows a corner and never a closed box. */
+  const room = roomOf(p, g);
+  const back = room ? room.zBack + 1.5 : P + 10;
+  const wt = room ? room.wall : 4;
+  const top = room ? room.H : g.H * 2.2;
+  const rz1 = back + wt;
+  const rx0 = room ? room.x0 - wt : -reach;
+  const rx1 = room ? Math.max(room.x1, reach) : reach;
+  const rz0 = room ? Math.min(back - room.D, -reach) : -reach;
+  prims.push(prim(rx0, rx1, -3, 0, rz0, rz1, { tone: lamp.floor, matte: 0.5, rough: 0.3, part: 'floor' }));
+  prims.push(prim(rx0, rx1, 0, top, back, rz1, { tone: lamp.wall, matte: 0.92, part: 'wall' }));
+  const az = Number(opt.az == null ? 25 : opt.az);
+  const side = room ? (az >= 0 ? [room.x0 - wt, room.x0] : [room.x1, room.x1 + wt]) : null;
+  if (side) prims.push(prim(side[0], side[1], 0, top, rz0, rz1, { tone: lamp.wall, matte: 0.92, part: 'wall' }));
+  // The ceiling closes the corner the eye is looking at. Without it the frame ends in a black band
+  // above the plaster, which is the one thing that still says "model on a stage" rather than "room".
+  if (room) prims.push(prim(room.x0 - wt, room.x1 + wt, top, top + wt, rz0, rz1, { tone: lamp.wall, matte: 0.95, part: 'wall' }));
 
   const lights = [];
   /* A softbox that does not point at the furniture lights the ceiling and nothing else. Each rect is
    * aimed at the carcass, and its power is normalised by the distance and the area so `lux` means
    * what it says — irradiance on the front faces. Without that, a lamp three metres off reads as a
-   * night light and the whole frame is carried by ambient, which is how a render ends up flat. */
-  const aim = (c, hw, hh, at, color, lux, tag = 'subject') => {
+   * night light and the whole frame is carried by ambient, which is how a render ends up flat.
+   * With a room drawn the lamps also have to stay inside it: a softbox behind the plaster lights the
+   * wall from the wrong side and the wardrobe renders as a silhouette in a box. */
+  const inside = (c) => (room
+    ? [Math.min(Math.max(c[0], room.x0 + 6), room.x1 - 6), Math.min(c[1], room.H - 6), Math.min(c[2], room.D - back - 6)]
+    : c);
+  const aim = (c0, hw, hh, at, color, lux, tag = 'subject') => {
+    const c = inside(c0);
     const f = norm([at[0] - c[0], at[1] - c[1], at[2] - c[2]]);
     const up = Math.abs(f[1]) > 0.92 ? [1, 0, 0] : [0, 1, 0];
     const u = norm(cross(up, f));

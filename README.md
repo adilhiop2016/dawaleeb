@@ -46,10 +46,10 @@ bloquer le site.
 | --- | --- |
 | `src/core/model.js` | arborescence du projet, valeurs par défaut, **stock de chutes** et `hydrate()` des anciens fichiers |
 | `src/core/materials.js` | **catalogue de 19 panneaux** : code, épaisseur, prix MAD/m², aspect (uni / bois / pierre) |
-| `src/core/geometry.js` | normalisation, implantation, **nomenclature/débit**, `drawerBox()`, ferrures, cinématique des portes, `composition()`, `cutOffsets()`, `nextCut()`, **`cm()` : seul passage mm → cm** |
+| `src/core/geometry.js` | normalisation, implantation, **nomenclature/débit**, `drawerBox()`, ferrures, cinématique des portes, `composition()`, `cutOffsets()`, `nextCut()`, `roomOf()` / `fmtM()` (la pièce, en cm bruts et en mètres affichés), **`cm()` : seul passage mm → cm** |
 | `src/core/props.js` | placement déterministe du linge (penderie, piles, paniers, réserves, chaussures) |
 | `src/core/views.js` | isométrique, vue de face, coupes A-A à D-D, plan (SVG) + rendu procédural, largeurs papier et `heroTracks()` |
-| `src/core/scene.js` | **scène du tracer** : chaque pièce du layout devient un OBB yawé (épaisseur réelle du matériau, porte ouverte = vantail pivoté), + stage (sol/mur), `LAMPS` et la rig lumière visée |
+| `src/core/scene.js` | **scène du tracer** : chaque pièce du layout devient un OBB yawé (épaisseur réelle du matériau, porte ouverte = vantail pivoté), + sol/murs/plafond de la **pièce tracée** (`roomOf`), `LAMPS` et la rig lumière visée |
 | `src/core/trace.js` | **path tracer maison** : BVH sur tableaux plats, aires lumineuses rectangulaires, rebonds diffus cosinus, tonemap filmique, `sampleBand` / `paintAccum` |
 | `src/core/render3d.js` | **pilote progressif** : un échantillon par bande, `MessageChannel` (pas `setTimeout`), PNG exporté du canvas, `renderStill()` pour l'impression |
 | `src/core/rules.js` | moteur d'avis (tiroir > 90 cm, plateau > 80 cm, porte > 240 cm, profondeur de tiroir, **pièces contre le fil / hors-format du plateau retenu**) |
@@ -93,6 +93,21 @@ qu'un `build()` + `run()` ne modifie **ni le projet ni la cut list**. Le tracer 
 `buildLayout()` / `doorLeaves()` / `propsFor()` que la planche — une porte à 45° dans le dessin est un
 vantail à 45° dans l'image, avec son épaisseur réelle (`board(mat).t`).
 
+- **Le linge est un assemblage, pas un pavé** : une pièce pendue = patère + épaules plus étroites que la
+  poitrine + corps en **2–3 panneaux**, chacun tourné de quelques degrés et avancé/reculé de ~2 cm, si bien
+  que l'arête verticale qui court sur une chemise est un vrai pli que la lumière rasante attrape, pas une
+  rayure peinte. Le matériau est **tissé** (`fabric` dans `trace.js` : diffuse + spéculaire rasant,
+  `silk` ≠ `wool`). Toutes les mesures viennent d'**une seule table `CLOTH`** (`props.js`) lue par le tracer
+  **et** par la planche (`sideProfile`, coupes) : la pile dessinée et la pile tracée ont le même pli. Sur
+  une tringle les crochets sont espacés de ~13 cm — le chevauchement est voulu — et un `fan` alterné enfonce
+  chaque vêtement plus ou moins : deux tons identiques côte à côte se lisent comme un seul rideau, ce que
+  aucune photo de référence ne montre.
+- **La pièce tracée** (carte **« الغرفة (سم) »**, éteinte par défaut) : `roomOf()` dans `geometry.js` est la
+  **seule** source des murs, lue à la fois par `sceneOf()` et par `plan()`. En 3D elle ferme l'angle regardé
+  — fond + retour proche + plafond — et garde les lampes **à l'intérieur** du volume ; sur le plan elle
+  n'ajoute que des **souches de mur** à traits de rupture et la cote en mètres (`fmtM` : « 3,60 × 3,40 »).
+  Les valeurs sont bornées (`L ≥ déport + caisse + 10`, `D ≥ P + 20`, `H ≥ caisse`, cloison 4…40 cm) et la
+  nomenclature ne bouge **pas** : un test fige la cut list avant/après. Éteinte, la planche sort comme avant.
 - **Trois tailles** (`RENDER_SIZES`) : **مسودة** 420 × 280 · 8 éch./px, **معاينة** 640 × 430 · 20,
   **صورة نهائية** 960 × 640 · 48. Le noyau coûte ~7 µs par pixel-échantillon : la مسودة sort en
   quelques secondes, la معاينة ≈ 50 s, l'image finale ≈ 4–5 min **en tâche de fond**, l'onglet restant

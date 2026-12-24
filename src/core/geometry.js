@@ -5,6 +5,9 @@ export const cm = (mm) => mm / 10;
 // The shop writes a comma. One formatter for every printed number — cotes, devis, nomenclature —
 // so a sheet never shows "17,3 m²" beside "5.8 m²" and lets the reader doubt which figure is metric.
 export const fmt = (n) => r1(n).toFixed(1).replace('.', ',');
+// A room is spoken of in metres — "3,60 sous plafond" — while every board stays in centimetres. Same
+// decimal comma, two decimals, so the plan never writes 3.60 beside a cote that reads 360,0.
+export const fmtM = (n) => (r1(n) / 100).toFixed(2).replace('.', ',');
 export const BACK_RECESS = 1; // 10 mm de recouvrement du fond : plateau = P − 1
 export const BACK_REVEAL = 2; // 20 mm au total, en haut et en bas du fond de caisse
 export const FRONT_REVEAL = 0.3; // jeu de 3 mm entre deux façades / recouvrement de porte
@@ -97,6 +100,30 @@ export function buildLayout(p) {
     x = x1 + tc;
   });
   return { g, t: g.panel, tc, mods, rightEdge: r1(x) };
+}
+
+/* The room the carcass stands in, or null when the client has not drawn one. The wardrobe keeps its
+ * own coordinates (x from 0, depth 0..P) and the room is placed around it: `off` is the gap from the
+ * left wall to the carcass, and the back wall sits just behind the fond. Every figure is clamped to
+ * something a flat actually has, because the plan and the render both read this and a 40 cm wall or a
+ * room narrower than the wardrobe would swallow the drawing whole. */
+export function roomOf(p, g) {
+  const r = p && p.room;
+  if (!r || !r.on) return null;
+  const lim = (v, d, a, b) => r1(Math.min(b, Math.max(a, Number(v) || d)));
+  const wall = lim(r.wall, 12, 4, 40);
+  const off = lim(r.off, 0, 0, 400);
+  const L = lim(r.L, 360, off + g.L + 10, 1200);
+  return {
+    wall,
+    off,
+    L,
+    D: lim(r.D, 340, g.P + 20, 1200),
+    H: lim(r.H, 250, g.H, 400),
+    x0: r1(-off),
+    x1: r1(-off + L),
+    zBack: r1(g.P),
+  };
 }
 
 export function cutList(p) {

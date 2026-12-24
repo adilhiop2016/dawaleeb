@@ -324,6 +324,22 @@ function projectsCard() {
   </div>`;
 }
 
+/* The room the carcass will stand in. Off by default: most quotes are for a shop fitting where the
+ * walls are nobody's business, and a drawn room changes the render and the plan, never the cut list. */
+function roomCard() {
+  const r = state.room || {};
+  const FIELDS = [['L', 'طول الجدار', 'Longueur du mur'], ['D', 'عمق الغرفة', 'Profondeur'],
+    ['H', 'إرتفاع السقف', 'Hauteur sous plafond'], ['off', 'البعد عن الجدار', 'Déport au mur'],
+    ['wall', 'سماكة الجدار', 'Épaisseur cloison']];
+  return `<div class="card">
+    <h3>${bi('الغرفة (سم)', 'La pièce (cm)')}</h3>
+    <label class="f"><input type="checkbox" data-bind="room.on" ${r.on ? 'checked' : ''}>${bi('أرسم الغرفة حول الدولاب', 'Dessiner la pièce autour')}</label>
+    ${r.on ? `<div class="row" style="margin-top:8px">${FIELDS
+      .map(([k, a, f]) => `<label class="f">${bi(a, f)}<input type="number" step="1" min="1" data-bind="room.${k}" value="${r[k]}"></label>`).join('')}</div>`
+      : `<p class="mut" style="margin:6px 0 0">${bi('عند التشغيل: زاوية في التصور ثلاثي الأبعاد وجدار مرسوم في البلاطة.', 'Activée : un angle dans le rendu et un mur sur le plan.')}</p>`}
+  </div>`;
+}
+
 function aside() {
   const g = state.global;
   return `<aside>
@@ -348,6 +364,8 @@ function aside() {
         <span class="chip">${L('derived')}: ${g.panel} / ${g.back} mm</span>
       </div>
     </div>
+
+    ${roomCard()}
 
     ${materialsCard()}
 
@@ -472,7 +490,9 @@ function editorTab() {
  * picture. Anything that moves a board or a door makes the finished frame stale. */
 function rdSig() {
   const g = state.global;
+  const r = state.room || {};
   return [g.L, g.H, g.P, g.panel, g.back, g.plinth, g.doorType, g.hingeType, JSON.stringify(g.mat),
+    `${r.on ? `${r.L}/${r.D}/${r.H}/${r.off}/${r.wall}` : 'no-room'}`,
     state.modules.map((m) => `${m.w}/${m.open}/${m.doors}/${JSON.stringify(m.mat || {})}/${m.rows.map((r) => `${r.type}:${r.h}:${r.qty || 1}:${r.depth || ''}`).join(',')}`).join(';')].join('|');
 }
 

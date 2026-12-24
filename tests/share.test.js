@@ -11,6 +11,7 @@ const sample = () => {
   p.global.mat.door = 'sauge';
   p.modules[0].rows[1].type = 'hanging';
   p.view.quality = 'real';
+  p.room = { on: true, L: 415, D: 285, H: 244, off: 63, wall: 8 };
   return p;
 };
 

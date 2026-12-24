@@ -10,8 +10,8 @@ import assert from 'node:assert/strict';
 import { defaultProject, clone } from '../src/core/model.js';
 import { buildLayout, cutList, doorLeaves } from '../src/core/geometry.js';
 import { BOARDS, board } from '../src/core/materials.js';
-import { sceneOf, cameraFor, obb, prim, LAMPS } from '../src/core/scene.js';
-import { buildBvh, prepare, intersect, occluded, tonemap, mulberry32, paintAccum, materialOf } from '../src/core/trace.js';
+import { sceneOf, cameraFor, obb, prim, LAMPS, bounds } from '../src/core/scene.js';
+import { buildBvh, prepare, intersect, occluded, tonemap, mulberry32, paintAccum, materialOf, surfaceColor } from '../src/core/trace.js';
 import { RENDER_SIZES, createRender3d } from '../src/core/render3d.js';
 import { propsFor } from '../src/core/views.js';
 
@@ -468,17 +468,93 @@ test('sliding doors overlap on two tracks instead of floating in one plane', () 
   for (let i = 1; i < x.length; i++) assert.ok(x[i][0] < x[i - 1][1], 'adjacent leaves overlap so the front has no slit');
 });
 
-test('clothes in the render are the clothes in the drawing, all of them', () => {
+test('clothes in the render are the clothes in the drawing, part for part', () => {
   const p = ajar();
   const opt = { contents: true, seed: p.meta.ref || 'dlo' };
   const s = sceneOf(p, opt);
   const L = buildLayout(p);
   const items = L.mods.flatMap((m) => propsFor(p, L.g, m, opt));
-  const soft = s.prims.filter((q) => q.part === 'cloth' || q.part === 'box' || q.part === 'shoe');
-  assert.equal(soft.length, items.length, 'every garment the axo hangs is a box in the scene');
-  const kinds = new Set(items.map((it) => it.kind));
-  for (const k of kinds) assert.ok(['shirt', 'dress', 'trouser', 'stack', 'box', 'basket', 'roll', 'shoe'].includes(k), `${k} has no shape in scene.js`);
+  // addProps numbers the garments in the same walk the drawing takes, so a part belongs to an item
+  const groups = new Map();
+  for (const q of s.prims) {
+    if (q.prop == null) continue;
+    if (!groups.has(q.prop)) groups.set(q.prop, []);
+    groups.get(q.prop).push(q);
+  }
+  assert.equal(groups.size, items.length, 'every garment the axo hangs is built in the scene');
+  const KINDS = ['shirt', 'dress', 'trouser', 'stack', 'box', 'basket', 'roll', 'shoe'];
+  items.forEach((it, i) => {
+    const parts = groups.get(i) || [];
+    assert.ok(KINDS.includes(it.kind), `${it.kind} has no shape in scene.js`);
+    const need = it.kind === 'shirt' || it.kind === 'dress' ? 6 : it.kind === 'trouser' ? 4 : it.kind === 'stack' ? it.layers : 2;
+    assert.ok(parts.length >= need, `a ${it.kind} is ${parts.length} boxes, not the ${need} parts the eye reads`);
+    assert.ok(parts.every((q) => ['cloth', 'hanger', 'box', 'shoe'].includes(q.part)), `${it.kind} smuggles a part nobody named`);
+  });
+  const hung = items.findIndex((it) => it.kind === 'shirt' || it.kind === 'dress');
+  if (hung >= 0) assert.ok(groups.get(hung).some((q) => q.part === 'hanger'), 'the clothes hang on nothing');
+  const pile = items.findIndex((it) => it.kind === 'stack');
+  if (pile >= 0) {
+    const folds = groups.get(pile).filter((q) => q.part === 'cloth');
+    assert.equal(folds.length, items[pile].layers, 'a stack is one fold per layer, not one block');
+    assert.ok(new Set(folds.map((q) => q.tone)).size > 1, 'the folds all wear the same colour, so they are one brick');
+  }
   assert.equal(sceneOf(p, { ...opt, contents: false }).prims.filter((q) => q.part === 'cloth').length, 0);
+});
+
+/* The printed section refuses to draw a sleeve through a side panel, and the render has no excuse
+ * to do it: a garment crossing its upright would be cut by the shop that builds it. */
+test('no garment crosses the column it hangs in', () => {
+  const p = ajar();
+  const opt = { contents: true, seed: 'dlo' };
+  const s = sceneOf(p, opt);
+  const L = buildLayout(p);
+  const items = [];
+  L.mods.forEach((m) => propsFor(p, L.g, m, opt).forEach((it) => items.push({ it, m })));
+  assert.ok(items.length > 10, 'the default wardrobe is stocked enough to test');
+  items.forEach(({ it, m }, i) => {
+    const parts = s.prims.filter((q) => q.prop === i);
+    assert.ok(parts.length, `${it.kind} was dropped from the scene`);
+    const x0 = Math.min(...parts.map((q) => q.aabb[0]));
+    const x1 = Math.max(...parts.map((q) => q.aabb[3]));
+    assert.ok(x0 >= m.x0 - 1e-6 && x1 <= m.x1 + 1e-6, `${it.kind} at ${it.x.toFixed(0)} crosses its upright`);
+    const y0 = Math.min(...parts.map((q) => q.aabb[1]));
+    const y1 = Math.max(...parts.map((q) => q.aabb[4]));
+    assert.ok(y0 >= 0 && y1 <= L.g.H, `${it.kind} passes through a shelf or the roof`);
+    const z0 = Math.min(...parts.map((q) => q.aabb[2]));
+    const z1 = Math.max(...parts.map((q) => q.aabb[5]));
+    assert.ok(z0 >= -L.g.P + 0.5 && z1 <= -0.5, `${it.kind} is outside the carcass in depth`);
+  });
+});
+
+/* A flat tone on a flat box is what made the clothes read as painted card. The cloth has to arrive as
+ * cloth: matte, fuzzy at grazing angles, and with a thread count that changes across the panel. */
+test('cloth is woven rather than painted', () => {
+  const p = ajar();
+  const s = sceneOf(p, { contents: true, seed: 'dlo' });
+  const cloth = s.prims.filter((q) => q.cloth);
+  assert.ok(cloth.length > 20, `a stocked wardrobe must offer more than ${cloth.length} cloth faces`);
+  const fabrics = new Set();
+  for (const q of cloth) {
+    const m = materialOf(q);
+    assert.equal(m.kind, 'weave', `${q.fabric} renders as a board`);
+    assert.ok(m.rough > 0.3 && m.rough <= 1, `${q.fabric} has no believable roughness`);
+    assert.ok(m.sheen > 0, `${q.fabric} has no fuzzy rim`);
+    assert.ok(m.warp > 0 && m.weft > 0, `${q.fabric} has no thread count`);
+    fabrics.add(q.fabric);
+  }
+  assert.ok(fabrics.size >= 3, `one cloth for the whole wardrobe: ${[...fabrics].join(',')}`);
+  const q = cloth.find((x) => x.fabric === 'cotton');
+  const m = materialOf(q);
+  const a = [0, 0, 0];
+  const b = [0, 0, 0];
+  const c = [0, 0, 0];
+  surfaceColor(q, m, 40, 120, -50, a, true);
+  surfaceColor(q, m, 41.6, 120, -50, b, true);
+  surfaceColor(q, m, 40, 120, -50, c, false);
+  assert.notEqual(a.join(), b.join(), 'the shirt is one flat colour again');
+  [...a, ...b, ...c].forEach((v) => assert.ok(Number.isFinite(v) && v >= 0 && v <= 1.2, 'weave left the display range'));
+  assert.notEqual(materialOf({ tone: '#3d5a7c', cloth: 1, fabric: 'silk' }).rough, materialOf({ tone: '#3d5a7c', cloth: 1, fabric: 'wool' }).rough,
+    'silk and wool are the same cloth in different colours');
 });
 
 test('a wardrobe with no doors still renders its interiors', () => {
@@ -489,4 +565,29 @@ test('a wardrobe with no doors still renders its interiors', () => {
   assert.ok(s.prims.some((q) => q.part === 'shelf'));
   assert.ok(s.prims.some((q) => q.part === 'rail') || s.prims.some((q) => q.part === 'cloth'), 'the hanging row is still there');
   assert.ok(materialOf(s.prims.find((q) => q.part === 'side')).albedo.every((v) => v >= 0 && v <= 1));
+});
+
+/* A drawn room is the difference between a carcass on a stage and a wardrobe in a flat. The shell must
+ * close the corner the eye is looking at, keep the furniture inside it, and leave the framing alone —
+ * a room that pushes the lens back reads as a smaller wardrobe, which is the opposite of the point. */
+test('a drawn room closes the corner without pushing the lens back', () => {
+  const plain = sceneOf(base(), { contents: true, az: 25 });
+  const withRoom = base();
+  withRoom.room = { ...withRoom.room, on: true, L: 360, D: 340, off: 40 };
+  const s = sceneOf(withRoom, { contents: true, az: 25 });
+  const count = (sc, part) => sc.prims.filter((q) => q.part === part).length;
+  assert.equal(count(plain, 'wall'), 1, 'a stage already pretends at one wall');
+  assert.equal(count(s, 'wall'), 3, 'the shot needs the back, the near return and the ceiling');
+  assert.equal(count(s, 'floor'), 1);
+  assert.equal(s.radius, plain.radius, 'the room changed how big the wardrobe renders');
+  const shell = (() => {
+    const w = s.prims.filter((q) => q.part === 'wall');
+    return [Math.min(...w.map((q) => q.aabb[0])), Math.max(...w.map((q) => q.aabb[1]))];
+  })();
+  const carcass = bounds(s.prims.filter((q) => !['floor', 'wall'].includes(q.part)));
+  assert.ok(carcass[0] >= shell[0] && carcass[3] <= shell[1], 'the wardrobe pokes through the plaster');
+  assert.ok(Math.max(...s.prims.filter((q) => q.part === 'cloth').map((q) => q.aabb[5])) < 0,
+    'a garment sits behind the fond plane');
+  const ceiling = s.prims.filter((q) => q.part === 'wall').map((q) => q.aabb[3]).sort((a, b) => b - a)[0];
+  assert.ok(ceiling >= carcass[4], 'the ceiling is below the top of the wardrobe');
 });
