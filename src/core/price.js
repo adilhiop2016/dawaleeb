@@ -86,6 +86,16 @@ export function quote(p, marginPct = 25, opts = {}) {
   };
 }
 
+// One line per purchase, in the order the quote shows them, ready for the supplier sheet.
+export function hardwareRows(p, q = quote(p)) {
+  const rows = [['Article', 'Désignation', 'Désignation AR', 'Longueur cm', 'Unité', 'Quantité', 'Prix MAD', 'Total MAD']];
+  q.hardware.forEach((h) => rows.push([h.key, h.fr, h.ar, h.len ?? '', h.unitLabel, h.qty, h.unit, h.total]));
+  rows.push(['edge', q.edge.fr, q.edge.ar, '', 'ml', q.edge.qty.replace(/[^\d.,]/g, ''), q.edge.unit, q.edge.total]);
+  rows.push(['labor', q.labor.fr, q.labor.ar, '', 'm2', q.labor.qty.replace(/[^\d.,]/g, ''), q.labor.unit, q.labor.total]);
+  rows.push(['TOTAL', 'Ferrures et façonnage', 'العتاد والتجهيز', '', '', '', '', q.hardware.reduce((s, h) => s + h.total, 0) + q.edge.total + q.labor.total]);
+  return rows;
+}
+
 export function invoice(q, { tvaPct = 0, acomptePct = 0 } = {}) {
   const r = (n) => Math.round(n);
   const ht = q.price;

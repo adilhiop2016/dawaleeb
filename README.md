@@ -10,7 +10,7 @@ Concepteur paramétrique d'armoires : modèle 3D, planche technique, débit, opt
 ```bash
 npm install
 npm run dev      # http://127.0.0.1:5178/
-npm test         # 97 tests du moteur
+npm test         # 107 tests du moteur
 npm run build    # dist/ (site) + dist-offline/index.html (fichier unique)
 npm run preview
 ```
@@ -46,6 +46,7 @@ impression PDF fonctionnent sans serveur ni internet ; les projets restent dans 
 | `src/core/share.js` | **lien de partage** : le projet compressé (gzip) voyage dans le fragment `#p=…` de l'URL — le navigateur n'envoie jamais le fragment, aucun serveur |
 | `src/core/qr.js` | **QR vectoriel sans dépendance** : encodeur octet, niveau L, versions 1–40, choix de masque par pénalité, sortie `<svg>` à un seul `<path>` |
 | `src/core/pool.js` | **bibliothèque de chutes partagée** (`dawaleeb:pool`) : lecture/écriture nettoyées, fusion `mergeStock()` des chutes de même matière et dimensions |
+| `src/core/photo.js` | **mesure d'une chute en photo** : homographie DLT sur les 4 coins d'une feuille A4, les 4 coins de la chute donnent longueur × largeur en cm (arrondi au demi-cm) |
 
 ## Rendu · الرسم
 
@@ -121,6 +122,13 @@ le bouton 🎲 mélange.
   Le bouton **Réserver les chutes du débit** remplace le stock par les rectangles libres ≥ 25 cm du
   plan affiché (dédupliqués et comptés) ; `♻ X m² · N plateaux évités · −Y MAD` vient du même plan,
   calculé en rejouant le débit **sans** stock. Le chant PVC reste facturé sur la pièce reprise.
+- **Mesurer une chute avec un téléphone** (bouton « 📷 قياس بالصورة » de la carte مخزون الرفوض) : on pose
+  une feuille A4 contre la chute, on photographie, puis on tape les 4 coins de la feuille et les 4 coins
+  de la chute. `measureOffcut()` résout l'homographie image → centimètres (DLT 8×8) sur le quad A4,
+  ordonne les coins (plus long bord d'abord), rejette croix / points alignés / quadrilatère non
+  rectangulaire / valeur hors 10–400 cm, et arrondit au demi-cm. Les longueurs restent modifiables à la
+  main avant « + Au stock », et le quad A4 qui occupe moins de 2 % du cadre affiche un avertissement de
+  confiance. Les points sont gardés en fractions de l'image : pivoter le téléphone ne les décale pas.
 - **La bibliothèque de chutes est celle de l'atelier, pas du projet** : `state.stock` est recopié à
   chaque rendu dans `localStorage['dawaleeb:pool']` (clé séparée). Nouveau projet, modèle type,
   réinitialisation ou ouverture d'un projet enregistré rechargent la bibliothèque ; un projet importé
@@ -132,6 +140,10 @@ le bouton 🎲 mélange.
 ## Sorties
 
 - `CSV` — nomenclature complète (L × l × épaisseur × **matière / code** × quantité × m² × ml × perçages).
+- **CSV des ferrures** — bouton « لائحة العتاد للشراء (CSV) » sous la liste du matériel : une ligne par
+  achat (`hardwareRows()` dans `price.js`) — charnières, **une ligne par longueur de glisse** (colonne
+  `Longueur cm`), poignées, tube, pieds, puis chant en ml et main d'œuvre en m², et une ligne `TOTAL`
+  qui égale `matériel + chants + main d'œuvre` du devis. C'est la liste qu'on porte au négociant.
 - `CNC XML` — pièces + chants + perçages, avec `material` / `material-name` / `thickness` par pièce.
 - `CSV points` — une ligne par perçage (repère, X, Y, outil).
 - `JSON` — sauvegarde du projet, transférable entre machines.
@@ -192,6 +204,10 @@ la paire de **50 cm** (les six autres longueurs viennent du catalogue).
   (25 à 55 cm, `SLIDE_LENGTHS`) : une caisse plus profonde que 55 cm est facturée la paire de 55 cm.
   Trois types de charnières seulement (standard, fermeture douce, angle 165°) — pas de 110°/155° ni
   de charnière à amortissement réglable.
+- La mesure photo vaut **±1–2 cm** sur une chute de 100 cm : c'est un doigt qui tape des coins, pas un
+  pied à coulisse, et l'exactitude dépend de la place que prend la feuille A4 dans le cadre (une feuille
+  minuscule est signalée). L'image est réduite à 1280 px de côté avant calcul, aucune photo ne quitte le
+  navigateur, et la valeur reste éditable avant d'entrer au stock.
 - Le QR est de niveau **L** (correction ~7 %) et en mode octet : un projet très lourd (beaucoup de
   colonnes, textes longs) peut dépasser 2 953 octets de lien et n'aura pas de QR (le lien reste
   copiable). Le lecteur du téléphone doit avoir l'écran assez net pour ce symbole dense.

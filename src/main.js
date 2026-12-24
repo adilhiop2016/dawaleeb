@@ -2,7 +2,7 @@ import { defaultProject, clone, hydrate, cleanStock } from './core/model.js';
 import { buildLayout, cutList, doorCount, drawerBox, composition, SLIDE_LENGTHS } from './core/geometry.js';
 import { advisories } from './core/rules.js';
 import { nest, nestSummary, harvestOffcuts, stockArea } from './core/nest.js';
-import { quote, invoice } from './core/price.js';
+import { quote, invoice, hardwareRows } from './core/price.js';
 import * as V from './core/views.js';
 import { t } from './core/i18n.js';
 import { downloadCsv, printPage, printDevis } from './core/export.js';
@@ -15,6 +15,7 @@ import { cncModel, toXml, toPointsCsv } from './core/cnc.js';
 import { packProject, unpackProject } from './core/share.js';
 import { POOL_KEY, readPool, writePool, mergeStock } from './core/pool.js';
 import { qrSvg } from './core/qr.js';
+import { A4, measureOffcut } from './core/photo.js';
 
 let currentId = null;
 
@@ -27,6 +28,7 @@ let dense = true;
 let note = '';
 let noteTimer = null;
 let shareQr = null;
+let photo = null;
 
 const TYPE_LABEL = {
   shelf: ['رفّ', 'Plateau'],
@@ -172,7 +174,7 @@ const HINGE_OPTS = [
 ];
 const unitKey = (k) => UNIT_KEYS[k] || 'mad_m2';
 
-const MUTATING = new Set(['preset', 'reset', 'add-module', 'del-module', 'add-row', 'ins', 'del-row', 'up', 'down', 'flex', 'org', 'new', 'open', 'import-json', 'mat', 'quality', 'seed', 'open-all', 'close-all', 'animate', 'stock-add', 'stock-del', 'stock-clear', 'stock-harvest']);
+const MUTATING = new Set(['preset', 'reset', 'add-module', 'del-module', 'add-row', 'ins', 'del-row', 'up', 'down', 'flex', 'org', 'new', 'open', 'import-json', 'mat', 'quality', 'seed', 'open-all', 'close-all', 'animate', 'stock-add', 'stock-del', 'stock-clear', 'stock-harvest', 'photo-add']);
 
 function render() {
   persist();
@@ -664,6 +666,10 @@ function prodTab() {
       <div class="row">
         ${SLIDE_LENGTHS.map((len) => `<label class="f">${len} cm<input type="number" style="width:64px" data-bind="materials.slide.mad.${len}" value="${state.materials.slide.mad[len] ?? ''}"></label>`).join('')}
       </div>
+      <div class="row" style="margin-top:10px">
+        <button class="btn" data-act="csv-hw">${lang === 'ar' ? 'لائحة العتاد للشراء (CSV)' : 'Liste ferrures à acheter (CSV)'}</button>
+        <span class="chip">${q.hardware.reduce((s, h) => s + h.qty, 0)} ${lang === 'ar' ? 'قطعة عتاد' : 'articles'} · ${q.hardware.reduce((s, h) => s + h.total, 0) + q.edge.total + q.labor.total} MAD</span>
+      </div>
     </div>
     ${devisCard()}
   </div>`;
@@ -690,10 +696,59 @@ function stockCard(n) {
     </table></div>` : ''}
     <div class="row noprint" style="margin-top:10px">
       <button class="btn" data-act="stock-add">${AR ? '+ رفضة' : '+ Chute'}</button>
+      <button class="btn" data-act="photo-open">📷 ${AR ? 'قياس بالصورة' : 'Mesurer en photo'}</button>
       <button class="btn" data-act="stock-harvest">${AR ? 'حجز فضلات هاد القص' : 'Réserver les chutes du débit'}</button>
       ${st.length ? `<button class="btn" data-act="stock-clear">${AR ? 'تفريغ المخزون' : 'Vider le stock'}</button>` : ''}
       ${reused ? `<span class="chip">♻ ${AR ? `تعمّرنا ${reused} m² من الرفوض` : `${reused} m² pris sur les chutes`}</span>` : ''}
       ${AR ? '<span class="chip">الحافة PVC كتخلص على القطعة حتى ولو من الرفض</span>' : '<span class="chip">Le chant reste facturé sur une pièce reprise en chute</span>'}
+    </div>
+    ${photoPanel()}
+  </div>`;
+}
+
+const PHOTO_ERR = {
+  points: ['خاصك 4 نقاط لكل واحد', 'Il faut 4 coins pour chaque feuille'],
+  crossed: ['النقاط تقاطعات — نقق بترتيب', 'Les coins se croisent — marquez-les dans l’ordre'],
+  tiny: ['المنطقة صغيرة بزاف ف الصورة', 'Zone trop petite dans l’image'],
+  flat: ['النقاط كلها ف سطر واحد', 'Les points sont alignés'],
+  shape: ['الشكل ما طلعش مستطيل — عاود النقاط', 'Le quadrilatère ne est pas rectangle — reprenez les coins'],
+  range: ['المقاس خارج المعقول (10 حتى 400 سم)', 'Hors plage réaliste (10 à 400 cm)'],
+};
+
+function photoHint(p) {
+  const AR = lang === 'ar';
+  if (p.stage === 'ref') return AR ? `نقاط ورقة A4: ${p.ref.length}/4` : `coins de la feuille A4 : ${p.ref.length}/4`;
+  if (p.stage === 'cut') return AR ? `نقاط الرفضة: ${p.cut.length}/4` : `coins de la chute : ${p.cut.length}/4`;
+  return p.res && p.res.ok
+    ? (AR ? `القياس: ${V.fmt(p.w)} × ${V.fmt(p.l)} سم` : `mesure : ${V.fmt(p.w)} × ${V.fmt(p.l)} cm`)
+    : (AR ? 'النقاط ما كافيوش — مسح ونقّق من جديد' : 'coins insuffisants — effacez et reprenez');
+}
+
+function photoPanel() {
+  if (!photo) return '';
+  const AR = lang === 'ar';
+  const dots = [...photo.ref.map((p, i) => [p, '#c8102e', i + 1]), ...photo.cut.map((p, i) => [p, '#1c7c4a', i + 1])];
+  return `<div class="photopanel noprint">
+    <div class="matlbl">${AR
+      ? 'حطّ ورقة A4 حدا الرفضة وصوّرهم من فوق، ثم نقّط 4 زوايا الورقة و4 زوايا الرفضة.'
+      : 'Posez une feuille A4 contre la chute, photographiez d’en haut, puis marquez les 4 coins de la feuille et les 4 coins de la chute.'}</div>
+    ${photo.src ? `<div class="photoimg" data-act="photo-pt"><img src="${photo.src}" alt="">
+      ${dots.map(([p, c, i]) => `<span class="pdot" style="left:${p[0] * 100}%;top:${p[1] * 100}%;background:${c}">${i}</span>`).join('')}</div>
+      <div class="chip photohint">${photoHint(photo)}</div>`
+      : `<label class="f">${AR ? 'صورة من الكاميرا أو الملف' : 'Photo de la caméra ou du fichier'}<input type="file" accept="image/*" capture="environment" data-act="photo-file"></label>`}
+    ${photo.err ? `<div class="chip" style="color:#a4562a">${esc(photo.err)}</div>` : ''}
+    ${photo.res && photo.res.ok && photo.res.lowConf ? `<div class="chip" style="color:#a4562a">${AR
+      ? 'ورقة A4 صغيرة ف الصورة — القياس تقريبي، صحّح الأرقام يدويًا ولا قرّب الكاميرا.'
+      : 'Feuille A4 trop petite dans le cadre : mesure approximative — corrigez les chiffres ou rapprochez-vous.'}</div>` : ''}
+    ${photo.res && photo.res.ok ? `<div class="row" style="margin-top:6px">
+      <label class="f">${AR ? 'الطول' : 'Longueur'}<input type="number" style="width:70px" data-act="photo-dim" data-k="w" value="${photo.w}"></label>
+      <label class="f">${AR ? 'العرض' : 'Largeur'}<input type="number" style="width:70px" data-act="photo-dim" data-k="l" value="${photo.l}"></label>
+      <label class="f">${AR ? 'المادة' : 'Matière'}<select data-act="photo-mat">${Object.entries(BOARDS).map(([k, b]) => `<option value="${k}" ${k === photo.mat ? 'selected' : ''}>${b.code}</option>`).join('')}</select></label>
+      <button class="btn red" data-act="photo-add">${AR ? '+ للمخزون' : '+ Au stock'}</button>
+    </div>` : ''}
+    <div class="row" style="margin-top:6px">
+      ${photo.src ? `<button class="btn" data-act="photo-pts">${AR ? 'مسح النقاط' : 'Effacer les points'}</button>` : ''}
+      <button class="btn" data-act="photo-cancel">${AR ? 'إغلاق' : 'Fermer'}</button>
     </div>
   </div>`;
 }
@@ -737,6 +792,7 @@ document.getElementById('app').addEventListener('click', async (e) => {
   else if (act === 'print') printPage();
   else if (act === 'print-devis') printDevis();
   else if (act === 'csv') exportCsv();
+  else if (act === 'csv-hw') downloadCsv(hardwareRows(state), `ferrures-${state.meta.ref || 'armoire'}.csv`);
   else if (act === 'preset') { state = PRESETS[v].build(); sel = { m: 0, r: 0 }; usePool(); render(); }
   else if (act === 'reset') { state = defaultProject(); usePool(); render(); }
   else if (act === 'select') { sel = { m: i, r: j }; render(); }
@@ -756,6 +812,20 @@ document.getElementById('app').addEventListener('click', async (e) => {
   else if (act === 'stock-harvest') {
     state.stock = cleanStock(harvestOffcuts(nest(cutList(state).panels, { stock: state.stock })));
     render();
+  }
+  else if (act === 'photo-open') { photo = { src: '', stage: 'ref', ref: [], cut: [], res: null, err: '', w: 0, l: 0, mat: state.global.mat.body }; render(); }
+  else if (act === 'photo-cancel') { photo = null; render(); }
+  else if (act === 'photo-pts') { photo.ref = []; photo.cut = []; photo.stage = 'ref'; photo.res = null; photo.err = ''; render(); }
+  else if (act === 'photo-pt') { tapPhoto(el, e); }
+  else if (act === 'photo-add') {
+    const w = Math.round(Number(photo.w) || 0);
+    const l = Math.round(Number(photo.l) || 0);
+    if (Math.min(w, l) < 10) flash(bi('الرفضة خاصها جنب 10 سم على الأقل', 'Une chute fait au moins 10 cm de côté'));
+    else {
+      state.stock = cleanStock([...state.stock, { mat: photo.mat, w, h: l, qty: 1 }]);
+      photo = null;
+      render();
+    }
   }
   else if (act === 'flex') { state.flexRow = state.modules[i].rows[j].id; render(); }
   else if (act === 'mat') { setMat(el.dataset.role, v); }
@@ -827,6 +897,8 @@ document.getElementById('app').addEventListener('input', (e) => {
   } else if (el.dataset.act === 'dense') {
     dense = el.checked;
     render();
+  } else if (el.dataset.act === 'photo-dim') {
+    photo[el.dataset.k] = Number(el.value) || 0;
   }
 });
 
@@ -843,10 +915,84 @@ document.addEventListener('keydown', (e) => {
 });
 
 document.getElementById('app').addEventListener('change', (e) => {
-  if (e.target.tagName === 'SELECT' && e.target.dataset.bind) {
-    set(e.target.dataset.bind, e.target.value);
+  const el = e.target;
+  if (el.tagName === 'SELECT' && el.dataset.bind) {
+    set(el.dataset.bind, el.value);
+  } else if (el.dataset.act === 'photo-file') {
+    readPhoto(el.files && el.files[0]);
+  } else if (el.dataset.act === 'photo-mat') {
+    photo.mat = el.value;
   }
 });
+
+function readPhoto(file) {
+  if (!file || !/^image\//.test(file.type)) return;
+  const url = URL.createObjectURL(file);
+  const img = new Image();
+  img.onload = () => {
+    const k = Math.min(1, 1280 / Math.max(img.naturalWidth, img.naturalHeight));
+    const cv = document.createElement('canvas');
+    cv.width = Math.max(1, Math.round(img.naturalWidth * k));
+    cv.height = Math.max(1, Math.round(img.naturalHeight * k));
+    cv.getContext('2d').drawImage(img, 0, 0, cv.width, cv.height);
+    URL.revokeObjectURL(url);
+    if (!photo) return;
+    photo.src = cv.toDataURL('image/jpeg', 0.82);
+    photo.ref = [];
+    photo.cut = [];
+    photo.res = null;
+    photo.err = '';
+    photo.stage = 'ref';
+    render();
+  };
+  img.onerror = () => {
+    URL.revokeObjectURL(url);
+    flash(bi('ما قدرنا قراو هتالصورة', 'Image illisible'));
+  };
+  img.src = url;
+}
+
+// Taps are stored as fractions of the picture so a re-render or a rotated phone keeps the
+// same points; measureOffcut gets them back in the pixels the encoder used.
+function tapPhoto(host, ev) {
+  if (!photo || !photo.src) return;
+  const img = host.querySelector('img');
+  if (!img) return;
+  const b = img.getBoundingClientRect();
+  if (!b.width || !b.height) return;
+  const fx = (ev.clientX - b.left) / b.width;
+  const fy = (ev.clientY - b.top) / b.height;
+  if (fx < 0 || fx > 1 || fy < 0 || fy > 1) return;
+  const need = photo.stage === 'ref' ? photo.ref : photo.cut;
+  if (need.length >= 4) return;
+  need.push([fx, fy]);
+  const cut = photo.stage === 'cut';
+  if (need.length === 4 && !cut) photo.stage = 'cut';
+  else if (need.length === 4) {
+    photo.stage = 'done';
+    photo.res = measureOffcut(
+      photo.ref.map(([x, y]) => [x * img.naturalWidth, y * img.naturalHeight]),
+      photo.cut.map(([x, y]) => [x * img.naturalWidth, y * img.naturalHeight]),
+      A4,
+      [img.naturalWidth, img.naturalHeight]
+    );
+    photo.w = photo.res.w || 0;
+    photo.l = photo.res.l || 0;
+    photo.err = photo.res.ok ? '' : (PHOTO_ERR[photo.res.reason] || [photo.res.reason, photo.res.reason])[lang === 'ar' ? 0 : 1];
+    render();
+    return;
+  }
+  // Light update: a full render() would re-decode the picture on every finger tap.
+  const dot = document.createElement('span');
+  dot.className = 'pdot';
+  dot.style.left = `${fx * 100}%`;
+  dot.style.top = `${fy * 100}%`;
+  dot.style.background = cut ? '#1c7c4a' : '#c8102e';
+  dot.textContent = String(need.length);
+  host.appendChild(dot);
+  const chip = host.parentElement.querySelector('.photohint');
+  if (chip) chip.textContent = photoHint(photo);
+}
 
 function setMat(role, key) {
   if (!BOARDS[key]) return;

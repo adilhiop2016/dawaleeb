@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { defaultProject, hydrate, clone } from '../src/core/model.js';
 import { SLIDE_LENGTHS, slideLengthFor, hardware, drawerBox, buildLayout, normalize, cm } from '../src/core/geometry.js';
-import { quote, slidePrice } from '../src/core/price.js';
+import { quote, slidePrice, hardwareRows } from '../src/core/price.js';
 
 const drawerOf = (p) => {
   const { g, mods } = buildLayout(p);
@@ -151,3 +151,34 @@ test('saving and reloading keeps hinge type and migrates old price shapes', () =
 });
 
 function normalizeCopy(p) { return normalize(clone(p)); }
+
+test('the supplier CSV carries one line per purchase and a matching total', () => {
+  const p = defaultProject();
+  const q = quote(p);
+  const rows = hardwareRows(p, q);
+  assert.deepEqual(rows[0], ['Article', 'Désignation', 'Désignation AR', 'Longueur cm', 'Unité', 'Quantité', 'Prix MAD', 'Total MAD']);
+  assert.equal(rows.length, q.hardware.length + 4, 'header + hardware + edge + labor + TOTAL');
+  rows.forEach((r) => assert.equal(r.length, 8, 'every row has the same columns'));
+  const total = rows[rows.length - 1];
+  assert.equal(total[0], 'TOTAL');
+  assert.equal(total[7], q.hardware.reduce((s, h) => s + h.total, 0) + q.edge.total + q.labor.total);
+  const byLen = rows.filter((r) => r[0] === 'slide');
+  assert.equal(byLen.length, new Set(q.hardware.filter((h) => h.key === 'slide').map((h) => h.len)).size);
+  assert.ok(byLen.every((r) => r[3] !== '' && r[4] === 'pc'), 'each glisse row states its length');
+  assert.equal(rows.find((r) => r[0] === 'edge')[4], 'ml');
+  assert.equal(rows.find((r) => r[0] === 'labor')[4], 'm2');
+});
+
+test('the CSV follows the quote when depths and hinge types change', () => {
+  const base = defaultProject();
+  const soft = hydrate({ ...clone(base), global: { ...base.global, hingeType: 'soft' } });
+  const rowsSoft = hardwareRows(soft);
+  assert.ok(rowsSoft.some((r) => r[0] === 'hingeSoft' && r[1].includes('fermeture douce')));
+  assert.ok(!rowsSoft.some((r) => r[0] === 'hinge' && r[1].startsWith('Charnière 35mm +')));
+  const deep = clone(base);
+  deep.modules.forEach((m) => m.rows.forEach((r) => { if (r.type === 'drawer') r.depth = 54; }));
+  const rowsDeep = hardwareRows(deep);
+  const slideRows = rowsDeep.filter((r) => r[0] === 'slide');
+  assert.ok(slideRows.length >= 1);
+  assert.ok(slideRows.every((r) => Number(r[3]) <= 54), 'no glisse longer than the box it equips');
+});
