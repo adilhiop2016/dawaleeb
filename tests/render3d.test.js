@@ -11,7 +11,7 @@ import { defaultProject, clone } from '../src/core/model.js';
 import { buildLayout, cutList, doorLeaves } from '../src/core/geometry.js';
 import { BOARDS, board } from '../src/core/materials.js';
 import { sceneOf, cameraFor, frameCam, obb, prim, LAMPS, bounds } from '../src/core/scene.js';
-import { buildBvh, prepare, intersect, occluded, tonemap, mulberry32, paintAccum, materialOf, surfaceColor } from '../src/core/trace.js';
+import { buildBvh, prepare, intersect, occluded, tonemap, mulberry32, paintAccum, materialOf, surfaceColor, bumpNormal, denoise, bloom, sampleBand, samplePixel } from '../src/core/trace.js';
 import { RENDER_SIZES, createRender3d } from '../src/core/render3d.js';
 import { propsFor } from '../src/core/views.js';
 
@@ -424,8 +424,9 @@ test('every band receives every sample, including the one after the wrap', () =>
   assert.ok(ratio > 0.7 && ratio < 1.4, `band 0 holds ${ratio.toFixed(2)}× the light of band 1 (${inFirst.toFixed(3)} vs ${inSecond.toFixed(3)})`);
 });
 
-test('the three sizes are a real ladder, named in both languages', () => {  const keys = Object.keys(RENDER_SIZES);
-  assert.deepEqual(keys, ['draft', 'preview', 'final']);
+test('the four sizes are a real ladder, named in both languages', () => {
+  const keys = Object.keys(RENDER_SIZES);
+  assert.deepEqual(keys, ['draft', 'preview', 'final', 'ultra']);
   let px = 0;
   let spp = 0;
   for (const k of keys) {
@@ -433,10 +434,22 @@ test('the three sizes are a real ladder, named in both languages', () => {  cons
     assert.ok(s.w > 0 && s.h > 0 && s.spp > 0);
     assert.ok(/[؀-ۿ]/.test(s.ar) && s.fr.length > 2, `${k} is labelled in Arabic and French`);
     assert.ok(s.w * s.h > px, `${k} is bigger than the step before`);
-    assert.ok(s.spp > spp, `${k} spends more samples than the step before`);
+    assert.ok(s.w / s.h > 1.2 && s.w / s.h < 2, `${k} is a photograph shape, not a square`);
+    if (k !== 'ultra') assert.ok(s.spp > spp, `${k} spends more samples than the step before`);
     px = s.w * s.h;
     spp = s.spp;
   }
+  /* 4K is the print tier: 8.3 million pixels at 48 samples would be an hour on the shop laptop, so
+   * the top rung deliberately buys its cleanliness from the denoiser instead of from sample count.
+   * The ladder therefore has to keep the finish flag honest — the two tiers a client would print or
+   * post are the two that carry it. */
+  assert.equal(RENDER_SIZES.ultra.w, 3840);
+  assert.equal(RENDER_SIZES.ultra.h, 2160);
+  assert.ok(RENDER_SIZES.ultra.spp < RENDER_SIZES.final.spp, '4K trades samples for the denoiser');
+  assert.equal(RENDER_SIZES.ultra.post, true);
+  assert.equal(RENDER_SIZES.final.post, true);
+  assert.equal(RENDER_SIZES.draft.post, false);
+  assert.equal(RENDER_SIZES.preview.post, false);
 });
 
 /* ---- the render says the same thing as the drawing --------------------------------------- */
@@ -488,15 +501,24 @@ test('clothes in the render are the clothes in the drawing, part for part', () =
     assert.ok(KINDS.includes(it.kind), `${it.kind} has no shape in scene.js`);
     const need = it.kind === 'shirt' || it.kind === 'dress' ? 6 : it.kind === 'trouser' ? 4 : it.kind === 'stack' ? it.layers : 2;
     assert.ok(parts.length >= need, `a ${it.kind} is ${parts.length} boxes, not the ${need} parts the eye reads`);
-    assert.ok(parts.every((q) => ['cloth', 'hanger', 'box', 'shoe'].includes(q.part)), `${it.kind} smuggles a part nobody named`);
+    /* `gap` and `label` are not new objects: they are the shadow line under a lid and the paper stuck on
+     * the face the plan already draws, and they only exist where a box was measured. */
+    const named = ['cloth', 'hanger', 'box', 'shoe'];
+    const detail = ['gap', 'label'];
+    assert.ok(parts.every((q) => named.includes(q.part)
+      || (detail.includes(q.part) && (it.kind === 'box' || it.kind === 'basket'))), `${it.kind} smuggles a part nobody named`);
   });
   const hung = items.findIndex((it) => it.kind === 'shirt' || it.kind === 'dress');
   if (hung >= 0) assert.ok(groups.get(hung).some((q) => q.part === 'hanger'), 'the clothes hang on nothing');
   const pile = items.findIndex((it) => it.kind === 'stack');
   if (pile >= 0) {
     const folds = groups.get(pile).filter((q) => q.part === 'cloth');
-    assert.equal(folds.length, items[pile].layers, 'a stack is one fold per layer, not one block');
-    assert.ok(new Set(folds.map((q) => q.tone)).size > 1, 'the folds all wear the same colour, so they are one brick');
+    // one fold per layer, counted on the folds that are a whole fold thick: the crown riding on the
+    // top one is the same layer turned over, and a second box on it is what makes a pile end round
+    const tall = Math.max(...folds.map((q) => q.aabb[4] - q.aabb[1]));
+    const bodies = folds.filter((q) => q.aabb[4] - q.aabb[1] > tall * 0.7);
+    assert.equal(bodies.length, items[pile].layers, 'a stack is one fold per layer, not one block');
+    assert.ok(new Set(bodies.map((q) => q.tone)).size > 1, 'the folds all wear the same colour, so they are one brick');
   }
   assert.equal(sceneOf(p, { ...opt, contents: false }).prims.filter((q) => q.part === 'cloth').length, 0);
 });

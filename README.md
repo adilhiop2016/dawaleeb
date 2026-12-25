@@ -126,10 +126,40 @@ vantail à 45° dans l'image, avec son épaisseur réelle (`board(mat).t`).
   l'élément disparaîtrait sous le curseur — il réécrit la figure et les champs, et la planche se repeint au
   `pointerup`. Vérifié dans un Chrome réel (`.e2e/smoke.mjs`) : déport **40 → 93** cm au glisser, mur
   **360 → 665**, retour à **83** à la flèche Maj, la cote du plan suit, et éteinte la planche redevient l'ancienne.
-- **Trois tailles** (`RENDER_SIZES`) : **مسودة** 420 × 280 · 8 éch./px, **معاينة** 640 × 430 · 20,
-  **صورة نهائية** 960 × 640 · 48. Le noyau coûte ~7 µs par pixel-échantillon : la مسودة sort en
-  quelques secondes, la معاينة ≈ 50 s, l'image finale ≈ 4–5 min **en tâche de fond**, l'onglet restant
-  cliquable. Rebonds : 2 en مسودة, 3 ailleurs (`prepare()`).
+- **Quatre tailles** (`RENDER_SIZES`) : **مسودة** 420 × 280 · 8 éch./px, **معاينة** 640 × 430 · 20,
+  **صورة نهائية** 960 × 640 · 48, **4K نهائية** 3840 × 2160 · 12. Le noyau coûte ~5 µs par
+  pixel-échantillon mesurés sur le portable de l'atelier : la مسودة sort en ~5 s, la معاينة ≈ 30 s,
+  l'image finale ≈ 3–4 min **en tâche de fond**, et le 4K ≈ 65 s par balayage, donc **12–14 min**.
+  Le 4K n'achète **pas** cent échantillons de plus : à 8,3 Mpx, dix suffisent et le reste du grain est
+  nettoyé par l'anti-bruit — même image, des secondes au lieu d'une heure. Rebonds : 2 en مسودة,
+  3 ailleurs (`prepare()`).
+- **La tranche est en pixels, pas en bandes.** Une bande valait un quatorzième de la hauteur, soit
+  **3 s de tracé** à 3840 px : l'onglet ne répondait plus entre deux tranches et le magasin croyait à
+  un plantage. `tick(budgetMs)` découpe maintenant `budget × ~190 px` par passe — une ligne à 4K — et
+  la page garde la main. Un test le fige (« a 4K tick stays inside its budget »).
+- **La finition photographique** (linear, avant le tonemap) : trois cases sous les tailles —
+  **عمق ميداني** (mise au point : lentille mince dans `cameraFor`, `aperture` √ distance focale, le
+  linge net et le fond doux — fermée d'office sous 640 px, où le disque de flou fait 2 px et se lit
+  comme du bruit), **توهّج** (`bloom` : passe-haut sur la luminance, flou séparable, remise à l'échelle
+  — une cellule basse résolution est une **moyenne**, pas une somme, sinon la frange vaut 64 × son
+  énergie), **تنعيم الحبيبات** (`denoise` : bilatéral joint guidé par la luminance, à la àrous, pyramide
+  `1<<i`, qui écrase le grain sans emporter le chant d'une planche), **précédé de `clampFireflies`** :
+  un rayon qui regarde la bande LED en entier y dépose vingt fois l'énergie de son voisin, et un
+  bilatéral *protège* ce genre de discontinuité — l'épi isolé ressort du 4K en point blanc. Le clamp ne
+  touche un pixel que si son anneau est plat, ce qui laisse la trame du rotin intacte. **Ne pas monter
+  `edge` pour gagner du temps** : mesuré sur la même image, 0.055 → 0.12 écrase le grain (écart
+  haute-fréquence 5,8 → 1,4) et efface la vannerie avec ; ce sont les échantillons qui achètent la
+  texture, le filtre ne fait que la lisser. S'y ajoutent, sans case : le
+  micro-relief procédural (`bumpNormal` — la normale géométrique reste seule responsable des ombres, la
+  normale tramée ne fait que courber la lumière), le **vernis** des panneaux laqués (lobe Schlick),
+  les cernes de placage et les pores du bois, et un vignettage doux. Les deux tailles rapides restent
+  **brutes** : une مسودة doit montrer la géométrie exactement telle qu'elle est.
+- **Ce que l'œil lit dans un dressing** : chaque façade de tiroir reçoit une **poignée métallique** sur
+  deux pieds (quatre petites faces qui accrochent le bandeau et portent l'ombre sur le foil), le panier
+  est en **rotin** (`wicker` : chaîne/trame serrée, anses pincées dans les flancs, bouche sombre avec le
+  linge dedans) et non plus en laine, la boîte de réserve fermée a sa **fente de couvercle** et son
+  **étiquette** de papier, la pile de linge plié se termine par une **couronne** retournée, et une
+  chaussure a une **semelle** de caoutchouc plus sombre que son tige de cuir.
 - **La pompe n'est pas un timer.** Chrome réduit `setTimeout` à ~1 appel/s dès que l'onglet passe en
   arrière-plan : une مسودة y mettait **142 s**. Un `MessageChannel` n'est pas clampé → **6,5 s**, avec
   une tranche de 16 ms quand la page est visible et 140 ms quand elle est cachée.
@@ -143,15 +173,27 @@ vantail à 45° dans l'image, avec son épaisseur réelle (`board(mat).t`).
   taille choisie. L'export **PNG ↓** vient du canvas (`toDataURL`), pas du SVG.
 - **Péremption** : `rdSig()` hache les cotes globales et, par module, `w/open/doors/mat/rows`. Dès que le
   hash bouge la pastille dit **« التصميم تبدّل — أعد التصيير »** ; les curseurs de caméra disent
-  **« الزاوية تبدّلت — أعد التصيير »** (l'image reste valide, elle est juste cadrée ailleurs). Le curseur
+  **« الزاوية تبدّلت — أعد التصيير »** (l'image reste valide, elle est juste cadrée ailleurs), et les trois
+  cases de finition disent **« العوامل تبدّلت — أعد التصيير »** — une frame déjà lancée garde le look sous
+  lequel elle est née. Le curseur
   d'ouverture de porte passe par un chemin rapide qui ne re-rend pas la page : il réécrit donc la
-  pastille lui-même, sinon la photo reste celle d'un placard qui n'existe plus.
-- **Ce qui valide le noyau** (`tests/render3d.test.js`) : un **référence indépendante** — chaque OBB
+  pastille lui-même, sinon la photo reste celle d'un placard qui n'existe plus. La pastille porte aussi
+  l'**ETA** (`eta()`, calculé sur les balayages réellement finis) : « تصيير… 46% · باقي 6min 12s ».
+- **Ce qui valide le noyau** (`tests/render3d.test.js`, `tests/renderfinish.test.js`) : un
+  **référence indépendante** — chaque OBB
   découpé en 12 triangles et résolu par Möller–Trumbore — confrontée à `intersect` / `occluded` sur
   210 rayons ; un faux contexte 2D pour vérifier que les pixels arrivent bien dans `ImageData.data` ;
   un test de **couverture des bandes** (le ratio de luminosité ligne 2 / ligne band+2 doit rester entre
   0,7 et 1,4) qui échoue à 0,17 sur le vieux planning ; et le contrôle que chaque primitive est une
-  vraie pièce avec la bonne épaisseur.
+  vraie pièce avec la bonne épaisseur. `renderfinish.test.js` tient le reste : **zéro pixel NaN** sur une
+  frame complète (un `mat.coat` absent sur une poignée métallique faisait `undefined × 0.14 = NaN`, qu'un
+  filtre propageait ensuite à toute l'image — la moitié d'une 4K était partie en noir sans une seule
+  erreur levée), l'équivalence `paintAccum` avec et sans diviseur, l'anti-bruit qui écrase le grain **et
+  garde le bord**, le clamp d'épis — un point blanc isolé sur panneau plat disparaît, une feature d'un
+  pixel de large (le chant) garde sa valeur au bit près, et le fond plat ne bouge pas —, le halo qui
+  reste une frange, la lentille, `bumpNormal` qui ne retourne jamais une face, le vernis réservé au
+  laqué, la tranche 4K qui tient son budget, et les parties nouvelles (poignées, rotin, étiquette,
+  couronne, semelles).
 - **Hors ligne total** : pas d'ouvrier, pas de WASM, pas de texture externe — donc la copie portable
   `file://` (un seul fichier HTML) image aussi bien que le site.
 

@@ -34,8 +34,22 @@ function prim(x0, x1, y0, y1, zA, zB, o = {}) {
   return obb([(x0 + x1) / 2, (y0 + y1) / 2, -(zA + zB) / 2], [Math.abs(x1 - x0) / 2, Math.abs(y1 - y0) / 2, Math.abs(zB - zA) / 2], o.theta || 0, o);
 }
 
-/* A swung leaf: doorSwing already says where the free edge lands, so the tracer turns the same
- * numbers instead of inventing a second swing model that could disagree with the plan. The hinge
+/* One leg of a drawn flat: a box as long as the leg and `wt` thick, turned to its own bearing. `obb`
+ * sends local x onto (cos θ, 0, −sin θ) in world, and world z is −engine z, so θ is simply the bearing
+ * of the leg measured in engine coordinates — an axis-aligned wall therefore comes out 0 or ±π/2, and a
+ * diagonal one comes out diagonal. The ends are opened by half a wall so the corners meet solid. */
+function wallSeg(out, leg, top, wt, tone, matte = 0.92) {
+  const dx = leg.x1 - leg.x0;
+  const dz = leg.z1 - leg.z0;
+  const len = Math.hypot(dx, dz);
+  if (len < 1) return out;
+  out.push(obb([(leg.x0 + leg.x1) / 2, top / 2, -(leg.z0 + leg.z1) / 2],
+    [len / 2 + wt / 2, top / 2, wt / 2], Math.atan2(dz, dx), { tone, matte, part: 'wall' }));
+  return out;
+}
+
+/* A swung leaf: doorSwing already says where the free edge lands, so the tracer turns the same numbers
+ * instead of inventing a second swing model that could disagree with the plan. The hinge
  * plane carries the inner face, so the thickness is offset along the leaf normal. */
 function leafPrim(lf, th, yTop, yBot, td, matKey, zOut) {
   const hx = lf.hx;
@@ -92,6 +106,21 @@ function addInteriors(out, p, L) {
           out.push(prim(m.x0 + 1, m.x1 - 1, f.y0, f.y1, 0, td, { mat: mk, grain: 'y', part: 'front' }));
           // the shadow line above a front is what makes a bank of drawers read as separate boxes
           out.push(prim(m.x0 + 1, m.x1 - 1, f.y1, f.y1 + 0.6, 0.3, 1.6, { tone: '#2f3033', matte: 1, part: 'gap' }));
+          /* A drawer you cannot pull is a painted cupboard. The bar sits two centimetres off the
+           * front on two feet, and those four small metal faces are what catch the strip light and
+           * throw a shadow onto the foil — the one detail that tells a viewer these open. */
+          const fh = f.y1 - f.y0;
+          if (fh > 9) {
+            const cx = (m.x0 + m.x1) / 2;
+            const pw = Math.min(17, Math.max(7, (m.x1 - m.x0) * 0.34));
+            const py = (f.y0 + f.y1) / 2;
+            out.push(prim(cx - pw / 2, cx + pw / 2, py - 0.8, py + 0.8, -2.2, -0.5,
+              { metal: 1, tone: '#b8bdc3', part: 'pull' }));
+            out.push(prim(cx - pw / 2 + 0.8, cx - pw / 2 + 2, py - 0.75, py + 0.75, -0.7, 0.05,
+              { metal: 1, tone: '#9aa0a6', part: 'pull' }));
+            out.push(prim(cx + pw / 2 - 2, cx + pw / 2 - 0.8, py - 0.75, py + 0.75, -0.7, 0.05,
+              { metal: 1, tone: '#9aa0a6', part: 'pull' }));
+          }
         });
       }
       if (r.type === 'hanging') {
@@ -254,6 +283,87 @@ function hangingPrim(out, id, it, lim, near) {
   return out;
 }
 
+/* A storage box and a woven hamper are different objects, and the plan already knows which one it
+ * drew (`kind`, `lid`). The render only has to say it back: rattan catches light across a weave and
+ * shows a dark mouth, a box shows a lid with a seam and the paper label the atelier sticks on it. */
+function cratePrim(out, id, it, lim, near) {
+  const w = it.wid / 2;
+  const h = it.hei || it.wid * 0.62;
+  const d = Math.max(6, Math.min(it.depth || h * 1.15, near - 1));
+  const basket = it.kind === 'basket';
+  const tone = it.tone || '#b7a58a';
+  const open = basket || !it.lid;
+  const y1 = it.y + h;
+  const zA = near - d;
+  // A storage box is plastic or board, not felt: it needs a highlight or it prints as a flat sticker.
+  const body = basket ? { tone, cloth: 1, fabric: 'wicker', matte: 1 } : { tone, rough: 0.38, matte: 0 };
+  // A woven hamper is fuller at the lip than at the base, and the taper is the whole silhouette cue.
+  const taper = basket ? Math.min(1.2, w * 0.1) : 0;
+  out.push(prim(it.x - w + taper, it.x + w - taper, it.y, y1 - Math.max(1.2, h * 0.3), zA + taper, near,
+    { ...body, part: basket ? 'cloth' : 'box', prop: id }));
+  out.push(prim(it.x - w, it.x + w, y1 - Math.max(1.2, h * 0.3), y1, zA, near,
+    { ...body, shade: 1.04, part: basket ? 'cloth' : 'box', prop: id }));
+  if (open) {
+    /* The lip is four bands, not a slab: laid across the whole top, a slab hides the inside and the
+     * hamper reads as a closed box. Behind the ring a dark floor and one soft lump say there is
+     * something in it, which is what an open basket looks like on a real shelf. */
+    const rt = basket ? 1.5 : 1.0;
+    const wd = Math.min(1.6, Math.max(0.7, w * 0.16));
+    const rim = { ...body, shade: 1.14, part: basket ? 'cloth' : 'box', prop: id };
+    out.push(prim(it.x - w - 0.35, it.x + w + 0.35, y1, y1 + rt, zA - 0.35, zA + wd, rim));
+    out.push(prim(it.x - w - 0.35, it.x + w + 0.35, y1, y1 + rt, near - wd, near + 0.35, rim));
+    out.push(prim(it.x - w - 0.35, it.x - w + wd, y1, y1 + rt, zA + wd, near - wd, rim));
+    out.push(prim(it.x + w - wd, it.x + w + 0.35, y1, y1 + rt, zA + wd, near - wd, rim));
+    out.push(prim(it.x - w + wd, it.x + w - wd, y1 - 0.15, y1 + 0.25, zA + wd, near - wd,
+      { tone: '#232021', matte: 1, shade: 0.28, part: 'gap', prop: id }));
+    if (w > 7 && h > 8) {
+      out.push(prim(it.x - (w - wd) * 0.82, it.x + (w - wd) * 0.7, y1 + 0.25, y1 + rt * 0.82,
+        zA + wd + 0.4, near - wd - 0.6,
+        { tone: basket ? '#cfc4ad' : shadeUp(tone), cloth: 1, fabric: 'cotton', matte: 1, shade: 1.02, part: 'cloth', prop: id }));
+    }
+    if (basket) {
+      /* Two hands of the same rattan, pinched out of the walls: a hamper without handles is a shoebox.
+       * They stop at the upright, because a handle drawn through a side panel is a lie the plan refuses
+       * to draw, and a render may not tell it either. */
+      for (const sgn of [-1, 1]) {
+        const inner = it.x + sgn * (w - 0.5);
+        const outer = Math.min(lim.x1, Math.max(lim.x0, it.x + sgn * (w + 1.4)));
+        if (Math.abs(outer - inner) < 0.5) continue;
+        out.push(prim(Math.min(inner, outer), Math.max(inner, outer), y1 - h * 0.52, y1 - h * 0.22,
+          zA + d * 0.3, zA + d * 0.7,
+          { ...body, shade: 0.84, part: 'cloth', prop: id }));
+      }
+    }
+  } else {
+    // a lid: proud of the walls by a few millimetres, separated from them by the shadow line that
+    // makes the two boards count as two
+    out.push(prim(it.x - w + 0.2, it.x + w - 0.2, y1 - 0.4, y1, zA + 0.2, near - 0.2,
+      { tone: '#30312f', matte: 1, shade: 0.4, part: 'gap', prop: id }));
+    out.push(prim(it.x - w - 0.5, it.x + w + 0.5, y1, y1 + 1.1, zA - 0.5, near + 0.5,
+      { tone, rough: 0.3, shade: 1.16, part: 'box', prop: id }));
+    // the label: paper is a different material from whatever the box is, and it is the one small
+    // bright rectangle that tells the eye somebody wrote on this box
+    if (w >= 4.5) {
+      const lw = Math.min(w * 0.42, 5.2);
+      out.push(prim(it.x - lw, it.x + lw, it.y + h * 0.3, it.y + h * 0.62, zA - 0.28, zA - 0.02,
+        { tone: '#efe9dc', matte: 0.4, rough: 0.6, shade: 1.06, part: 'label', prop: id }));
+      out.push(prim(it.x - lw * 0.7, it.x + lw * 0.7, it.y + h * 0.44, it.y + h * 0.5, zA - 0.34, zA - 0.26,
+        { tone: '#6a6257', matte: 1, shade: 0.6, part: 'label', prop: id }));
+    }
+  }
+  return out;
+}
+
+/* The prop list keeps a family of tones per module; a lump inside a hamper is the pale end of it. */
+function shadeUp(hex) {
+  const n = parseInt(String(hex).slice(1), 16);
+  const mix = (c) => Math.round(c + (255 - c) * 0.42);
+  return '#' + [mix((n >> 16) & 255), mix((n >> 8) & 255), mix(n & 255)].map((c) => c.toString(16).padStart(2, '0')).join('');
+}
+
+/* A folded pile is not a stack of identical slabs: the top fold rolls over, so its crown is narrower
+ * than its body and the cloth on the outside of the fold catches the light. `fold` from the plan is
+ * how far the fold's open edge sits from the front, and it is what makes two piles differ. */
 function stackPrim(out, id, it, lim, near) {
   const w = it.wid / 2;
   const d = Math.max(6, Math.min(it.depth || 26, near - 1));
@@ -261,14 +371,24 @@ function stackPrim(out, id, it, lim, near) {
   const zc = -(zA + near) / 2;
   const inset = it.inset || 0.6;
   const tilt = it.tilt || 0;
+  const roll = it.fold == null ? 0.7 : it.fold;
   for (let k = 0; k < it.layers; k++) {
     const y0 = it.y + k * CLOTH.foldPitch;
     // no two folds land squarely on each other, and the pile drifts as it rises
     const lean = tilt * (k + 1) + (((k * 7919) % 7) - 3) * 0.004;
     const shrink = inset * (k % 2 ? 1 : 0.45) + k * 0.1;
+    const tone = k % 2 ? (it.tone2 || it.tone) : (it.tone || '#8a8a8e');
+    const top = k === it.layers - 1;
     clothBox(out, id, lim, [it.x + lean * 22, y0 + CLOTH.foldH / 2, zc + lean * 9],
       [Math.max(MIN_SLIVER, w - shrink), CLOTH.foldH / 2, Math.max(MIN_SLIVER, d / 2 - shrink * 0.6)], lean,
-      { tone: k % 2 ? (it.tone2 || it.tone) : (it.tone || '#8a8a8e'), fabric: it.fabric, shade: 1 - k * 0.012 });
+      { tone, fabric: it.fabric, shade: 1 - k * 0.012 });
+    if (top && CLOTH.foldH > 4) {
+      // the crown of the last fold, set back off the front edge so the pile ends on a curve and the
+      // face beneath it stays in shade — the line that separates a folded jumper from a sliced loaf
+      clothBox(out, id, lim, [it.x + lean * 22 - roll * 0.6, y0 + CLOTH.foldH * 0.86, zc + lean * 9 + (d * 0.5 - 2) * roll * 0.5],
+        [Math.max(MIN_SLIVER, (w - shrink) * 0.9), CLOTH.foldH * 0.2, Math.max(MIN_SLIVER, d * 0.26)], lean * 1.4,
+        { tone, fabric: it.fabric, shade: 1.07 });
+    }
   }
   return out;
 }
@@ -294,27 +414,21 @@ function shoePrim(out, id, it, lim, near) {
   for (const sgn of [-1, 1]) {
     const cx = it.x + sgn * w * 0.5;
     const hw = Math.min(w * 0.42, 5.5);
-    clothPrim(out, id, lim, cx - hw, cx + hw, it.y, it.y + h * 0.26, near - d, near, { tone, shade: 0.62, fabric: null });
+    // a pair is never parked perfectly parallel: the outer shoe toes out a few degrees, which is the
+    // only thing that says two separate objects rather than one moulded block
+    const yaw = sgn * 0.075;
+    // rubber sole: a darker, matte, hard strip under the whole foot, and the only part that meets
+    // the shelf. Without it a shoe is the same colour from the sole up, which no shoe is.
+    clothBox(out, id, lim, [cx, it.y + h * 0.11, -(near + (near - d)) / 2], [hw, h * 0.11, d / 2 - 0.2], yaw,
+      { tone: '#1d1d21', fabric: null, matte: 1, shade: 0.46 });
+    clothBox(out, id, lim, [cx, it.y + h * 0.5, -(near + (near - d)) / 2 + 0.4], [hw, h * 0.24, d / 2 - 0.6], yaw,
+      { tone, fabric: 'leather' });
     // the toe is low and the instep high: one box of one height is a brick with a lace on it
-    clothPrim(out, id, lim, cx - hw, cx + hw * (it.toe || 0.6), it.y + h * 0.26, it.y + h * 0.7, near - d + 1.2, near - 0.6, { tone, fabric: null });
-    clothPrim(out, id, lim, cx - hw, cx + hw * 0.24, it.y + h * 0.26, it.y + h, near - d * 0.42, near, { tone, fabric: null, shade: 1.08 });
+    clothBox(out, id, lim, [cx - hw * 0.12, it.y + h * 0.44, -(near + (near - d)) / 2 - d * 0.16],
+      [hw * 0.92, h * 0.2, d / 2 * 0.62], yaw, { tone, fabric: 'leather', shade: 1.04 });
+    clothBox(out, id, lim, [cx + hw * 0.2, it.y + h * 0.66, -(near + (near - d)) / 2 + d * 0.16],
+      [hw * 0.6, h * 0.28, d / 2 * 0.5], yaw, { tone, fabric: 'leather', shade: 1.1 });
   }
-  return out;
-}
-
-function cratePrim(out, id, it, lim, near) {
-  const w = it.wid / 2;
-  const h = it.hei || it.wid * 0.62;
-  const d = Math.max(6, Math.min(it.depth || h * 1.15, near - 1));
-  const basket = it.kind === 'basket';
-  const tone = it.tone || '#b7a58a';
-  out.push(prim(it.x - w, it.x + w, it.y, it.y + h, near - d, near,
-    { tone, matte: 1, cloth: basket ? 1 : 0, fabric: basket ? 'wool' : null, part: basket ? 'cloth' : 'box', prop: id }));
-  // a lid or a rim: the thin slab on top is the shadow line that says the box is open or closed
-  const rim = basket ? 1.5 : 1.1;
-  out.push(prim(it.x - w - (basket ? 0.5 : 0), it.x + w + (basket ? 0.5 : 0), it.y + h, it.y + h + rim,
-    near - d - (basket ? 0.5 : 0), near + (basket ? 0.5 : 0),
-    { tone, matte: 1, cloth: basket ? 1 : 0, fabric: basket ? 'wool' : null, shade: basket ? 1.1 : 0.78, part: basket ? 'cloth' : 'box', prop: id }));
   return out;
 }
 
@@ -379,10 +493,20 @@ export function sceneOf(p, opt = {}) {
   const rx1 = room ? Math.max(room.x1, reach) : reach;
   const rz0 = room ? Math.min(back - room.D, -reach) : -reach;
   prims.push(prim(rx0, rx1, -3, 0, rz0, rz1, { tone: lamp.floor, matte: 0.5, rough: 0.3, part: 'floor' }));
-  prims.push(prim(rx0, rx1, 0, top, back, rz1, { tone: lamp.wall, matte: 0.92, part: 'wall' }));
   const az = Number(opt.az == null ? 25 : opt.az);
-  const side = room ? (az >= 0 ? [room.x0 - wt, room.x0] : [room.x1, room.x1 + wt]) : null;
-  if (side) prims.push(prim(side[0], side[1], 0, top, rz0, rz1, { tone: lamp.wall, matte: 0.92, part: 'wall' }));
+  if (room && room.poly) {
+    // A drawn ring: one wall per leg, each turned to its own bearing. The legs lying on the threshold
+    // stay unbuilt — the camera stands there, and a closed box renders as paint with the furniture in
+    // shadow, which is why an archviz shot always shows an opening and never a sealed room.
+    for (const leg of room.segs) {
+      if (Math.abs(leg.z0 - room.zFront) < 1 && Math.abs(leg.z1 - room.zFront) < 1) continue;
+      wallSeg(prims, leg, top, wt, lamp.wall);
+    }
+  } else {
+    prims.push(prim(rx0, rx1, 0, top, back, rz1, { tone: lamp.wall, matte: 0.92, part: 'wall' }));
+    const side = room ? (az >= 0 ? [room.x0 - wt, room.x0] : [room.x1, room.x1 + wt]) : null;
+    if (side) prims.push(prim(side[0], side[1], 0, top, rz0, rz1, { tone: lamp.wall, matte: 0.92, part: 'wall' }));
+  }
   // The ceiling closes the corner the eye is looking at. Without it the frame ends in a black band
   // above the plaster, which is the one thing that still says "model on a stage" rather than "room".
   if (room) prims.push(prim(room.x0 - wt, room.x1 + wt, top, top + wt, rz0, rz1, { tone: lamp.wall, matte: 0.95, part: 'wall' }));
@@ -503,7 +627,19 @@ export function cameraFor(scene, o = {}) {
   const fwd = norm([t[0] - pos[0], t[1] - pos[1], t[2] - pos[2]]);
   const right = norm(cross(fwd, [0, 1, 0]));
   const up = cross(right, fwd);
-  return { pos, fwd, right, up, tan: Math.tan(fov / 2), aspect: o.aspect || 1.4, az, el, dist: d };
+  /* A lens opening in world centimetres. `dof` 0 is a pinhole (everything sharp, which is how a
+   * technical drawing looks), 1 is roughly f/2.8 on a medium-format reference shot. Scaling it with
+   * the working distance keeps the *relative* blur the same whether the camera is 90 cm or 4 m away,
+   * so the close-up and the full view both separate wardrobe from wall. Focus sits on the hanging
+   * rail, the plane the customer actually reads the design from. */
+  const f = o.focus || scene.focus || t;
+  const fd = Math.hypot(f[0] - pos[0], f[1] - pos[1], f[2] - pos[2]);
+  const dof = Math.max(0, Math.min(1, o.dof == null ? 0 : o.dof));
+  const aperture = dof * 3.4 * Math.max(0.35, fd / 240);
+  return {
+    pos, fwd, right, up, tan: Math.tan(fov / 2), aspect: o.aspect || 1.4, az, el, dist: d,
+    aperture, focusDist: fd,
+  };
 }
 
 export { prim, r2, D2R };

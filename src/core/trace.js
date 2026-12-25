@@ -11,10 +11,11 @@ const EPS = 1e-4;
 const MAX_DEPTH = 6;
 // Recursion depth owns one slot per pool, so a bounce can never scribble over the albedo or the
 // hit its parent is still shading.
-const POOL = MAX_DEPTH + 4;
+const POOL = MAX_DEPTH + 5;
 const ALB = MAX_DEPTH + 2;
 const ENVC = MAX_DEPTH + 1;
 const SHADOW = MAX_DEPTH + 3;
+const BUMP = MAX_DEPTH + 4;
 
 export function mulberry32(a) {
   let t = a >>> 0;
@@ -402,6 +403,12 @@ const FABRIC = {
   denim: { rough: 0.78, spec: 0.06, sheen: 0.34, warp: 6.6, weft: 2.1 },
   wool: { rough: 0.94, spec: 0.02, sheen: 0.72, warp: 2.5, weft: 2.2 },
   silk: { rough: 0.34, spec: 0.3, sheen: 0.9, warp: 8.6, weft: 7.8 },
+  /* A basket or a fabric box is not a shirt. The weave there is coarse enough to see a strand at a
+   * metre, dry instead of fuzzy, and it casts its own tiny shadow — so it needs a real relief
+   * (`bump`) rather than a colour mottle, and a rougher facet for the specular. */
+  wicker: { rough: 0.66, spec: 0.16, sheen: 0.16, warp: 1.5, weft: 1.0, bump: 1.0 },
+  leather: { rough: 0.44, spec: 0.3, sheen: 0.22, warp: 3.4, weft: 2.9, bump: 0.7 },
+  satin: { rough: 0.2, spec: 0.44, sheen: 1.0, warp: 9.5, weft: 8.6, bump: 0.28 },
 };
 const scale = (c, k) => [Math.min(1, c[0] * k), Math.min(1, c[1] * k), Math.min(1, c[2] * k)];
 const phase = (s) => {
@@ -413,7 +420,8 @@ const phase = (s) => {
 const cache = new Map();
 export function materialOf(p) {
   const toneKey = p.tone && !p.mat
-    ? 'tone:' + p.tone + (p.metal ? 'm' : 'd') + (p.matte || 0) + (p.cloth ? 'w' + (p.fabric || '') : '')
+    ? 'tone:' + p.tone + (p.metal ? 'm' : 'd') + (p.matte || 0) + (p.rough == null ? '' : 'r' + p.rough)
+      + (p.cloth ? 'w' + (p.fabric || '') : '')
     : null;
   const key = toneKey || p.mat || 'blanc18';
   const cached = cache.get(key);
@@ -434,6 +442,11 @@ export function materialOf(p) {
       sheen: cl ? cl.sheen : 0,
       warp: cl ? cl.warp : 0,
       weft: cl ? cl.weft : 0,
+      // Metal and glass take their shape from the object, not from a surface texture: bumping a
+      // handle with noise turns it into cast iron with the facet seams showing.
+      bump: p.metal ? 0 : cl ? (cl.bump == null ? 0.5 : cl.bump * 0.7) : 0.1,
+      // only a lacquered panel has a varnish film; without this the term below is undefined
+      coat: 0,
       freq: '0.02 0.12',
       oct: 2,
       seed: cl ? phase(String(p.tone) + p.fabric) : 3,
@@ -454,6 +467,14 @@ export function materialOf(p) {
       kind: L.kind || 'solid',
       rough: Math.max(0.08, (0.66 - sheen * 0.52) * 0.75),
       spec: 0.05 + sheen * 0.55,
+      /* A laqué door is a colour under a varnish, not a colour: the varnish is a second, much tighter
+       * lobe that follows the view rather than the wood. Without it a brillant front reads as a matte
+       * panel with a hot spot, which is the difference between furniture and a painted board. */
+      coat: sheen >= 0.55 ? Math.min(1, (sheen - 0.55) / 0.4) : 0,
+      bump: L.kind === 'wood' ? 0.75 : L.kind === 'stone' ? 0.5 : 0.14,
+      // where the cathedral arcs open on this board — per catalogue code, so two doors of the same
+      // foil do not print the same figure side by side like a wallpaper repeat
+      ringC: 3 + ((L.seed || 11) % 7),
       freq: L.freq || '0.02 0.12',
       oct: L.oct || 4,
       seed: L.seed || 11,
@@ -495,19 +516,24 @@ function fbm(x, y, oct, seed) {
   return s / tot;
 }
 
-/* Albedo at a point. `grain` is the axis the fil follows on that piece — the same rule the cut
- * list uses — so a render cannot show veins running across a door the shop cut lengthwise.
- *
- * `fine` off (second bounce and deeper) drops the noise: a grain you cannot see directly cannot
- * alias either, and it halves the cost of the path. The octave count is capped because the fourth
- * and fifth levels land below a pixel at print distance and turn oak into sand. */
-export function surfaceColor(p, mat, x, y, z, out, fine = true) {
+/* The grain coordinates, shared by the colour and by the relief: one definition, so a groove can
+ * never end up where the colour says there is no vein. `grain` is the axis the fil follows on that
+ * piece — the same rule the cut list uses — so a render cannot show veins running across a door the
+ * shop cut lengthwise. */
+function grainUV(p, x, y, z, out) {
   const g = p.grain;
-  let u;
-  let v;
-  if (g === 'y') { u = x * 0.85 + z * 0.4; v = y * 0.075; }
-  else if (g === 'z') { u = x * 0.85 + y * 0.3; v = z * 0.075; }
-  else { u = y * 0.85 + z * 0.3; v = x * 0.075; }
+  if (g === 'y') { out[0] = x * 0.85 + z * 0.4; out[1] = y * 0.075; }
+  else if (g === 'z') { out[0] = x * 0.85 + y * 0.3; out[1] = z * 0.075; }
+  else { out[0] = y * 0.85 + z * 0.3; out[1] = x * 0.075; }
+  return out;
+}
+const frac1 = (v) => v - Math.floor(v);
+
+export function surfaceColor(p, mat, x, y, z, out, fine = true) {
+  const uv = UV;
+  grainUV(p, x, y, z, uv);
+  const u = uv[0];
+  const v = uv[1];
   const sh = p.shade || 1;
   if (mat.kind === 'weave') {
     /* Cloth is not a panel. What the eye reads on a garment is the slow column of light running down
@@ -551,10 +577,21 @@ export function surfaceColor(p, mat, x, y, z, out, fine = true) {
   } else if (fine) {
     /* Oak foil is a flat colour with darker streaks pulled along the fil, not a stripe. The broad
      * term decides how this part of the board reads, the narrow one is the grain, and both drift
-     * slowly down the panel — a ring function here made the doors look like corrugated card. */
+     * slowly down the panel — a ring function here made the doors look like corrugated card.
+     *
+     * `fine` off (second bounce and deeper) drops the noise: a grain you cannot see directly cannot
+     * alias either, and it halves the cost of the path. The octave count stays low because the fourth
+     * and fifth levels land below a pixel at print distance and turn oak into sand. */
     const broad = fbm(u * 0.05, v * 0.06, 2, mat.seed);
     const streak = fbm(u * 0.22, v * 0.05, 2, mat.seed + 31);
-    t = Math.min(1, Math.max(0, (broad - 0.5) * 0.85 + Math.pow(Math.max(0, streak - 0.5) * 2, 1.7) * 0.8 - 0.04));
+    /* Flat-sawn veneer is not only streaks. The growth rings are cylinders around a trunk, so on a
+     * board cut off the quarter they project as long arcs that open and close down the panel — the
+     * "cathedral" figure a joiner recognises as oak — and the open pores are short dashes that run
+     * with the fil. A parabolic ring term buys both for a few multiplies. */
+    const arc = Math.abs(frac1((u + 0.022 * (v - mat.ringC) * (v - mat.ringC)) * 0.1) - 0.5) * 2;
+    const pores = Math.max(0, vnoise(u * 0.6, v * 0.02, mat.seed + 91) - 0.56) * 2.3;
+    t = Math.min(1, Math.max(0, (broad - 0.5) * 0.8 + Math.pow(Math.max(0, streak - 0.5) * 2, 1.7) * 0.7
+      + (0.52 - arc) * 0.4 + Math.min(1, pores) * 0.26 - 0.04));
   } else {
     t = 0.4;
   }
@@ -562,6 +599,91 @@ export function surfaceColor(p, mat, x, y, z, out, fine = true) {
   out[0] = (mat.albedo[0] + (mat.vein[0] - mat.albedo[0]) * t * mix) * sh;
   out[1] = (mat.albedo[1] + (mat.vein[1] - mat.albedo[1]) * t * mix) * sh;
   out[2] = (mat.albedo[2] + (mat.vein[2] - mat.albedo[2]) * t * mix) * sh;
+  return out;
+}
+
+/* --- micro-relief ---------------------------------------------------------------------------
+ * A pressed board has grooves along its fil and a woven cloth has thread crossings; both throw the
+ * highlight off by a degree or two. That deviation — not the colour — is what makes a surface read
+ * as a material instead of as a painted box, and it is the cheapest quality a path tracer can buy:
+ * two extra noise taps on the first two bounces, no geometry.
+ *
+ * The height field reuses `grainUV`, so a groove always sits on the vein the colour draws, and it is
+ * sampled along two tangents built from the geometric normal, so it works on a yawed door leaf too. */
+const UV = [0, 0];
+const UV2 = [0, 0];
+
+function relief(p, mat, x, y, z) {
+  const uv = grainUV(p, x, y, z, UV2);
+  const u = uv[0];
+  const v = uv[1];
+  if (mat.kind === 'weave') {
+    // warp and weft at their own pitch: the crossing points are the highlights on a knit
+    return vnoise(u * mat.warp * 0.5, v * 0.6, mat.seed + 21) * 0.6
+      + vnoise(u * 0.6, v * mat.weft * 0.5, mat.seed + 41) * 0.4;
+  }
+  if (mat.kind === 'wood') {
+    return vnoise(u * 0.22, v * 0.05, mat.seed + 31) * 0.7 + vnoise(u * 0.6, v * 0.02, mat.seed + 91) * 0.3;
+  }
+  if (mat.kind === 'stone') return vnoise(u * 0.3, v * 0.3, mat.seed + 7);
+  return vnoise(u * 0.06, v * 0.06, mat.seed + 3);
+}
+
+/* Perturbed normal into `out`. `strength` scales the whole effect (0 turns it off, which is what the
+ * draft tier does to stay cheap and what a test does to compare against the flat shading). */
+export function bumpNormal(p, mat, x, y, z, nx, ny, nz, out, strength = 1) {
+  const k = (mat.bump || 0) * strength;
+  if (!k) {
+    out[0] = nx;
+    out[1] = ny;
+    out[2] = nz;
+    return out;
+  }
+  const ax = Math.abs(nx);
+  const ay = Math.abs(ny);
+  const az = Math.abs(nz);
+  let t1x = 0;
+  let t1y = 0;
+  let t1z = 0;
+  if (ax <= ay && ax <= az) t1x = 1;
+  else if (ay <= az) t1y = 1;
+  else t1z = 1;
+  const d = t1x * nx + t1y * ny + t1z * nz;
+  t1x -= nx * d;
+  t1y -= ny * d;
+  t1z -= nz * d;
+  const l1 = Math.hypot(t1x, t1y, t1z) || 1;
+  t1x /= l1;
+  t1y /= l1;
+  t1z /= l1;
+  const t2x = ny * t1z - nz * t1y;
+  const t2y = nz * t1x - nx * t1z;
+  const t2z = nx * t1y - ny * t1x;
+  // Half a centimetre: a grain groove is a fraction of a millimetre in the shop, but at the distance
+  // this frame is shot one pixel already covers several, and a finer step only measures noise.
+  const e = 0.5;
+  const h0 = relief(p, mat, x, y, z);
+  const g1 = (relief(p, mat, x + t1x * e, y + t1y * e, z + t1z * e) - h0) / e;
+  const g2 = (relief(p, mat, x + t2x * e, y + t2y * e, z + t2z * e) - h0) / e;
+  const s = k * 2.4;
+  let bx = nx - s * (g1 * t1x + g2 * t2x);
+  let by = ny - s * (g1 * t1y + g2 * t2y);
+  let bz = nz - s * (g1 * t1z + g2 * t2z);
+  const l = Math.hypot(bx, by, bz) || 1;
+  bx /= l;
+  by /= l;
+  bz /= l;
+  // Never let the relief turn a face away from the viewer: a flipped normal means a self-shadow and
+  // a black freckle the size of a pore.
+  if (bx * nx + by * ny + bz * nz <= 0.05) {
+    out[0] = nx;
+    out[1] = ny;
+    out[2] = nz;
+    return out;
+  }
+  out[0] = bx;
+  out[1] = by;
+  out[2] = bz;
   return out;
 }
 
@@ -596,6 +718,7 @@ export function envColor(env, dx, dy, dz, out) {
 export function prepare(scene, opts = {}) {
   scene.bounces = Math.min(MAX_DEPTH, opts.bounces == null ? 3 : opts.bounces);
   scene.exposure = opts.exposure == null ? 1 : opts.exposure;
+  scene.bump = opts.bump == null ? 1 : opts.bump;
   for (const li of scene.lights) {
     const cr = cross3(li.u, li.v);
     li.n = norm3([cr[0], cr[1], cr[2]]);
@@ -627,8 +750,9 @@ export function shade(scene, ro, rd, rng, depth, out) {
   }
   const p = scene.prims[hit.i];
   const mat = materialOf(p);
+  const fine = depth < 2;
   const alb = rgbPool[ALB];
-  surfaceColor(p, mat, hit.p[0], hit.p[1], hit.p[2], alb, depth < 2);
+  surfaceColor(p, mat, hit.p[0], hit.p[1], hit.p[2], alb, fine);
   /* The thin faces of a board carry the PVC band, not the foil. `thin` is the axis the board was
    * cut to (18 mm for a côté, 3 mm for a fond), so any face square to another axis is an edge the
    * atelier bands — edge colour, and the slightly wetter gloss real chant has. */
@@ -641,9 +765,23 @@ export function shade(scene, ro, rd, rng, depth, out) {
   }
   const rough = onEdge ? Math.min(mat.rough, 0.24) : mat.rough;
   const spec = onEdge ? Math.max(mat.spec, 0.34) : mat.spec;
-  const Nx = hit.n[0];
-  const Ny = hit.n[1];
-  const Nz = hit.n[2];
+  // The geometric normal stays the truth: shadow rays leave the real face and the bounce origin is
+  // offset along it, so a pore cannot pinch a black freckle out of its own shadow.
+  const Gx = hit.n[0];
+  const Gy = hit.n[1];
+  const Gz = hit.n[2];
+  /* The relief bends only the SHADING normal. A pressed chant is smooth and metal takes its shape from
+   * the mesh, so neither gets bumped. */
+  let Nx = Gx;
+  let Ny = Gy;
+  let Nz = Gz;
+  if (fine && !onEdge && mat.bump) {
+    const bn = rgbPool[BUMP];
+    bumpNormal(p, mat, hit.p[0], hit.p[1], hit.p[2], Gx, Gy, Gz, bn, scene.bump == null ? 1 : scene.bump);
+    Nx = bn[0];
+    Ny = bn[1];
+    Nz = bn[2];
+  }
   const hx = hit.p[0];
   const hy = hit.p[1];
   const hz = hit.p[2];
@@ -684,9 +822,9 @@ export function shade(scene, ro, rd, rng, depth, out) {
     if (NdL * LdN * falloff < 0.004) continue;
     const sro = roPool[SHADOW];
     const srd = rdPool[SHADOW];
-    sro[0] = hx + Nx * 0.14;
-    sro[1] = hy + Ny * 0.14;
-    sro[2] = hz + Nz * 0.14;
+    sro[0] = hx + Gx * 0.14;
+    sro[1] = hy + Gy * 0.14;
+    sro[2] = hz + Gz * 0.14;
     srd[0] = lx;
     srd[1] = ly;
     srd[2] = lz;
@@ -712,6 +850,16 @@ export function shade(scene, ro, rd, rng, depth, out) {
       or += li.color[0] * li.power * s;
       og += li.color[1] * li.power * s;
       ob += li.color[2] * li.power * s;
+      /* The varnish on a laqué door is a separate film over the colour: its own, much tighter lobe,
+       * nearly colourless, and stronger where the view grazes it. Two lobes are the whole reason a
+       * brillant front looks wet instead of like a sticker with a hotspot painted on it. */
+      if (mat.coat) {
+        const f = 0.04 + 0.96 * Math.pow(1 - Math.max(0, Gx * Vx + Gy * Vy + Gz * Vz), 5);
+        const c = Math.pow(NdH, Math.max(160, 2 / 0.0009)) * mat.coat * f * falloff * 6;
+        or += li.color[0] * li.power * c;
+        og += li.color[1] * li.power * c;
+        ob += li.color[2] * li.power * c;
+      }
     }
   }
 
@@ -737,12 +885,12 @@ export function shade(scene, ro, rd, rng, depth, out) {
     out[2] = ob;
     return out;
   }
-  const glossy = spec > 0.3 && rough < 0.32;
+  const glossy = (spec > 0.3 && rough < 0.32) || mat.coat > 0.3;
   const nro = roPool[depth + 1];
   const nrd = rdPool[depth + 1];
-  nro[0] = hx + Nx * 0.12;
-  nro[1] = hy + Ny * 0.12;
-  nro[2] = hz + Nz * 0.12;
+  nro[0] = hx + Gx * 0.12;
+  nro[1] = hy + Gy * 0.12;
+  nro[2] = hz + Gz * 0.12;
   if (glossy && rng() < 0.6) {
     const d = 2 * (rd[0] * Nx + rd[1] * Ny + rd[2] * Nz);
     nrd[0] = rd[0] - 2 * Nx * d;
@@ -750,7 +898,7 @@ export function shade(scene, ro, rd, rng, depth, out) {
     nrd[2] = rd[2] - 2 * Nz * d;
     const sub = rgbPool[depth + 1];
     shade(scene, nro, nrd, rng, depth + 1, sub);
-    const f = (0.05 + spec * 0.55) * NdV;
+    const f = (0.05 + spec * 0.55 + (mat.coat || 0) * 0.14) * NdV;
     out[0] = or + sub[0] * f;
     out[1] = og + sub[1] * f;
     out[2] = ob + sub[2] * f;
@@ -765,6 +913,7 @@ export function shade(scene, ro, rd, rng, depth, out) {
   out[2] = ob + sub[2] * ab * k;
   return out;
 }
+
 
 /* Cosine-weighted hemisphere: the pdf cancels the Lambert cosθ, so one sample = one unit of
  * radiance and a diffuse wall converges in a handful of samples instead of hundreds. */
@@ -794,7 +943,11 @@ function cosineHemi(Nx, Ny, Nz, rng, out) {
 
 /* One pixel of one sample, as linear radiance. The sub-pixel offset walks an R2 low-discrepancy
  * sequence across the sample index and keeps only a small random dither, so 64 samples spread over
- * the whole pixel square instead of clustering — that is what stops a 60 cm chant line crawling. */
+ * the whole pixel square instead of clustering — that is what stops a 60 cm chant line crawling.
+ *
+ * With `cam.aperture` the eye becomes a thin lens: the ray leaves a point on a disc instead of a
+ * point, aimed at the focal plane. Everything in front of and behind the rail then softens by the
+ * same law, which is how a shop photograph says "this is a room, not a model". */
 export function samplePixel(scene, cam, ix, iy, w, h, sample, rng, out3) {
   const px = (ix + (sample * 0.7548776662 + rng() * 0.3) % 1) / w;
   const py = (iy + (sample * 0.5698402910 + rng() * 0.3) % 1) / h;
@@ -805,7 +958,27 @@ export function samplePixel(scene, cam, ix, iy, w, h, sample, rng, out3) {
   rd[1] = cam.fwd[1] + cam.right[1] * nx * cam.tan + cam.up[1] * ny * cam.tan;
   rd[2] = cam.fwd[2] + cam.right[2] * nx * cam.tan + cam.up[2] * ny * cam.tan;
   norm3(rd);
-  const c = shade(scene, cam.pos, rd, rng, 0, rgbPool[0]);
+  let ox = cam.pos[0];
+  let oy = cam.pos[1];
+  let oz = cam.pos[2];
+  if (cam.aperture && cam.focusDist) {
+    const a = cam.aperture;
+    const u = (rng() + rng() - 1) * a; // triangular disc, no sqrt
+    const vv = (rng() + rng() - 1) * a;
+    ox += cam.right[0] * u + cam.up[0] * vv;
+    oy += cam.right[1] * u + cam.up[1] * vv;
+    oz += cam.right[2] * u + cam.up[2] * vv;
+    const fd = cam.focusDist / Math.max(1e-3, rd[0] * cam.fwd[0] + rd[1] * cam.fwd[1] + rd[2] * cam.fwd[2]);
+    rd[0] = cam.pos[0] + rd[0] * fd - ox;
+    rd[1] = cam.pos[1] + rd[1] * fd - oy;
+    rd[2] = cam.pos[2] + rd[2] * fd - oz;
+    norm3(rd);
+  }
+  const origin = roPool[0];
+  origin[0] = ox;
+  origin[1] = oy;
+  origin[2] = oz;
+  const c = shade(scene, origin, rd, rng, 0, rgbPool[0]);
   out3[0] = c[0];
   out3[1] = c[1];
   out3[2] = c[2];
@@ -829,15 +1002,257 @@ export function sampleBand(scene, cam, w, h, y0, y1, sample, rng, accum) {
 }
 
 /* Linear accumulator → screen pixels. Tone mapping happens here, once per paint, so averaging many
- * samples stays physically right and the preview never washes out as it refines. */
-export function paintAccum(accum, w, h, data, exposure) {
-  for (let i = 0, o = 0; i < w * h; i++, o += 4) {
-    const k = i * 3;
-    data[o] = enc(tonemap(accum[k], exposure));
-    data[o + 1] = enc(tonemap(accum[k + 1], exposure));
-    data[o + 2] = enc(tonemap(accum[k + 2], exposure));
-    data[o + 3] = 255;
+ * samples stays physically right and the preview never washes out as it refines.
+ *
+ * `invN` divides inside the loop instead of the caller copying the whole frame into a scratch buffer
+ * first: at 3840 × 2160 that copy is 100 MB of allocation and 100 MB of traffic per repaint.
+ * `vignette` is the lens falloff, applied while the value is still linear, which is where a real
+ * corner darkening happens. */
+export function paintAccum(accum, w, h, data, exposure, invN = 1, vignette = 0) {
+  let o = 0;
+  let k = 0;
+  for (let iy = 0; iy < h; iy++) {
+    const cy = (iy + 0.5) / h - 0.5;
+    for (let ix = 0; ix < w; ix++, o += 4, k += 3) {
+      const cx = (ix + 0.5) / w - 0.5;
+      const vg = vignette ? 1 - vignette * (cx * cx + cy * cy) * 3.2 : 1;
+      data[o] = enc(tonemap(accum[k] * invN * vg, exposure));
+      data[o + 1] = enc(tonemap(accum[k + 1] * invN * vg, exposure));
+      data[o + 2] = enc(tonemap(accum[k + 2] * invN * vg, exposure));
+      data[o + 3] = 255;
+    }
   }
   return data;
+}
+
+/* --- post filters ---------------------------------------------------------------------------
+ * A 4K frame at ten samples per pixel is honest light but visible grain. Production buys the clean
+ * picture back with a denoiser, not with two hundred samples, because the samples cost minutes and
+ * the filter costs seconds. Both work on the LINEAR averaged frame, before tone mapping, so a
+ * smoothed value cannot invent a highlight the light never delivered. */
+
+/* Fireflies, before anything edge-aware runs. A diffuse ray that happens to hit the LED strip whole
+ * drops the lamp's entire energy into one pixel-sample, and after four sweeps that is a single white
+ * grain twenty times brighter than its neighbours. The àrous blur below is designed to protect
+ * discontinuities — which is exactly the wrong instinct for an isolated spike, because its range
+ * kernel reads the spike as a chant line and keeps it. So an outlier is compared with its own ring:
+ * when the ring is flat (the spread of its eight luma values is small) and the centre still stands far
+ * outside it, the centre cannot be detail, and it is replaced by the ring's own colour. A real edge
+ * fails the flatness test and is left exactly where it was. */
+export function clampFireflies(buf, w, h, tol = 0.12) {
+  for (let iy = 1; iy < h - 1; iy++) {
+    for (let ix = 1; ix < w - 1; ix++) {
+      const c = (iy * w + ix) * 3;
+      const L = (buf[c] + buf[c + 1] + buf[c + 2]) * 0.3333;
+      let sum = 0;
+      let mn = Infinity;
+      let mx = -Infinity;
+      let mr = 0;
+      let mg = 0;
+      let mb = 0;
+      for (let dy = -1; dy <= 1; dy++) {
+        const row = ((iy + dy) * w + ix) * 3;
+        for (let dx = -1; dx <= 1; dx++) {
+          if (!dx && !dy) continue;
+          const k = row + dx * 3;
+          const r = buf[k];
+          const g = buf[k + 1];
+          const b = buf[k + 2];
+          const l = (r + g + b) * 0.3333;
+          sum += l;
+          if (l < mn) mn = l;
+          if (l > mx) mx = l;
+          mr += r;
+          mg += g;
+          mb += b;
+        }
+      }
+      const mean = sum * 0.125;
+      const thr = tol * mean + 0.004;
+      if (mx - mn > 0.16 * (mean + 0.03) || Math.abs(L - mean) < thr) continue;
+      buf[c] = mr * 0.125;
+      buf[c + 1] = mg * 0.125;
+      buf[c + 2] = mb * 0.125;
+    }
+  }
+  return buf;
+}
+
+/* Edge-aware àrous blur: a few widening steps, guided by luminance so a chant line or the shadow
+ * edge of a door survives while flat panels and cloth lose their grain noise. `scratch` lets the
+ * caller hand over a buffer it no longer needs (the driver gives up its accumulator when the frame
+ * finishes) instead of asking a shop laptop for another hundred megabytes. */
+export function denoise(buf, w, h, opts = {}) {
+  const iters = opts.iters == null ? 3 : opts.iters;
+  const strength = opts.strength == null ? 1 : opts.strength;
+  const n = w * h;
+  const need = n * 3;
+  const other = opts.scratch && opts.scratch.length >= need ? opts.scratch : new Float32Array(need);
+  const guide = opts.guide && opts.guide.length >= n ? opts.guide : new Float32Array(n);
+  const sigmaL = (opts.edge == null ? 0.055 : opts.edge) * strength;
+  if (opts.clamp !== false) clampFireflies(buf, w, h, opts.clamp == null ? 0.12 : opts.clamp);
+  let src = buf;
+  let dst = other;
+  for (let it = 0; it < iters; it++) {
+    const step = 1 << it;
+    for (let i = 0, g = 0; i < n; i++, g += 3) {
+      guide[i] = (src[g] + src[g + 1] + src[g + 2]) * 0.3333;
+    }
+    const rad = step;
+    const spatial = 1 / (2 * (step * step) * (strength || 1));
+    for (let iy = 0; iy < h; iy++) {
+      const y0 = Math.max(0, iy - rad);
+      const y1 = Math.min(h - 1, iy + rad);
+      for (let ix = 0; ix < w; ix++) {
+        const x0 = Math.max(0, ix - rad);
+        const x1 = Math.min(w - 1, ix + rad);
+        const c = (iy * w + ix) * 3;
+        const gl = guide[iy * w + ix];
+        let sr = 0;
+        let sg = 0;
+        let sb = 0;
+        let sw = 0;
+        for (let yy = y0; yy <= y1; yy++) {
+          const dy = (yy - iy) * (yy - iy);
+          const row = yy * w;
+          for (let xx = x0; xx <= x1; xx++) {
+            const dx = (xx - ix) * (xx - ix);
+            const k = (row + xx) * 3;
+            const dl = guide[row + xx] - gl;
+            const wgt = Math.exp(-(dl * dl) / (sigmaL * sigmaL + 1e-9)) * Math.exp(-(dx + dy) * spatial);
+            sr += src[k] * wgt;
+            sg += src[k + 1] * wgt;
+            sb += src[k + 2] * wgt;
+            sw += wgt;
+          }
+        }
+        const q = (iy * w + ix) * 3;
+        dst[q] = sr / sw;
+        dst[q + 1] = sg / sw;
+        dst[q + 2] = sb / sw;
+      }
+    }
+    const t = src;
+    src = dst;
+    dst = t;
+  }
+  // the last pass landed in the scratch: put it back where the caller reads from
+  if (src !== buf) buf.set(src.subarray(0, need));
+  return buf;
+}
+
+/* Bloom: the bright parts of the frame, blurred and added back. An LED strip under a shelf is a few
+ * centimetres of emissive plastic; painted flat it reads as a white sticker, and a real photograph of
+ * it shows light spilling onto the neighbouring boards. Downsampled by `step`, so the cost is a few
+ * hundred thousand operations whatever the frame size. */
+export function bloom(buf, w, h, opts = {}) {
+  const step = Math.max(2, opts.step || 8);
+  const thr = opts.threshold == null ? 0.62 : opts.threshold;
+  const amt = opts.strength == null ? 0.5 : opts.strength;
+  const bw = Math.max(1, Math.ceil(w / step));
+  const bh = Math.max(1, Math.ceil(h / step));
+  const n = bw * bh;
+  const small = new Float32Array(n * 3);
+  const cnt = new Float32Array(n);
+  const tmp = new Float32Array(n * 3);
+  for (let iy = 0; iy < h; iy++) {
+    const by = Math.min(bh - 1, (iy / step) | 0);
+    for (let ix = 0; ix < w; ix++) {
+      const k = (iy * w + ix) * 3;
+      const l = (buf[k] + buf[k + 1] + buf[k + 2]) * 0.3333;
+      // `!(l > thr)` rather than `l <= thr`: a filter widens whatever it sees, and one bad pixel
+      // silently carried by the bright pass would smear across the whole frame.
+      if (!(l > thr)) continue;
+      const bx = Math.min(bw - 1, (ix / step) | 0);
+      const q = (by * bw + bx) * 3;
+      const gain = (l - thr) / (l + 1e-6);
+      small[q] += buf[k] * gain;
+      small[q + 1] += buf[k + 1] * gain;
+      small[q + 2] += buf[k + 2] * gain;
+      cnt[by * bw + bx]++;
+    }
+  }
+  // a downsampled cell is a MEAN of the pixels that landed in it. Summed, a step of 8 would hand
+  // the highlight sixty-four times its energy and the whole wardrobe would glow.
+  for (let i = 0, q = 0; i < n; i++, q += 3) {
+    const c = cnt[i];
+    if (!c) continue;
+    small[q] /= c;
+    small[q + 1] /= c;
+    small[q + 2] /= c;
+  }
+  const rad = Math.max(1, opts.radius || 2);
+  for (let pass = 0; pass < 2; pass++) {
+    const src = small;
+    for (let iy = 0; iy < bh; iy++) {
+      for (let ix = 0; ix < bw; ix++) {
+        let r = 0;
+        let g = 0;
+        let b = 0;
+        let wn = 0;
+        for (let d = -rad; d <= rad; d++) {
+          const xx = ix + d;
+          if (xx < 0 || xx >= bw) continue;
+          const k = (iy * bw + xx) * 3;
+          const wgt = rad + 1 - Math.abs(d);
+          r += src[k] * wgt;
+          g += src[k + 1] * wgt;
+          b += src[k + 2] * wgt;
+          wn += wgt;
+        }
+        const q = (iy * bw + ix) * 3;
+        tmp[q] = r / wn;
+        tmp[q + 1] = g / wn;
+        tmp[q + 2] = b / wn;
+      }
+    }
+    small.set(tmp);
+    for (let iy = 0; iy < bh; iy++) {
+      for (let ix = 0; ix < bw; ix++) {
+        let r = 0;
+        let g = 0;
+        let b = 0;
+        let wn = 0;
+        for (let d = -rad; d <= rad; d++) {
+          const yy = iy + d;
+          if (yy < 0 || yy >= bh) continue;
+          const k = (yy * bw + ix) * 3;
+          const wgt = rad + 1 - Math.abs(d);
+          r += src[k] * wgt;
+          g += src[k + 1] * wgt;
+          b += src[k + 2] * wgt;
+          wn += wgt;
+        }
+        const q = (iy * bw + ix) * 3;
+        tmp[q] = r / wn;
+        tmp[q + 1] = g / wn;
+        tmp[q + 2] = b / wn;
+      }
+    }
+    small.set(tmp);
+  }
+  for (let iy = 0; iy < h; iy++) {
+    const fy = Math.min(bh - 1.001, iy / step);
+    const y0 = fy | 0;
+    const ty = fy - y0;
+    const y1 = Math.min(bh - 1, y0 + 1);
+    for (let ix = 0; ix < w; ix++) {
+      const fx = Math.min(bw - 1.001, ix / step);
+      const x0 = fx | 0;
+      const tx = fx - x0;
+      const x1 = Math.min(bw - 1, x0 + 1);
+      const a = (y0 * bw + x0) * 3;
+      const b2 = (y0 * bw + x1) * 3;
+      const c = (y1 * bw + x0) * 3;
+      const d = (y1 * bw + x1) * 3;
+      const k = (iy * w + ix) * 3;
+      for (let ch = 0; ch < 3; ch++) {
+        const top = small[a + ch] + (small[b2 + ch] - small[a + ch]) * tx;
+        const bot = small[c + ch] + (small[d + ch] - small[c + ch]) * tx;
+        buf[k + ch] += (top + (bot - top) * ty) * amt;
+      }
+    }
+  }
+  return buf;
 }
 

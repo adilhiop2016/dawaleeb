@@ -49,8 +49,11 @@ let kit = readKit();
 let clients = readClients();
 
 /* The renderer belongs to the machine, not to the wardrobe: the shop picks a framing once and keeps
- * it across projects. `rd3` holds the pixel accumulator, which survives the innerHTML rebuilds. */
-let rd = { size: 'preview', lamp: 'studio', strip: true, az: 25, el: 11, frame: 'full' };
+ * it across projects. `rd3` holds the pixel accumulator, which survives the innerHTML rebuilds.
+ * `dof` is the lens opening (clothes sharp, room soft), `glow` the light spill off an LED strip and
+ * `smooth` the film-grain cleanup the 4K frame needs at ten samples — all three are finish choices,
+ * not design choices, and none of them moves a board. */
+let rd = { size: 'preview', lamp: 'studio', strip: true, az: 25, el: 11, frame: 'full', dof: true, glow: true, smooth: true };
 let rd3 = null;
 
 const TYPE_LABEL = {
@@ -143,6 +146,9 @@ function readSettings() {
       rd = { ...rd, ...raw.rd, az: Number(raw.rd.az), el: Number(raw.rd.el), frame: raw.rd.frame === 'in' ? 'in' : 'full' };
       if (!Number.isFinite(rd.az)) rd.az = 25;
       if (!Number.isFinite(rd.el)) rd.el = 11;
+      // a settings blob from before the finish passes has these keys missing, not false
+      for (const k of ['dof', 'glow', 'smooth']) rd[k] = raw.rd[k] !== false;
+      if (!RENDER_SIZES[rd.size]) rd.size = 'preview';
     }
     document.documentElement.dir = lang === 'ar' ? 'rtl' : 'ltr';
   } catch (e) {
@@ -518,6 +524,11 @@ function renderCard() {
         .map(([k, lab]) => `<button class="mini ${rd.frame === k ? 'on' : ''}" data-act="rd-frame" data-v="${k}" title="${AR ? 'تأطير الصورة' : 'Cadrage de l’image'}">${AR ? lab.split(' · ')[0] : lab.split(' · ')[1]}</button>`).join('')}</span>
     </div>
     <div class="row">
+      <label class="f" title="${AR ? 'ملابس واضحة والخلفية ناعمة، بحال تصوير أتيليه' : 'Vêtements nets, fond doux, comme en studio'}"><input type="checkbox" data-act="rd-dof" ${rd.dof ? 'checked' : ''}>${AR ? 'عمق ميداني' : 'Profondeur de champ'}</label>
+      <label class="f" title="${AR ? 'انتشار ضوء الشرائط على الألواح' : 'Le halo des bandeaux sur les panneaux'}"><input type="checkbox" data-act="rd-glow" ${rd.glow ? 'checked' : ''}>${AR ? 'توهّج' : 'Halo'}</label>
+      <label class="f" title="${AR ? 'تنعيم الحبيبات الناتجة عن قلّة العيّنات' : 'Lisse le grain dû au faible nombre d’échantillons'}"><input type="checkbox" data-act="rd-smooth" ${rd.smooth ? 'checked' : ''}>${AR ? 'تنعيم الحبيبات' : 'Dégrainage'}</label>
+    </div>
+    <div class="row">
       <label class="f">${AR ? 'الزاوية' : 'Azimut'}<input type="range" min="-52" max="52" step="1" value="${rd.az}" data-act="rd-az"></label>
       <label class="f">${AR ? 'العلوّ' : 'Hauteur'}<input type="range" min="3" max="40" step="1" value="${rd.el}" data-act="rd-el"></label>
       <span class="chip">${AR ? `${size.w}×${size.h} · ${size.spp} عيّنات/بكسل` : `${size.w}×${size.h} · ${size.spp} éch./px`}</span>
@@ -536,8 +547,11 @@ function rdStatText(pct, done, stale) {
   const AR = lang === 'ar';
   if (!rd3) return AR ? 'ما تصيّر بعد — اضغط «تصيير»' : 'Aucun rendu — lancez le calcul';
   if (stale) return AR ? 'التصميم تبدّل — أعد التصيير' : 'Plan modifié — relancez le rendu';
-  if (done) return AR ? `كمّل · ${pct}%` : `Terminé · ${pct}%`;
-  if (rd3.running) return AR ? `تصيير… ${pct}%` : `Calcul… ${pct}%`;
+  if (done) {
+    const sz = RENDER_SIZES[rd.size] || RENDER_SIZES.preview;
+    return AR ? `كمّل · ${sz.w}×${sz.h}` : `Terminé · ${sz.w}×${sz.h}`;
+  }
+  if (rd3.running) return rdRunText(rd3.progress());
   return AR ? `موقوف · ${pct}%` : `Arrêté · ${pct}%`;
 }
 
@@ -556,7 +570,19 @@ function attachRender() {
 
 function rdProgress(frac) {
   const el = document.getElementById('rdStat');
-  if (el) el.textContent = lang === 'ar' ? `تصيير… ${Math.round(frac * 100)}%` : `Calcul… ${Math.round(frac * 100)}%`;
+  if (el) el.textContent = rdRunText(frac);
+}
+
+/* A 4K frame runs in minutes, so the chip carries the time left as well as the percentage — the
+ * number is what tells a shop the machine is working rather than stuck. */
+function rdRunText(frac) {
+  const AR = lang === 'ar';
+  const pct = Math.round(frac * 100);
+  const left = rd3 && rd3.eta ? rd3.eta() : 0;
+  if (!left) return AR ? `تصيير… ${pct}%` : `Calcul… ${pct}%`;
+  const mm = Math.floor(left / 60);
+  const time = mm >= 1 ? `${mm}min ${String(left % 60).padStart(2, '0')}s` : `${left}s`;
+  return AR ? `تصيير… ${pct}% · باقي ${time}` : `Calcul… ${pct}% · reste ${time}`;
 }
 
 function rdRun() {
@@ -565,7 +591,12 @@ function rdRun() {
     rd3 = createRender3d({ seed: 7, onProgress: rdProgress, onDone: () => { const b = document.querySelector('[data-act="rd-stop"]'); if (b) b.disabled = true; render(); } });
   }
   rd3.stop();
-  rd3.build(state, { ...state.view, doors: true, contents: state.view.contents !== false, lamp: rd.lamp, strip: rd.strip, frame: rd.frame }, { az: rd.az, el: rd.el }, rd.size);
+  // The draft is the "is the geometry right" check, so it stays a pinhole: at 420 px the bokeh disc
+  // is two pixels wide and reads as fuzz, not as depth. From preview up the lens is opened, and the
+  // aperture itself scales with the working distance in cameraFor().
+  const sharp = size.w < 640;
+  rd3.build(state, { ...state.view, doors: true, contents: state.view.contents !== false, lamp: rd.lamp, strip: rd.strip, frame: rd.frame },
+    { az: rd.az, el: rd.el, dof: rd.dof && !sharp ? 0.6 : 0, glow: rd.glow, smooth: rd.smooth }, rd.size);
   rd3.sig = rdSig();
   rd3.attach(document.getElementById('rdCanvas'));
   rd3.run();
@@ -1751,6 +1782,14 @@ document.getElementById('app').addEventListener('change', (e) => {
     rd.strip = el.checked;
     writeSettings();
     render();
+  } else if (el.dataset.act === 'rd-dof' || el.dataset.act === 'rd-glow' || el.dataset.act === 'rd-smooth') {
+    // The three photographic switches are applied when a frame is built, so a running render keeps
+    // the look it started with and only the next one changes.
+    rd[el.dataset.act.slice(3)] = el.checked;
+    writeSettings();
+    render();
+    const st = document.getElementById('rdStat');
+    if (st && rd3) st.textContent = lang === 'ar' ? 'العوامل تبدّلت — أعد التصيير' : 'Réglages modifiés — relancez le rendu';
   } else if (el.dataset.act === 'kit-set') {
     kit = writeKit({ ...kit, [el.dataset.v]: Number(el.value) || 0 });
     render();
