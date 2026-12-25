@@ -142,9 +142,10 @@ vantail à 45° dans l'image, avec son épaisseur réelle (`board(mat).t`).
 - **Caméra** : azimut −52…52°, élévation 3…40°, cadrage automatique sur la caisse, ratio suivi par la
   taille choisie. L'export **PNG ↓** vient du canvas (`toDataURL`), pas du SVG.
 - **Péremption** : `rdSig()` hache les cotes globales et, par module, `w/open/doors/mat/rows`. Dès que le
-  hash bouge la pastille dit **« التصميم تبدّل — أعد التصيير »**. Le curseur d'ouverture de porte passe
-  par un chemin rapide qui ne re-rend pas la page : il réécrit donc la pastille lui-même, sinon la photo
-  reste celle d'un placard qui n'existe plus.
+  hash bouge la pastille dit **« التصميم تبدّل — أعد التصيير »** ; les curseurs de caméra disent
+  **« الزاوية تبدّلت — أعد التصيير »** (l'image reste valide, elle est juste cadrée ailleurs). Le curseur
+  d'ouverture de porte passe par un chemin rapide qui ne re-rend pas la page : il réécrit donc la
+  pastille lui-même, sinon la photo reste celle d'un placard qui n'existe plus.
 - **Ce qui valide le noyau** (`tests/render3d.test.js`) : un **référence indépendante** — chaque OBB
   découpé en 12 triangles et résolu par Möller–Trumbore — confrontée à `intersect` / `occluded` sur
   210 rayons ; un faux contexte 2D pour vérifier que les pixels arrivent bien dans `ImageData.data` ;
