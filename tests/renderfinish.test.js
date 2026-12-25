@@ -10,7 +10,7 @@ import assert from 'node:assert/strict';
 import { defaultProject, clone } from '../src/core/model.js';
 import { BOARDS } from '../src/core/materials.js';
 import { sceneOf, cameraFor } from '../src/core/scene.js';
-import { prepare, mulberry32, paintAccum, materialOf, bumpNormal, denoise, clampFireflies, bloom, samplePixel } from '../src/core/trace.js';
+import { prepare, mulberry32, paintAccum, materialOf, bumpNormal, denoise, clampFireflies, bloom, samplePixel, sampleBand, createQmc, sampleVNDF } from '../src/core/trace.js';
 import { RENDER_SIZES, createRender3d } from '../src/core/render3d.js';
 
 const base = () => clone(defaultProject());
@@ -323,3 +323,286 @@ test('the finish belongs to the tier, not to the checkbox', () => {
   assert.equal(cleared.bloom, false, 'a box the shop cleared is respected');
   assert.equal(cleared.denoise, true);
 });
+
+test('a QMC stream repeats itself and still covers the unit interval', () => {
+  const a = createQmc();
+  const b = createQmc();
+  a.reset(17, 23, 4, 31);
+  b.reset(17, 23, 4, 31);
+  const first = [];
+  const second = [];
+  for (let i = 0; i < 32; i++) {
+    first.push(a.next());
+    second.push(b.next());
+  }
+  assert.deepEqual(first, second, 'the same pixel and sample index must produce the same path');
+  assert.ok(first.every((v) => v >= 0 && v < 1), 'and the stream stays in [0,1)');
+  const mean = first.reduce((s, v) => s + v, 0) / first.length;
+  assert.ok(mean > 0.4 && mean < 0.6, `a low-discrepancy stream centres its spread (${mean})`);
+  assert.equal(new Set(first).size, 32, 'the stream is not reusing one jittered value');
+  const sorted = [...first].sort((x, y) => x - y);
+  let gap = 1;
+  for (let i = 1; i < sorted.length; i++) gap = Math.min(gap, sorted[i] - sorted[i - 1]);
+  assert.ok(gap > 1e-6, `distinct dimensions remain distinct (closest ${gap})`);
+});
+
+test('adaptive books stop a settled pixel without losing its sample count', () => {
+  const w = 8;
+  const h = 6;
+  const pixels = w * h;
+  const scene = sceneOf(base(), { contents: false, lamp: 'studio' });
+  prepare(scene, { bounces: 2 });
+  const cam = cameraFor(scene, { az: 0, el: 10, aspect: w / h });
+
+  const settled = new Float32Array(pixels * 3);
+  const counts = new Uint16Array(pixels);
+  const done = new Uint8Array(pixels);
+  const max = new Uint16Array(pixels).fill(8);
+  sampleBand(scene, cam, w, h, 0, h, 0, mulberry32(5), settled, {
+    qmc: createQmc(),
+    seed: 5,
+    counts,
+    done,
+    maxSamples: max,
+    means: new Float32Array(pixels),
+    varSum: new Float32Array(pixels),
+    minSamples: 1,
+    threshold: 1e9,
+  });
+  assert.ok(Array.from(counts).every((c) => c === 1), 'a settled pixel keeps its real one-sample average');
+  assert.ok(Array.from(done).every((c) => c === 1), 'and the book marks it finished');
+
+  const noisy = new Float32Array(pixels * 3);
+  const kept = new Uint16Array(pixels);
+  const keptDone = new Uint8Array(pixels);
+  const opts = { qmc: createQmc(), seed: 5, counts: kept, done: keptDone, maxSamples: max, threshold: 0 };
+  for (let s = 0; s < 8; s++) sampleBand(scene, cam, w, h, 0, h, s, mulberry32(6), noisy, opts);
+  assert.ok(Array.from(kept).every((c) => c === 8), 'without a variance stop, the base sample budget is complete');
+  assert.ok(Array.from(keptDone).every((c) => c === 0), 'and no pixel is retired before its budget');
+});
+
+test('per-pixel counts paint exactly the image their averages would paint', () => {
+  const w = 5;
+  const h = 3;
+  const pixels = w * h;
+  const counts = Uint16Array.from({ length: pixels }, (_, i) => (i % 4) + 1);
+  const sum = new Float32Array(pixels * 3);
+  for (let i = 0; i < sum.length; i++) sum[i] = ((i * 13) % 17) * 0.031;
+  const avg = Float32Array.from(sum, (v, i) => v / counts[(i / 3) | 0]);
+  const a = new Uint8ClampedArray(pixels * 4);
+  const b = new Uint8ClampedArray(pixels * 4);
+  paintAccum(avg, w, h, a, 1.05);
+  paintAccum(sum, w, h, b, 1.05, 1, 0, counts);
+  assert.deepEqual(Array.from(a), Array.from(b), 'the adaptive divisor does the averaging in the paint loop');
+});
+
+test('the GGX sampler only throws accepted light above the surface', () => {
+  const out = [0, 0, 0];
+  for (const rough of [0.02, 0.2, 0.5, 0.85]) {
+    let accepted = 0;
+    for (let k = 0; k < 96; k++) {
+      const q = createQmc();
+      q.reset(k, rough * 1000, k, 17);
+      if (!sampleVNDF(rough, 0, 0, 1, 0, 0, 1, q.next(), q.next(), out)) continue;
+      accepted++;
+      const len = Math.hypot(out[0], out[1], out[2]);
+      assert.ok(Number.isFinite(len) && Math.abs(len - 1) < 1e-6, `a sampled lobe stays a direction (${len})`);
+      assert.ok(out[2] > 0, 'no accepted bounce is sent through the back of the board');
+    }
+    assert.ok(accepted > 36, `the lobe still keeps enough energy (${accepted} of 96)`);
+  }
+  assert.equal(sampleVNDF(0.01, 0, 0, 1, 0, 0, 1, 0, 0, out), true);
+  assert.ok(out[2] > 0.999, 'a polished normal reflection faces back at the lamp');
+});
+
+test('the G-buffer protects a facet seam that luminance alone would blur away', () => {
+  const w = 48;
+  const h = 20;
+  const mk = () => {
+    const b = new Float32Array(w * h * 3);
+    for (let y = 0; y < h; y++) {
+      for (let x = 0; x < w; x++) {
+        const side = x < (w >> 1) ? 1 : 1.06;
+        const o = (y * w + x) * 3;
+        /* The grain has to be the same order as the step it is hiding. At ±0.1 the 6% facet edge is
+         * the only discontinuity in the frame and any blur keeps it; at ±0.03 the two look identical
+         * to a luminance guide, which is the case the G-buffer exists for. */
+        b[o] = b[o + 1] = b[o + 2] = side + ((x + y) % 2 ? 0.03 : -0.03);
+      }
+    }
+    return b;
+  };
+  const frame = (nx, depthFlip) => {
+    const normal = new Float32Array(w * h * 3);
+    const depth = new Float32Array(w * h);
+    for (let y = 0; y < h; y++) {
+      for (let x = 0; x < w; x++) {
+        const p = y * w + x;
+        const o = p * 3;
+        const left = x < (w >> 1);
+        normal[o] = left ? 0 : nx;
+        normal[o + 1] = 0;
+        normal[o + 2] = left ? 1 : Math.sqrt(Math.max(0, 1 - nx * nx));
+        depth[p] = left ? 100 : depthFlip ? 190 : 100;
+      }
+    }
+    return { normal, depth };
+  };
+  const seam = (img) => img[(10 * w + (w >> 1)) * 3] - img[(10 * w + (w >> 1) - 1) * 3];
+  const spread = (img, x0, x1) => {
+    let n = 0;
+    let sum = 0;
+    for (let y = 2; y < h - 2; y++) for (let x = x0; x < x1; x++) { n++; sum += img[(y * w + x) * 3]; }
+    const mean = sum / n;
+    let v = 0;
+    for (let y = 2; y < h - 2; y++) for (let x = x0; x < x1; x++) { const d = img[(y * w + x) * 3] - mean; v += d * d; }
+    return Math.sqrt(v / n);
+  };
+  const blind = denoise(mk(), w, h, { iters: 3, strength: 1 });
+  const g = frame(0.72, false);
+  const guided = denoise(mk(), w, h, { iters: 3, strength: 1, normal: g.normal, depth: g.depth });
+  const bs = seam(blind);
+  const gs = seam(guided);
+  assert.ok(gs > 0.045, `the normal guide let a 6% facet step fall to ${(gs * 100).toFixed(1)}%`);
+  assert.ok(bs < 0.03, `luminance alone kept only ${(bs * 100).toFixed(1)}% of the step, so the guide has work to do`);
+  assert.ok(spread(guided, 4, 18) < 0.004, `the panel itself kept ${spread(guided, 4, 18).toFixed(3)} of grain`);
+  const d = frame(0, true);
+  const byDepth = denoise(mk(), w, h, { iters: 3, strength: 1, normal: d.normal, depth: d.depth });
+  assert.ok(seam(byDepth) > 0.045, 'a nearer face is not blended into the wall behind it at the same brightness');
+  for (let i = 0; i < guided.length; i += 97) assert.ok(Number.isFinite(guided[i]));
+});
+
+test('an albedo guide keeps a dark object on a bright face out of the blur', () => {
+  const w = 48;
+  const h = 20;
+  const pull = (x, y) => x >= 22 && x < 26 && y >= 4 && y < 16;
+  const mk = () => {
+    const b = new Float32Array(w * h * 3);
+    for (let y = 0; y < h; y++) {
+      for (let x = 0; x < w; x++) {
+        const o = (y * w + x) * 3;
+        b[o] = b[o + 1] = b[o + 2] = (pull(x, y) ? 0.25 : 0.6) + ((x + y) % 2 ? 0.03 : -0.03);
+      }
+    }
+    return b;
+  };
+  /* The case normal and depth cannot see: a metal pull standing half a unit proud of a door board. Both
+   * faces look straight at the camera, the depth term barely moves, and a shared sample budget gives the
+   * two areas the same σ, so the variance window opens the same way on both. Only the albedo knows one
+   * is anodised aluminium and the other is painted board. */
+  const guides = () => {
+    const normal = new Float32Array(w * h * 3);
+    const depth = new Float32Array(w * h);
+    const albedo = new Float32Array(w * h * 3);
+    const noise = new Float32Array(w * h);
+    for (let y = 0; y < h; y++) {
+      for (let x = 0; x < w; x++) {
+        const p = y * w + x;
+        const o = p * 3;
+        const dark = pull(x, y);
+        normal[o] = 0;
+        normal[o + 1] = 0;
+        normal[o + 2] = 1;
+        depth[p] = dark ? 99.5 : 100;
+        albedo[o] = dark ? 0.12 : 0.72;
+        albedo[o + 1] = dark ? 0.12 : 0.7;
+        albedo[o + 2] = dark ? 0.13 : 0.68;
+        noise[p] = 0.12;
+      }
+    }
+    return { normal, depth, albedo, noise };
+  };
+  const mean = (img, x0, x1, y0, y1) => {
+    let n = 0;
+    let sum = 0;
+    for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) { n++; sum += img[(y * w + x) * 3]; }
+    return sum / n;
+  };
+  const spread = (img, x0, x1, y0, y1) => {
+    const m = mean(img, x0, x1, y0, y1);
+    let n = 0;
+    let v = 0;
+    for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) { n++; const d = img[(y * w + x) * 3] - m; v += d * d; }
+    return Math.sqrt(v / n);
+  };
+  /* Inside the pull over the panel that stands behind it: 0.417 is untouched contrast, 1 is a handle
+   * gone the colour of the door. */
+  const contrast = (img) => mean(img, 22, 26, 4, 16) / mean(img, 4, 16, 4, 16);
+  const seam = (img) => img[(10 * w + 22) * 3] - img[(10 * w + 21) * 3];
+  const g = guides();
+  /* The widening is deliberately the worst one the driver can ask for — the window is at its cap on
+   * every pixel of this frame, so whatever protects the pull has to be a shape term. */
+  const base = { iters: 3, strength: 1, normal: g.normal, depth: g.depth, noise: g.noise, noiseGain: 8, noiseCap: 3 };
+  const raw = contrast(mk());
+  assert.ok(raw < 0.43, `the frame is a dark bar on a bright board (${raw.toFixed(3)})`);
+  const held = denoise(mk(), w, h, { ...base, albedo: g.albedo });
+  const washed = denoise(mk(), w, h, base);
+  assert.ok(contrast(held) < 0.45, `the albedo guide left the pull at ${contrast(held).toFixed(3)} of its board`);
+  assert.ok(contrast(held) < raw + 0.02, 'and barely moved it off the traced value');
+  assert.ok(contrast(washed) > 0.5, `without it the pull reads as door: ${contrast(washed).toFixed(3)}`);
+  assert.ok(contrast(washed) > contrast(held) * 1.15,
+    `the same call minus the albedo washed ${((contrast(washed) / contrast(held) - 1) * 100).toFixed(0)}% further into the board`);
+  assert.ok(Math.abs(seam(held)) > 0.32, `the silhouette edge holds ${(Math.abs(seam(held)) * 100).toFixed(0)}% of its step`);
+  assert.ok(Math.abs(seam(washed)) * 0.85 < Math.abs(seam(held)), 'the luminance guide alone softens that edge');
+  // the third guide must not freeze anything: inside its own albedo the blur is untouched
+  assert.ok(spread(held, 23, 25, 8, 12) < 0.005, `the pull still lost its grain (${spread(held, 23, 25, 8, 12).toFixed(4)})`);
+  assert.ok(spread(held, 4, 16, 4, 16) < 0.005, 'and so did the board behind it');
+  for (let i = 0; i < held.length; i += 97) assert.ok(Number.isFinite(held[i]));
+});
+
+test('a capped variance window cannot turn the filter into a smudge', () => {
+  const w = 48;
+  const h = 20;
+  const mk = () => {
+    const b = new Float32Array(w * h * 3);
+    for (let y = 0; y < h; y++) {
+      for (let x = 0; x < w; x++) {
+        /* A three-pixel chant groove and a panel still shaking hard between samples — grain of the same
+         * order as the feature, which is the only frame where the cap shows up at all. */
+        const v = x >= 22 && x < 25 ? 0.05 : 0.5;
+        const o = (y * w + x) * 3;
+        b[o] = b[o + 1] = b[o + 2] = v + (((x * 7 + y * 13) % 5) - 2) * 0.18;
+      }
+    }
+    return b;
+  };
+  const normal = new Float32Array(w * h * 3);
+  const depth = new Float32Array(w * h);
+  const noise = new Float32Array(w * h);
+  for (let p = 0; p < w * h; p++) {
+    normal[p * 3 + 2] = 1;
+    depth[p] = 100;
+    noise[p] = 0.6;
+  }
+  const run = (cap) => denoise(mk(), w, h, { iters: 3, strength: 1, normal, depth, noise, noiseCap: cap });
+  const spread = (img) => {
+    let n = 0;
+    let sum = 0;
+    for (let y = 3; y < 17; y++) for (let x = 30; x < 46; x++) { n++; sum += img[(y * w + x) * 3]; }
+    const m = sum / n;
+    let v = 0;
+    for (let y = 3; y < 17; y++) for (let x = 30; x < 46; x++) { const d = img[(y * w + x) * 3] - m; v += d * d; }
+    return Math.sqrt(v / n);
+  };
+  const groove = (img) => {
+    let a = 0;
+    let b = 0;
+    for (let y = 6; y < 14; y++) {
+      a += img[(y * w + 23) * 3];
+      b += img[(y * w + 30) * 3];
+    }
+    return a / b;
+  };
+  const held = run(3);
+  const smudge = run(40);
+  const was = spread(mk());
+  assert.ok(was > 0.2, `the panel starts filthy (${was.toFixed(3)})`);
+  assert.ok(spread(held) < was * 0.7, `the capped window still cleans the panel, to ${spread(held).toFixed(3)}`);
+  assert.ok(spread(smudge) * 8 < spread(held), `the uncapped window smoothed to ${spread(smudge).toFixed(4)} — a flat sheet, not a board`);
+  assert.ok(groove(mk()) < 0.15, 'the groove starts dark');
+  assert.ok(groove(held) < 0.4, `the capped window leaves it a line (${groove(held).toFixed(3)})`);
+  assert.ok(groove(smudge) > 0.55, `the uncapped window filled it in (${groove(smudge).toFixed(3)})`);
+  assert.ok(groove(smudge) > groove(held) * 1.6, 'extra smoothing is bought with the detail the shop asked for');
+  for (let i = 0; i < smudge.length; i += 97) assert.ok(Number.isFinite(smudge[i]));
+});
+

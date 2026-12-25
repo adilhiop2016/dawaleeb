@@ -19,11 +19,68 @@ const BUMP = MAX_DEPTH + 4;
 
 export function mulberry32(a) {
   let t = a >>> 0;
-  return function () {
+  const next = function () {
     t = (t + 0x6d2b79f5) >>> 0;
     let x = Math.imul(t ^ (t >>> 15), 1 | t);
     x = (x + Math.imul(x ^ (x >>> 7), 61 | x)) ^ x;
     return ((x ^ (x >>> 14)) >>> 0) / 4294967296;
+  };
+  next.next = next;
+  return next;
+}
+
+/* Halton + Cranley–Patterson: the cheap way to buy the same image from fewer samples. Random
+ * samples cluster; these sequences spread one sample per pixel across every dimension, and the
+ * per-pixel rotation keeps the pattern from becoming wallpaper. */
+const QMC_DIMS = 64;
+const QMC_MAX = 256;
+const HALTON = (() => {
+  const bases = [];
+  for (let n = 2; bases.length < QMC_DIMS; n++) {
+    let prime = true;
+    for (let i = 0; i < bases.length; i++) if (n % bases[i] === 0) { prime = false; break; }
+    if (prime) bases.push(n);
+  }
+  const radical = (i, b) => {
+    let r = 0;
+    let f = 1 / b;
+    let k = i;
+    while (k > 0) {
+      r += f * (k % b);
+      k = Math.floor(k / b);
+      f /= b;
+    }
+    return r;
+  };
+  return bases.map((b) => {
+    const row = new Float64Array(QMC_MAX);
+    for (let i = 0; i < QMC_MAX; i++) row[i] = radical(i + 1, b);
+    return row;
+  });
+})();
+
+export function createQmc() {
+  let ix = 0;
+  let iy = 0;
+  let sample = 0;
+  let dim = 0;
+  let rot = 0;
+  let rot2 = 0;
+  return {
+    reset(x, y, s, seed = 0) {
+      ix = x;
+      iy = y;
+      sample = Math.max(0, Math.min(QMC_MAX - 1, s | 0));
+      dim = 0;
+      rot = hash2(ix + 1, iy + 1, (seed | 0) + 31);
+      rot2 = (rot * 1.618033988749895) % 1;
+    },
+    next() {
+      const d = dim++;
+      let v = HALTON[d % QMC_DIMS][sample] + ((d & 1) ? rot2 : rot);
+      v -= Math.floor(v);
+      return v < 0 ? 0 : v >= 1 ? 0.9999999 : v;
+    },
   };
 }
 
@@ -121,6 +178,12 @@ const hitPool = Array.from({ length: POOL }, () => ({ t: 0, i: -1, axis: 0, n: [
 const rgbPool = Array.from({ length: POOL }, () => [0, 0, 0]);
 const roPool = Array.from({ length: POOL }, () => [0, 0, 0]);
 const rdPool = Array.from({ length: POOL }, () => [0, 0, 0]);
+const envPool = Array.from({ length: POOL }, () => [0, 0, 0]);
+const lightPool = Array.from({ length: POOL }, () => ({ i: -1, t: 0 }));
+/* One primary-hit normal + distance + albedo handed back to the band loop; never touched by a bounce.
+ * The albedo is the third guide because normal and depth cannot separate a dark metal handle from the
+ * pale door board behind it: both faces point at the camera and sit centimetres apart. */
+const GBUF = new Float32Array(7);
 
 function slabHit(x0, y0, z0, x1, y1, z1, ox, oy, oz, dx, dy, dz, tMax) {
   let t0 = 0;
@@ -723,6 +786,15 @@ export function prepare(scene, opts = {}) {
     const cr = cross3(li.u, li.v);
     li.n = norm3([cr[0], cr[1], cr[2]]);
     li.area = Math.hypot(cr[0], cr[1], cr[2]);
+    li.uu = li.u[0] * li.u[0] + li.u[1] * li.u[1] + li.u[2] * li.u[2];
+    li.vv = li.v[0] * li.v[0] + li.v[1] * li.v[1] + li.v[2] * li.v[2];
+    /* `power` was tuned by eye at furniture distance against an unnormalised Lambert lobe, so the
+     * emitter has to carry the PI that the physical BRDF now divides by. Without this the whole
+     * room reads as flat ambient: the lamps stop making shadows and the fronts lose their modelling. */
+    const k = Math.PI * 0.42;
+    li.lr = li.color[0] * li.power * k;
+    li.lg = li.color[1] * li.power * k;
+    li.lb = li.color[2] * li.power * k;
   }
   scene.bvh = buildBvh(scene.prims);
   scene.keyLights = scene.lights.slice(0, 2);
@@ -741,10 +813,230 @@ const enc = (v) => {
   return g * 255 > 255 ? 255 : g * 255 < 0 ? 0 : Math.round(g * 255);
 };
 
-export function shade(scene, ro, rd, rng, depth, out) {
+const PI = Math.PI;
+const TWO_PI = Math.PI * 2;
+let TX = 0;
+let TY = 0;
+let TZ = 0;
+let BTX = 0;
+let BTY = 0;
+let BTZ = 0;
+
+function frame(Nx, Ny, Nz) {
+  const hz0 = Math.abs(Nz) > 0.9 ? 0 : 1;
+  const d0 = Nx * (hz0 ? 0 : 1) + Nz * hz0;
+  let tx = (hz0 ? 0 : 1) - Nx * d0;
+  let ty = -Ny * d0;
+  let tz = hz0 - Nz * d0;
+  const tl = Math.hypot(tx, ty, tz) || 1;
+  TX = tx / tl;
+  TY = ty / tl;
+  TZ = tz / tl;
+  BTX = Ny * TZ - Nz * TY;
+  BTY = Nz * TX - Nx * TZ;
+  BTZ = Nx * TY - Ny * TX;
+}
+
+function ggxD(NdH, a) {
+  if (NdH <= 0) return 0;
+  const a2 = a * a;
+  const den = NdH * NdH * (a2 - 1) + 1;
+  return a2 / (PI * den * den);
+}
+
+function g1GGX(Nd, a) {
+  if (Nd <= 0) return 0;
+  const a2 = a * a;
+  return (2 * Nd) / (Nd + Math.sqrt(a2 + (1 - a2) * Nd * Nd));
+}
+
+function visGGX(a, NdV, NdL, VdH) {
+  if (NdV <= 0 || NdL <= 0 || VdH <= 0) return 0;
+  const a2 = a * a;
+  const vv = NdL * Math.sqrt(NdV * NdV * (1 - a2) + a2);
+  const vl = NdV * Math.sqrt(NdL * NdL * (1 - a2) + a2);
+  return 0.5 / Math.max(1e-8, vv + vl);
+}
+
+function ggxPdf(D, NdV, VdH, a) {
+  if (NdV <= 0 || VdH <= 0) return 0;
+  return Math.max(0, D * g1GGX(NdV, a) * VdH / Math.max(1e-6, NdV));
+}
+
+function fresnel(f0, VdH) {
+  const m = Math.pow(1 - Math.max(0, VdH), 5);
+  return f0 + (1 - f0) * m;
+}
+
+let BR0 = 0;
+let BR1 = 0;
+let BR2 = 0;
+let BPDF = 0;
+
+function bsdfEval(mat, ar, ag, ab, Nx, Ny, Nz, Vx, Vy, Vz, Lx, Ly, Lz, metal, pDiff, pSpec, pCoat, a, ac, f0) {
+  BR0 = 0;
+  BR1 = 0;
+  BR2 = 0;
+  BPDF = 0;
+  const NdL = Nx * Lx + Ny * Ly + Nz * Lz;
+  if (NdL <= 0) return;
+  const NdV = Math.max(1e-5, Nx * Vx + Ny * Vy + Nz * Vz);
+  let Hx = Vx + Lx;
+  let Hy = Vy + Ly;
+  let Hz = Vz + Lz;
+  const hl = Math.hypot(Hx, Hy, Hz);
+  if (hl < 1e-7) return;
+  Hx /= hl;
+  Hy /= hl;
+  Hz /= hl;
+  const VdH = Vx * Hx + Vy * Hy + Vz * Hz;
+  const NdH = Nx * Hx + Ny * Hy + Nz * Hz;
+  if (VdH <= 0 || NdH <= 0) return;
+
+  if (pDiff > 0) {
+    const Fd = fresnel(f0, VdH);
+    const sheen = 1 + Math.pow(1 - NdV, 3) * (mat.sheen || 0) * 0.65;
+    const kd = ((1 - Fd) * pDiff * sheen * (1 - (mat.coat || 0) * 0.12)) / PI;
+    BR0 += ar * kd;
+    BR1 += ag * kd;
+    BR2 += ab * kd;
+    BPDF += pDiff * NdL / PI;
+  }
+  if (pSpec > 0) {
+    const D = ggxD(NdH, a);
+    const V = visGGX(a, NdV, NdL, VdH);
+    const pdf = ggxPdf(D, NdV, VdH, a);
+    if (metal) {
+      BR0 += D * V * fresnel(ar, VdH) * pSpec;
+      BR1 += D * V * fresnel(ag, VdH) * pSpec;
+      BR2 += D * V * fresnel(ab, VdH) * pSpec;
+    } else {
+      const F = fresnel(f0, VdH);
+      BR0 += D * V * F * pSpec;
+      BR1 += D * V * F * pSpec;
+      BR2 += D * V * F * pSpec;
+    }
+    BPDF += pSpec * pdf;
+  }
+  if (pCoat > 0) {
+    const D = ggxD(NdH, ac);
+    const V = visGGX(ac, NdV, NdL, VdH);
+    const F = fresnel(0.04, VdH);
+    BR0 += D * V * F * pCoat;
+    BR1 += D * V * F * pCoat;
+    BR2 += D * V * F * pCoat;
+    BPDF += pCoat * ggxPdf(D, NdV, VdH, ac);
+  }
+  if (!Number.isFinite(BR0) || BR0 < 0) BR0 = 0;
+  if (!Number.isFinite(BR1) || BR1 < 0) BR1 = 0;
+  if (!Number.isFinite(BR2) || BR2 < 0) BR2 = 0;
+  if (!Number.isFinite(BPDF) || BPDF < 0) BPDF = 0;
+}
+
+function sampleCosine(Nx, Ny, Nz, u1, u2, out) {
+  frame(Nx, Ny, Nz);
+  const r = Math.sqrt(Math.max(0, u1));
+  const phi = TWO_PI * u2;
+  const x = r * Math.cos(phi);
+  const y = r * Math.sin(phi);
+  const z = Math.sqrt(Math.max(0, 1 - u1));
+  out[0] = TX * x + BTX * y + Nx * z;
+  out[1] = TY * x + BTY * y + Ny * z;
+  out[2] = TZ * x + BTZ * y + Nz * z;
+  return norm3(out);
+}
+
+export function sampleVNDF(rough, Nx, Ny, Nz, Vx, Vy, Vz, u1, u2, out) {
+  const a = Math.max(0.0016, rough * rough);
+  frame(Nx, Ny, Nz);
+  let vx = Vx * TX + Vy * TY + Vz * TZ;
+  let vy = Vx * BTX + Vy * BTY + Vz * BTZ;
+  let vz = Vx * Nx + Vy * Ny + Vz * Nz;
+  const vl = Math.hypot(vx, vy, vz) || 1;
+  vx /= vl;
+  vy /= vl;
+  vz /= vl;
+  if (vz < 0) {
+    vx = -vx;
+    vy = -vy;
+    vz = -vz;
+  }
+  const lensq = vx * vx + vy * vy;
+  let t1x;
+  let t1y;
+  let t1z;
+  if (lensq > 1e-12) {
+    const inv = 1 / Math.sqrt(lensq);
+    t1x = -vy * inv;
+    t1y = vx * inv;
+    t1z = 0;
+  } else {
+    t1x = 1;
+    t1y = 0;
+    t1z = 0;
+  }
+  const t2x = vy * t1z - vz * t1y;
+  const t2y = vz * t1x - vx * t1z;
+  const t2z = vx * t1y - vy * t1x;
+  const r = Math.sqrt(Math.max(0, Math.min(1, u1)));
+  const phi = TWO_PI * u2;
+  let x = r * Math.cos(phi);
+  let y = r * Math.sin(phi);
+  const s = 0.5 * (1 + vz);
+  y = (1 - s) * Math.sqrt(Math.max(0, 1 - x * x)) + s * y;
+  const hz = Math.sqrt(Math.max(0, 1 - x * x - y * y));
+  const nhx = x * t1x + y * t2x + vx * hz;
+  const nhy = x * t1y + y * t2y + vy * hz;
+  const nhz = x * t1z + y * t2z + vz * hz;
+  const nl = Math.hypot(nhx, nhy, nhz) || 1;
+  const Hx = TX * nhx / nl + BTX * nhy / nl + Nx * nhz / nl;
+  const Hy = TY * nhx / nl + BTY * nhy / nl + Ny * nhz / nl;
+  const Hz = TZ * nhx / nl + BTZ * nhy / nl + Nz * nhz / nl;
+  const VdH = Vx * Hx + Vy * Hy + Vz * Hz;
+  if (VdH <= 0) return false;
+  out[0] = 2 * VdH * Hx - Vx;
+  out[1] = 2 * VdH * Hy - Vy;
+  out[2] = 2 * VdH * Hz - Vz;
+  if (out[0] * Nx + out[1] * Ny + out[2] * Nz <= 0) return false;
+  norm3(out);
+  return true;
+}
+
+function lightHit(lights, ro, rd, tMax, res) {
+  res.i = -1;
+  res.t = tMax;
+  if (tMax <= EPS || !lights.length) return res;
+  for (let i = 0; i < lights.length; i++) {
+    const li = lights[i];
+    const n = li.n;
+    const denom = rd[0] * n[0] + rd[1] * n[1] + rd[2] * n[2];
+    if (denom >= 0) continue;
+    const t = ((li.c[0] - ro[0]) * n[0] + (li.c[1] - ro[1]) * n[1] + (li.c[2] - ro[2]) * n[2]) / denom;
+    if (t <= EPS || t >= res.t) continue;
+    const px = ro[0] + rd[0] * t - li.c[0];
+    const py = ro[1] + rd[1] * t - li.c[1];
+    const pz = ro[2] + rd[2] * t - li.c[2];
+    const lu = (px * li.u[0] + py * li.u[1] + pz * li.u[2]) / li.uu;
+    if (lu < -1 || lu > 1) continue;
+    const lv = (px * li.v[0] + py * li.v[1] + pz * li.v[2]) / li.vv;
+    if (lv < -1 || lv > 1) continue;
+    res.i = i;
+    res.t = t;
+  }
+  return res;
+}
+
+export function shade(scene, ro, rd, rng, depth, out, prefound, gout) {
   const hit = hitPool[depth];
-  const found = intersect(scene.bvh, ro, rd, hit, 1e6);
+  const found = prefound === undefined ? intersect(scene.bvh, ro, rd, hit, 1e6) : prefound;
   if (found < 0) {
+    if (gout && depth === 0) {
+      gout[0] = -rd[0];
+      gout[1] = -rd[1];
+      gout[2] = -rd[2];
+      gout[3] = 1e6;
+      gout[4] = -1;
+    }
     envColor(scene.env, rd[0], rd[1], rd[2], out);
     return out;
   }
@@ -789,95 +1081,101 @@ export function shade(scene, ro, rd, rng, depth, out) {
   const Vy = -rd[1];
   const Vz = -rd[2];
   const NdV = Math.max(0.03, Nx * Vx + Ny * Vy + Nz * Vz);
-  const ar = alb[0];
-  const ag = alb[1];
-  const ab = alb[2];
+  const ar = Math.min(1, Math.max(0, alb[0]));
+  const ag = Math.min(1, Math.max(0, alb[1]));
+  const ab = Math.min(1, Math.max(0, alb[2]));
+  if (gout && depth === 0) {
+    gout[0] = Nx;
+    gout[1] = Ny;
+    gout[2] = Nz;
+    gout[3] = hit.t;
+    gout[4] = ar;
+    gout[5] = ag;
+    gout[6] = ab;
+  }
   let or = 0;
   let og = 0;
   let ob = 0;
   const metal = mat.metal;
+  const coat = mat.coat || 0;
+  const pCoat = coat > 0 ? Math.min(0.4, coat * 0.35) : 0;
+  const pSpec = metal ? 1 - pCoat : (1 - pCoat) * Math.min(0.75, 0.05 + spec * 0.55);
+  const pDiff = Math.max(0, 1 - pCoat - pSpec);
+  const a = Math.max(0.0016, rough * rough);
+  const roughC = coat > 0 ? Math.max(0.07, 0.07 + (1 - coat) * 0.18) : rough;
+  const ac = coat > 0 ? Math.max(0.0025, roughC * roughC) : a;
+  const f0 = Math.min(0.16, 0.03 + spec * 0.12);
+  const lights = depth === 0 ? scene.lights : scene.keyLights;
 
   // Bounces only see the two studio lamps. A strip light inside a column barely contributes to the
-  // light leaving a shelf, and the shadow rays it costs are the whole render budget.
-  for (const li of depth === 0 ? scene.lights : scene.keyLights) {
-    const sx = (rng() - 0.5) * 0.5;
-    const sy = (rng() - 0.5) * 0.5;
-    const px = li.c[0] + li.u[0] * sx + li.v[0] * sy;
-    const py = li.c[1] + li.u[1] * sx + li.v[1] * sy;
-    const pz = li.c[2] + li.u[2] * sx + li.v[2] * sy;
-    const dx = px - hx;
-    const dy = py - hy;
-    const dz = pz - hz;
-    const d2 = dx * dx + dy * dy + dz * dz;
-    const d = Math.sqrt(d2) || 1;
-    const lx = dx / d;
-    const ly = dy / d;
-    const lz = dz / d;
-    const NdL = Nx * lx + Ny * ly + Nz * lz;
-    const LdN = -(li.n[0] * lx + li.n[1] * ly + li.n[2] * lz);
-    if (NdL <= 0 || LdN <= 0) continue;
-    const falloff = (li.area * LdN) / (d2 + li.area * 0.5);
-    // A strip light under a shelf contributes nothing to the wall across the room, and the shadow
-    // ray it would cost is the most expensive line in the kernel.
-    if (NdL * LdN * falloff < 0.004) continue;
-    const sro = roPool[SHADOW];
-    const srd = rdPool[SHADOW];
-    sro[0] = hx + Gx * 0.14;
-    sro[1] = hy + Gy * 0.14;
-    sro[2] = hz + Gz * 0.14;
-    srd[0] = lx;
-    srd[1] = ly;
-    srd[2] = lz;
-    if (occluded(scene.bvh, sro, srd, d - 0.25)) continue;
-    const lr = li.color[0] * li.power * falloff * NdL * 0.32;
-    const lg = li.color[1] * li.power * falloff * NdL * 0.32;
-    const lb = li.color[2] * li.power * falloff * NdL * 0.32;
-    const kd = metal ? 0.06 : 1;
-    or += ar * lr * kd;
-    og += ag * lg * kd;
-    ob += ab * lb * kd;
-    if (spec > 0.02) {
-      let vx = lx + Vx;
-      let vy = ly + Vy;
-      let vz = lz + Vz;
-      const vl = Math.hypot(vx, vy, vz) || 1;
-      vx /= vl;
-      vy /= vl;
-      vz /= vl;
-      const NdH = Math.max(0, Nx * vx + Ny * vy + Nz * vz);
-      const gloss = Math.max(3, 2 / Math.max(0.02, rough * rough));
-      const s = Math.pow(NdH, gloss) * spec * falloff * (metal ? 1 : 0.75);
-      or += li.color[0] * li.power * s;
-      og += li.color[1] * li.power * s;
-      ob += li.color[2] * li.power * s;
-      /* The varnish on a laqué door is a separate film over the colour: its own, much tighter lobe,
-       * nearly colourless, and stronger where the view grazes it. Two lobes are the whole reason a
-       * brillant front looks wet instead of like a sticker with a hotspot painted on it. */
-      if (mat.coat) {
-        const f = 0.04 + 0.96 * Math.pow(1 - Math.max(0, Gx * Vx + Gy * Vy + Gz * Vz), 5);
-        const c = Math.pow(NdH, Math.max(160, 2 / 0.0009)) * mat.coat * f * falloff * 6;
-        or += li.color[0] * li.power * c;
-        og += li.color[1] * li.power * c;
-        ob += li.color[2] * li.power * c;
-      }
+  // light leaving a shelf, and the shadow rays it costs are the whole render budget. The primary
+  // surface pays for two points per lamp because one area sample turns the edge of a softbox into
+  // visible speckle across every chant line.
+  const lightSamples = depth === 0 ? 2 : 1;
+  const lightWeight = 1 / lightSamples;
+  for (const li of lights) {
+    if (!(li.area > 0)) continue;
+    for (let ls = 0; ls < lightSamples; ls++) {
+      const sx = rng.next() * 2 - 1;
+      const sy = rng.next() * 2 - 1;
+      const px = li.c[0] + li.u[0] * sx + li.v[0] * sy;
+      const py = li.c[1] + li.u[1] * sx + li.v[1] * sy;
+      const pz = li.c[2] + li.u[2] * sx + li.v[2] * sy;
+      const dx = px - hx;
+      const dy = py - hy;
+      const dz = pz - hz;
+      const d2 = dx * dx + dy * dy + dz * dz;
+      const d = Math.sqrt(d2) || 1;
+      const lx = dx / d;
+      const ly = dy / d;
+      const lz = dz / d;
+      const NdL = Nx * lx + Ny * ly + Nz * lz;
+      const LdN = -(li.n[0] * lx + li.n[1] * ly + li.n[2] * lz);
+      if (NdL <= 0 || LdN <= 0) continue;
+      /* Solid angle of the card as seen from the surface. The +area/2 keeps a sample that lands on
+       * the lamp itself from exploding, which is the price of one shadow ray per light. */
+      const solid = (li.area * LdN) / (d2 + li.area * 0.5);
+      // A strip light under a shelf contributes nothing to the wall across the room, and the shadow
+      // ray it would cost is the most expensive line in the kernel.
+      if (NdL * solid < 0.004) continue;
+      const sro = roPool[SHADOW];
+      const srd = rdPool[SHADOW];
+      sro[0] = hx + Gx * 0.14;
+      sro[1] = hy + Gy * 0.14;
+      sro[2] = hz + Gz * 0.14;
+      srd[0] = lx;
+      srd[1] = ly;
+      srd[2] = lz;
+      if (occluded(scene.bvh, sro, srd, d - 0.25)) continue;
+      /* Area-light roughness capture. A 60 × 80 softbox is ~0.04 sr wide from the door front, but a
+       * GGX lobe polished to rough 0.16 reflects it as a razor: two light samples per pixel either
+       * land dead on the highlight or miss it entirely, which is how a handle loses its sheen and a
+       * chant line gains a glitter. Widening alpha by that solid angle draws the lobe at the size the
+       * emitter actually subtends — the same blur the lamp would produce if it were traced as an
+       * environment. The bounce keeps the true alpha, because there the ray already is the lobe. */
+      const aN = Math.min(1, a + solid * 0.8);
+      const acN = Math.min(1, ac + solid * 0.8);
+      bsdfEval(mat, ar, ag, ab, Nx, Ny, Nz, Vx, Vy, Vz, lx, ly, lz, metal, pDiff, pSpec, pCoat, aN, acN, f0);
+      if (BPDF <= 0) continue;
+      const pdfLight = d2 / (li.area * LdN);
+      const mis = pdfLight / (pdfLight + BPDF);
+      const w = solid * lightWeight * NdL * mis;
+      or += li.lr * BR0 * w;
+      og += li.lg * BR1 * w;
+      ob += li.lb * BR2 * w;
     }
   }
 
-  const envc = rgbPool[ENVC];
-  envColor(scene.env, Nx, Ny, Nz, envc);
-  const kenv = metal ? 0.35 : 0.55 * NdV;
-  or += ar * envc[0] * kenv;
-  og += ag * envc[1] * kenv;
-  ob += ab * envc[2] * kenv;
-  /* Cloth is fuzzy: the fibres standing at the surface throw the room back at grazing angles, which is
-   * the pale rim a real shirt has where it turns away from the lamp. A tighter highlight cannot fake
-   * it, because that would follow the light and this follows the view. */
-  if (mat.sheen) {
-    const rim = Math.pow(1 - NdV, 3) * mat.sheen * 0.55;
-    or += ar * (envc[0] + 0.22) * rim;
-    og += ag * (envc[1] + 0.22) * rim;
-    ob += ab * (envc[2] + 0.22) * rim;
-  }
+  /* The analytic room is the diffuse ambient term. Binary environment samples make the wall read as
+   * salt-and-pepper before the denoiser can decide whether it is grain or detail; the lamps, their
+   * shadow rays and the bounce already carry the real occlusion, so the ambient stays smooth. */
+  const amb = rgbPool[ENVC];
+  envColor(scene.env, Nx, Ny, Nz, amb);
+  const sheen = (mat.sheen || 0) * Math.pow(1 - NdV, 3) * 0.55;
+  const kenv = metal ? 0.18 : (0.55 * NdV + sheen) * (1 - coat * 0.35);
+  or += ar * amb[0] * kenv;
+  og += ag * amb[1] * kenv;
+  ob += ab * amb[2] * kenv;
 
   if (depth >= scene.bounces) {
     out[0] = or;
@@ -885,72 +1183,102 @@ export function shade(scene, ro, rd, rng, depth, out) {
     out[2] = ob;
     return out;
   }
-  const glossy = (spec > 0.3 && rough < 0.32) || mat.coat > 0.3;
   const nro = roPool[depth + 1];
   const nrd = rdPool[depth + 1];
   nro[0] = hx + Gx * 0.12;
   nro[1] = hy + Gy * 0.12;
   nro[2] = hz + Gz * 0.12;
-  if (glossy && rng() < 0.6) {
-    const d = 2 * (rd[0] * Nx + rd[1] * Ny + rd[2] * Nz);
-    nrd[0] = rd[0] - 2 * Nx * d;
-    nrd[1] = rd[1] - 2 * Ny * d;
-    nrd[2] = rd[2] - 2 * Nz * d;
-    const sub = rgbPool[depth + 1];
-    shade(scene, nro, nrd, rng, depth + 1, sub);
-    const f = (0.05 + spec * 0.55 + (mat.coat || 0) * 0.14) * NdV;
-    out[0] = or + sub[0] * f;
-    out[1] = og + sub[1] * f;
-    out[2] = ob + sub[2] * f;
+  const uLobe = rng.next();
+  let diffuseLobe = false;
+  if (uLobe < pCoat) {
+    if (!sampleVNDF(roughC, Nx, Ny, Nz, Vx, Vy, Vz, rng.next(), rng.next(), nrd)) {
+      out[0] = or;
+      out[1] = og;
+      out[2] = ob;
+      return out;
+    }
+  } else if (uLobe < pCoat + pSpec) {
+    if (!sampleVNDF(rough, Nx, Ny, Nz, Vx, Vy, Vz, rng.next(), rng.next(), nrd)) {
+      out[0] = or;
+      out[1] = og;
+      out[2] = ob;
+      return out;
+    }
+  } else {
+    diffuseLobe = true;
+    sampleCosine(Nx, Ny, Nz, rng.next(), rng.next(), nrd);
+  }
+  const bounceNdL = Nx * nrd[0] + Ny * nrd[1] + Nz * nrd[2];
+  if (bounceNdL <= 0) {
+    out[0] = or;
+    out[1] = og;
+    out[2] = ob;
     return out;
   }
-  cosineHemi(Nx, Ny, Nz, rng, nrd);
+  bsdfEval(mat, ar, ag, ab, Nx, Ny, Nz, Vx, Vy, Vz, nrd[0], nrd[1], nrd[2], metal, pDiff, pSpec, pCoat, a, ac, f0);
+  if (BPDF <= 1e-8) {
+    out[0] = or;
+    out[1] = og;
+    out[2] = ob;
+    return out;
+  }
+  const pathPdf = BPDF;
+  const tr = (BR0 * bounceNdL) / BPDF;
+  const tg = (BR1 * bounceNdL) / BPDF;
+  const tb = (BR2 * bounceNdL) / BPDF;
+  const childHit = intersect(scene.bvh, nro, nrd, hitPool[depth + 1], 1e6);
+  const lres = lightPool[depth];
+  lightHit(lights, nro, nrd, childHit >= 0 ? hitPool[depth + 1].t : 1e6, lres);
   const sub = rgbPool[depth + 1];
-  shade(scene, nro, nrd, rng, depth + 1, sub);
-  const k = metal ? Math.min(1, ar + ag + ob) * 0.8 : 0.82;
-  out[0] = or + sub[0] * ar * k;
-  out[1] = og + sub[1] * ag * k;
-  out[2] = ob + sub[2] * ab * k;
+  /* Only a glossy ray is allowed to look at a lamp. The next-event term above already pays for the
+   * light arriving at this surface, so a diffuse ray that happens to land on the softbox measures a
+   * second bounce nobody sees — and it buys it with a spike ~5× the average, which is the salt-and-
+   * pepper the matte fronts were covered in. A specular ray keeps it: that is the lamp's reflection
+   * in a chant edge, and its pdf is high enough that the weight stays near one. */
+  if (lres.i >= 0) {
+    if (!diffuseLobe) {
+      const li = lights[lres.i];
+      const cosL = -(nrd[0] * li.n[0] + nrd[1] * li.n[1] + nrd[2] * li.n[2]);
+      if (cosL > 0) {
+        const pdfLight = (lres.t * lres.t) / (li.area * cosL);
+        const mis = pathPdf / (pathPdf + pdfLight);
+        or += li.lr * tr * mis;
+        og += li.lg * tg * mis;
+        ob += li.lb * tb * mis;
+      }
+    }
+  } else if (childHit < 0) {
+    if (!diffuseLobe) {
+      envColor(scene.env, nrd[0], nrd[1], nrd[2], sub);
+      const pdfEnv = Math.max(1e-7, bounceNdL / PI);
+      const mis = pathPdf / (pathPdf + pdfEnv);
+      or += sub[0] * tr * mis;
+      og += sub[1] * tg * mis;
+      ob += sub[2] * tb * mis;
+    }
+  } else {
+    shade(scene, nro, nrd, rng, depth + 1, sub, childHit);
+    or += sub[0] * tr;
+    og += sub[1] * tg;
+    ob += sub[2] * tb;
+  }
+  out[0] = or;
+  out[1] = og;
+  out[2] = ob;
   return out;
 }
 
 
-/* Cosine-weighted hemisphere: the pdf cancels the Lambert cosθ, so one sample = one unit of
- * radiance and a diffuse wall converges in a handful of samples instead of hundreds. */
-function cosineHemi(Nx, Ny, Nz, rng, out) {
-  const a = rng() * Math.PI * 2;
-  const r1 = rng();
-  const s = Math.sqrt(Math.max(0, 1 - r1));
-  const ca = Math.cos(a) * s;
-  const sa = Math.sin(a) * s;
-  const hz0 = Math.abs(Nz) > 0.9 ? 0 : 1;
-  const d0 = Nx * (hz0 ? 0 : 1) + Nz * hz0;
-  let tx = (hz0 ? 0 : 1) - Nx * d0;
-  let ty = -Ny * d0;
-  let tz = hz0 - Nz * d0;
-  const tl = Math.hypot(tx, ty, tz) || 1;
-  tx /= tl;
-  ty /= tl;
-  tz /= tl;
-  const bx = Ny * tz - Nz * ty;
-  const by = Nz * tx - Nx * tz;
-  const bz = Nx * ty - Ny * tx;
-  out[0] = tx * ca + Nx * Math.sqrt(r1) + bx * sa;
-  out[1] = ty * ca + Ny * Math.sqrt(r1) + by * sa;
-  out[2] = tz * ca + Nz * Math.sqrt(r1) + bz * sa;
-  return norm3(out);
-}
-
-/* One pixel of one sample, as linear radiance. The sub-pixel offset walks an R2 low-discrepancy
- * sequence across the sample index and keeps only a small random dither, so 64 samples spread over
- * the whole pixel square instead of clustering — that is what stops a 60 cm chant line crawling.
+/* One pixel of one sample, as linear radiance. `rng` can be a plain generator or a QMC stream that
+ * the caller has already reset to (pixel, sample count); the sub-pixel offset walks that stream
+ * instead of clustering random points, which is what stops a 60 cm chant line crawling.
  *
  * With `cam.aperture` the eye becomes a thin lens: the ray leaves a point on a disc instead of a
  * point, aimed at the focal plane. Everything in front of and behind the rail then softens by the
  * same law, which is how a shop photograph says "this is a room, not a model". */
-export function samplePixel(scene, cam, ix, iy, w, h, sample, rng, out3) {
-  const px = (ix + (sample * 0.7548776662 + rng() * 0.3) % 1) / w;
-  const py = (iy + (sample * 0.5698402910 + rng() * 0.3) % 1) / h;
+export function samplePixel(scene, cam, ix, iy, w, h, sample, rng, out3, gout) {
+  const px = (ix + (sample * 0.7548776662 + rng.next() * 0.3) % 1) / w;
+  const py = (iy + (sample * 0.5698402910 + rng.next() * 0.3) % 1) / h;
   const nx = (px * 2 - 1) * cam.aspect;
   const ny = 1 - py * 2;
   const rd = rdPool[0];
@@ -963,8 +1291,8 @@ export function samplePixel(scene, cam, ix, iy, w, h, sample, rng, out3) {
   let oz = cam.pos[2];
   if (cam.aperture && cam.focusDist) {
     const a = cam.aperture;
-    const u = (rng() + rng() - 1) * a; // triangular disc, no sqrt
-    const vv = (rng() + rng() - 1) * a;
+    const u = (rng.next() + rng.next() - 1) * a; // triangular disc, no sqrt
+    const vv = (rng.next() + rng.next() - 1) * a;
     ox += cam.right[0] * u + cam.up[0] * vv;
     oy += cam.right[1] * u + cam.up[1] * vv;
     oz += cam.right[2] * u + cam.up[2] * vv;
@@ -978,24 +1306,88 @@ export function samplePixel(scene, cam, ix, iy, w, h, sample, rng, out3) {
   origin[0] = ox;
   origin[1] = oy;
   origin[2] = oz;
-  const c = shade(scene, origin, rd, rng, 0, rgbPool[0]);
+  const c = shade(scene, origin, rd, rng, 0, rgbPool[0], undefined, gout);
   out3[0] = c[0];
   out3[1] = c[1];
   out3[2] = c[2];
   return out3;
 }
 
-/* One full sweep of a row band for one sample, added into the linear accumulator. The band is the
- * unit the UI schedules, so a shop laptop paints as it goes instead of freezing on a big render. */
-export function sampleBand(scene, cam, w, h, y0, y1, sample, rng, accum) {
+/* One sweep of a row band added into the linear accumulator. Without `opts`, every pixel receives the
+ * named sweep's sample. With per-pixel `counts`, a converged flat area can stop early while a noisy
+ * chant edge keeps its budget, and the paint divides each pixel by the samples it actually took. */
+export function sampleBand(scene, cam, w, h, y0, y1, sample, rng, accum, opts) {
   const c = rgbPool[0];
+  const counts = opts && opts.counts;
+  const done = opts && opts.done;
+  const max = opts && opts.maxSamples;
+  const means = opts && opts.means;
+  const varSum = opts && opts.varSum;
+  const threshold = opts && opts.threshold ? opts.threshold : 0;
+  const minSamples = opts && opts.minSamples != null ? opts.minSamples : 6;
+  const qmc = opts && opts.qmc;
+  const seed = opts && opts.seed ? opts.seed : 0;
+  const fixedMax = typeof max === 'number' ? max : 0;
+  const gnorm = opts && opts.normal;
+  const gdepth = opts && opts.depth;
+  const galb = opts && opts.albedo;
+  const gbuf = gnorm || gdepth || galb ? GBUF : null;
   for (let iy = y0; iy < y1; iy++) {
     for (let ix = 0; ix < w; ix++) {
-      samplePixel(scene, cam, ix, iy, w, h, sample, rng, c);
-      const o = (iy * w + ix) * 3;
+      const p = iy * w + ix;
+      const n = counts ? counts[p] : sample;
+      const limit = counts ? (fixedMax || max[p]) : sample + 1;
+      if ((counts && n >= limit) || (done && done[p])) continue;
+      const stream = qmc || rng;
+      if (qmc) qmc.reset(ix, iy, n, seed);
+      const o = p * 3;
+      if (gbuf) {
+        gbuf[0] = 0;
+        gbuf[1] = 0;
+        gbuf[2] = 0;
+        gbuf[3] = 0;
+        gbuf[4] = 0;
+        gbuf[5] = 0;
+        gbuf[6] = 0;
+      }
+      samplePixel(scene, cam, ix, iy, w, h, n, stream, c, gbuf);
       accum[o] += c[0];
       accum[o + 1] += c[1];
       accum[o + 2] += c[2];
+      /* The denoiser needs to know which pixels look at the same face. Luminance alone cannot tell a
+       * chant line from a grain of noise, so the shading normal, the camera distance and the surface
+       * albedo ride along as running sums and are averaged once the frame is done. */
+      if (gbuf) {
+        if (gnorm) {
+          gnorm[o] += gbuf[0];
+          gnorm[o + 1] += gbuf[1];
+          gnorm[o + 2] += gbuf[2];
+        }
+        if (galb) {
+          galb[o] += gbuf[4];
+          galb[o + 1] += gbuf[5];
+          galb[o + 2] += gbuf[6];
+        }
+        if (gdepth) gdepth[p] += gbuf[3];
+      }
+      if (counts) counts[p] = n + 1;
+      if (means && varSum) {
+        const y = (c[0] + c[1] + c[2]) * 0.3333333333;
+        const m = means[p];
+        const nextN = n + 1;
+        if (n === 0) {
+          means[p] = y;
+          varSum[p] = 0;
+        } else {
+          const delta = y - m;
+          const updated = m + delta / nextN;
+          means[p] = updated;
+          varSum[p] += delta * (y - updated);
+        }
+        if (done && threshold && nextN >= minSamples && varSum[p] / Math.max(1, nextN - 1) < threshold) {
+          done[p] = 1;
+        }
+      }
     }
   }
   return accum;
@@ -1007,8 +1399,8 @@ export function sampleBand(scene, cam, w, h, y0, y1, sample, rng, accum) {
  * `invN` divides inside the loop instead of the caller copying the whole frame into a scratch buffer
  * first: at 3840 × 2160 that copy is 100 MB of allocation and 100 MB of traffic per repaint.
  * `vignette` is the lens falloff, applied while the value is still linear, which is where a real
- * corner darkening happens. */
-export function paintAccum(accum, w, h, data, exposure, invN = 1, vignette = 0) {
+ * corner darkening happens. `counts` overrides the single divisor with the samples each pixel took. */
+export function paintAccum(accum, w, h, data, exposure, invN = 1, vignette = 0, counts = null) {
   let o = 0;
   let k = 0;
   for (let iy = 0; iy < h; iy++) {
@@ -1016,9 +1408,10 @@ export function paintAccum(accum, w, h, data, exposure, invN = 1, vignette = 0) 
     for (let ix = 0; ix < w; ix++, o += 4, k += 3) {
       const cx = (ix + 0.5) / w - 0.5;
       const vg = vignette ? 1 - vignette * (cx * cx + cy * cy) * 3.2 : 1;
-      data[o] = enc(tonemap(accum[k] * invN * vg, exposure));
-      data[o + 1] = enc(tonemap(accum[k + 1] * invN * vg, exposure));
-      data[o + 2] = enc(tonemap(accum[k + 2] * invN * vg, exposure));
+      const factor = counts ? invN / (counts[k / 3] || 1) : invN;
+      data[o] = enc(tonemap(accum[k] * factor * vg, exposure));
+      data[o + 1] = enc(tonemap(accum[k + 1] * factor * vg, exposure));
+      data[o + 2] = enc(tonemap(accum[k + 2] * factor * vg, exposure));
       data[o + 3] = 255;
     }
   }
@@ -1081,7 +1474,17 @@ export function clampFireflies(buf, w, h, tol = 0.12) {
 /* Edge-aware àrous blur: a few widening steps, guided by luminance so a chant line or the shadow
  * edge of a door survives while flat panels and cloth lose their grain noise. `scratch` lets the
  * caller hand over a buffer it no longer needs (the driver gives up its accumulator when the frame
- * finishes) instead of asking a shop laptop for another hundred megabytes. */
+ * finishes) instead of asking a shop laptop for another hundred megabytes.
+ *
+ * Luminance alone cannot decide whether a bright pixel is a 2 mm chant or a GGX glint, because both
+ * change the value by the same amount. `normal` (unit vectors, 3 floats per pixel) and `depth` say
+ * which pixels look at the same face: a glint on a matte door shares its normal and its distance
+ * with its neighbours and gets averaged, while the door gap fails both tests and stays sharp.
+ *
+ * `noise` is the standard error of each pixel's own sample mean, which the adaptive books already
+ * measured. It opens the luma window only in proportion to the pixel's own brightness, and only while
+ * the three guides agree: a panel still flickering between samples gets averaged, a well-sampled dark
+ * chant line keeps its neighbours out of it. */
 export function denoise(buf, w, h, opts = {}) {
   const iters = opts.iters == null ? 3 : opts.iters;
   const strength = opts.strength == null ? 1 : opts.strength;
@@ -1089,7 +1492,21 @@ export function denoise(buf, w, h, opts = {}) {
   const need = n * 3;
   const other = opts.scratch && opts.scratch.length >= need ? opts.scratch : new Float32Array(need);
   const guide = opts.guide && opts.guide.length >= n ? opts.guide : new Float32Array(n);
+  const gnorm = opts.normal && opts.normal.length >= need ? opts.normal : null;
+  const gdepth = opts.depth && opts.depth.length >= n ? opts.depth : null;
+  const galb = opts.albedo && opts.albedo.length >= need ? opts.albedo : null;
+  const gnoise = opts.noise && opts.noise.length >= n ? opts.noise : null;
   const sigmaL = (opts.edge == null ? 0.055 : opts.edge) * strength;
+  // 1 − dot(Ni, Nj): a board facet turns by more than a grain of noise, so it is penalised harder.
+  const kn = (opts.normalWeight == null ? 40 : opts.normalWeight) / Math.max(0.25, strength);
+  const kd = (opts.depthWeight == null ? 0.02 : opts.depthWeight) * Math.max(0.5, strength);
+  const kw = opts.albedoWeight == null ? 26 : opts.albedoWeight;
+  /* Variance buys window width, but as a FRACTION of the pixel's own light. An absolute standard error
+   * is the wrong unit: a bright door and a dark handle a few centimetres in front of it carry the same
+   * σ, so widening by σ let the door swallow the handle and the metal disappeared into the board. */
+  const gain = opts.noiseGain == null ? 8 : opts.noiseGain;
+  const cap = opts.noiseCap == null ? 3 : opts.noiseCap;
+  const guided = !!(gnorm || gdepth || gnoise || galb);
   if (opts.clamp !== false) clampFireflies(buf, w, h, opts.clamp == null ? 0.12 : opts.clamp);
   let src = buf;
   let dst = other;
@@ -1107,7 +1524,18 @@ export function denoise(buf, w, h, opts = {}) {
         const x0 = Math.max(0, ix - rad);
         const x1 = Math.min(w - 1, ix + rad);
         const c = (iy * w + ix) * 3;
-        const gl = guide[iy * w + ix];
+        const gi = iy * w + ix;
+        const gl = guide[gi];
+        const cnr = gnorm ? c : 0;
+        const car = galb ? c : 0;
+        const ni0 = gnorm ? gnorm[cnr] : 0;
+        const ni1 = gnorm ? gnorm[cnr + 1] : 0;
+        const ni2 = gnorm ? gnorm[cnr + 2] : 0;
+        const ai0 = galb ? galb[car] : 0;
+        const ai1 = galb ? galb[car + 1] : 0;
+        const ai2 = galb ? galb[car + 2] : 0;
+        const di = gdepth ? gdepth[gi] : 0;
+        const relI = gnoise ? Math.min(1, gnoise[gi] / (gl + 0.08)) : 0;
         let sr = 0;
         let sg = 0;
         let sb = 0;
@@ -1117,19 +1545,41 @@ export function denoise(buf, w, h, opts = {}) {
           const row = yy * w;
           for (let xx = x0; xx <= x1; xx++) {
             const dx = (xx - ix) * (xx - ix);
-            const k = (row + xx) * 3;
-            const dl = guide[row + xx] - gl;
-            const wgt = Math.exp(-(dl * dl) / (sigmaL * sigmaL + 1e-9)) * Math.exp(-(dx + dy) * spatial);
+            const gj = row + xx;
+            const k = gj * 3;
+            const dl = guide[gj] - gl;
+            let shape = 1;
+            if (gnorm) {
+              const dn = 1 - (ni0 * gnorm[k] + ni1 * gnorm[k + 1] + ni2 * gnorm[k + 2]);
+              shape /= 1 + dn * kn;
+            }
+            if (gdepth) {
+              const dj = gdepth[gj];
+              const rel = Math.abs(di - dj) / (0.5 * (di + dj) + 1);
+              shape /= 1 + (rel / kd) * (rel / kd);
+            }
+            if (galb) {
+              const dr = ai0 - galb[k];
+              const dg = ai1 - galb[k + 1];
+              const db = ai2 - galb[k + 2];
+              shape /= 1 + (dr * dr + dg * dg + db * db) * kw;
+            }
+            /* Variance opens the luma window, but only as far as the guides allow and only by a
+             * fraction of each pixel's own light. Capped, because past about four times sigmaL the
+             * window stops being a filter and becomes a smudge: the grain metric keeps improving
+             * while the metal handles dissolve into the door board behind them. */
+            const open = guided ? Math.min(cap, gain * shape * (relI + (gnoise ? Math.min(1, gnoise[gj] / (guide[gj] + 0.08)) : 0))) : 0;
+            const sl = sigmaL * (1 + open);
+            const wgt = Math.exp(-(dl * dl) / (sl * sl + 1e-9)) * Math.exp(-(dx + dy) * spatial) * shape;
             sr += src[k] * wgt;
             sg += src[k + 1] * wgt;
             sb += src[k + 2] * wgt;
             sw += wgt;
           }
         }
-        const q = (iy * w + ix) * 3;
-        dst[q] = sr / sw;
-        dst[q + 1] = sg / sw;
-        dst[q + 2] = sb / sw;
+        dst[c] = sr / sw;
+        dst[c + 1] = sg / sw;
+        dst[c + 2] = sb / sw;
       }
     }
     const t = src;

@@ -6,7 +6,7 @@
  * No worker, no WASM, no library: the project ships one HTML file to the atelier and it has to
  * render with the network off.
  */
-import { prepare, sampleBand, paintAccum, denoise, bloom, mulberry32 } from './trace.js';
+import { prepare, sampleBand, paintAccum, denoise, bloom, mulberry32, createQmc } from './trace.js';
 import { sceneOf, cameraFor, frameCam } from './scene.js';
 
 /* Sized for the machine the atelier actually owns: the kernel costs about 7 µs per pixel-sample,
@@ -48,6 +48,16 @@ export function createRender3d(opts = {}) {
     onProgress: opts.onProgress || null,
     onDone: opts.onDone || null,
     post: {},
+    qmc: null,
+    counts: null,
+    done: null,
+    maxSamples: null,
+    means: null,
+    varSum: null,
+    adaptive: null,
+    gnormal: null,
+    gdepth: null,
+    galbedo: null,
   };
 
   self.build = (project, view, camOpts, sizeKey) => {
@@ -56,7 +66,7 @@ export function createRender3d(opts = {}) {
     const scene = sceneOf(project, { ...view, contents: view.contents !== false, az: camOpts.az });
     prepare(scene, {
       bounces: sizeKey === 'draft' ? 2 : 3,
-      exposure: camOpts.exposure == null ? 1.05 : camOpts.exposure,
+      exposure: camOpts.exposure == null ? 1.18 : camOpts.exposure,
       bump: camOpts.bump == null ? 1 : camOpts.bump,
     });
     const cam = cameraFor(scene, { ...camOpts, ...frameCam(scene, view.frame), aspect: size.w / size.h });
@@ -80,6 +90,24 @@ export function createRender3d(opts = {}) {
       vignette: camOpts.vignette == null ? (size.post ? 0.16 : 0) : camOpts.vignette,
     };
     self.accum = new Float32Array(size.w * size.h * 3);
+    self.qmc = createQmc();
+    /* Adaptive sampling is a post-tier luxury. A 4K frame needs the whole pixel budget for the image
+     * itself; spending another 25 MB on variance books there would only make the tab swap. The final
+     * 960×640 picture is the one the shop actually prints, and there the wall can stop early while a
+     * chant edge or a rattan shadow keeps sampling until its own luma variance settles. */
+    const pixels = size.w * size.h;
+    const adaptive = size.post && pixels <= 1_000_000;
+    self.counts = adaptive ? new Uint16Array(pixels) : null;
+    self.done = adaptive ? new Uint8Array(pixels) : null;
+    self.maxSamples = adaptive ? new Uint16Array(pixels).fill(size.spp) : null;
+    self.means = adaptive ? new Float32Array(pixels) : null;
+    self.varSum = adaptive ? new Float32Array(pixels) : null;
+    self.adaptive = adaptive ? { minSamples: 12, threshold: 0.00012 } : null;
+    /* The denoiser's G-buffer rides with the variance books: 17 MB at 960×640, 232 MB at 4K. The
+     * ultra tier has never had a guide because it has never had a budget left over for one. */
+    self.gnormal = adaptive ? new Float32Array(pixels * 3) : null;
+    self.gdepth = adaptive ? new Float32Array(pixels) : null;
+    self.galbedo = adaptive ? new Float32Array(pixels * 3) : null;
     self.y = 0;
     self.lastPaint = 0;
     self.rng = mulberry32(self.seed);
@@ -125,7 +153,20 @@ export function createRender3d(opts = {}) {
       const y0 = self.y;
       const y1 = Math.min(h, y0 + step);
       self.y = y1;
-      sampleBand(self.scene, self.cam, w, h, y0, y1, self.sample, self.rng, self.accum);
+      sampleBand(self.scene, self.cam, w, h, y0, y1, self.sample, self.rng, self.accum, {
+        qmc: self.qmc,
+        seed: self.seed,
+        counts: self.counts,
+        done: self.done,
+        maxSamples: self.maxSamples,
+        means: self.means,
+        varSum: self.varSum,
+        minSamples: self.adaptive ? self.adaptive.minSamples : 6,
+        threshold: self.adaptive ? self.adaptive.threshold : 0,
+        normal: self.gnormal,
+        depth: self.gdepth,
+        albedo: self.galbedo,
+      });
       if (self.onProgress && self.sample * h + y1 > (self.lastPaint || 0) + band) {
         self.lastPaint = self.sample * h + y1;
         self.onProgress(Math.min(1, (self.sample + y1 / h) / self.spp), self.sample);
@@ -144,10 +185,58 @@ export function createRender3d(opts = {}) {
     self.running = false;
     clearTimeout(self.timer);
     const a = self.accum;
-    const n = Math.max(1, self.sample);
-    if (a && n > 1) for (let i = 0, m = a.length; i < m; i++) a[i] /= n;
+    const gn = self.gnormal;
+    const ga = self.galbedo;
+    const gd = self.gdepth;
+    const vs = self.varSum;
+    /* Same divisor as the colour, then back to a unit vector: the sums are of nearly parallel normals,
+     * so the average only needs re-normalising to be a usable guide. */
+    const avgG = (p, n) => {
+      if (gn) {
+        const o = p * 3;
+        const x = gn[o] / n;
+        const y = gn[o + 1] / n;
+        const z = gn[o + 2] / n;
+        const l = Math.hypot(x, y, z);
+        if (l > 1e-6) {
+          gn[o] = x / l;
+          gn[o + 1] = y / l;
+          gn[o + 2] = z / l;
+        }
+      }
+      if (ga) {
+        const o = p * 3;
+        ga[o] /= n;
+        ga[o + 1] /= n;
+        ga[o + 2] /= n;
+      }
+      if (gd) gd[p] /= n;
+    };
+    if (a && self.counts) {
+      for (let p = 0, m = a.length / 3; p < m; p++) {
+        const n = Math.max(1, self.counts[p]);
+        const o = p * 3;
+        a[o] /= n;
+        a[o + 1] /= n;
+        a[o + 2] /= n;
+        if (gn || gd || ga) avgG(p, n);
+        /* Reuse the variance book as the denoiser's noise map: the uncertainty of a MEAN of n samples
+         * is varSum / (n(n−1)), and the filter needs that, not the spread of a single sample. */
+        if (vs) vs[p] = Math.sqrt(Math.max(0, vs[p]) / (n * Math.max(1, n - 1)));
+        self.counts[p] = 1;
+      }
+    } else if (a) {
+      const n = Math.max(1, self.sample);
+      if (n > 1) {
+        for (let i = 0, m = a.length; i < m; i++) a[i] /= n;
+        if (gn || gd || ga) for (let p = 0, m = a.length / 3; p < m; p++) avgG(p, n);
+      }
+    }
+    self.counts = null;
     if (a && self.post.bloom) bloom(a, self.w, self.h, { strength: self.post.glow || 0.5 });
-    if (a && self.post.denoise) denoise(a, self.w, self.h, { iters: self.w * self.h > 2000000 ? 3 : 2, strength: 1 });
+    if (a && self.post.denoise) {
+      denoise(a, self.w, self.h, { iters: 3, strength: 1, normal: gn, depth: gd, albedo: ga, noise: vs });
+    }
     self.paint();
     if (self.onProgress) self.onProgress(1, self.spp);
     if (self.onDone) self.onDone(self);
@@ -207,8 +296,8 @@ export function createRender3d(opts = {}) {
     if (!self.ctx || !self.data || !self.accum) return self;
     // dividing while painting beats copying a 100 MB accumulator into a scratch frame first: at 4K
     // that copy is a second full image in RAM and traffic, for a divide the paint loop does anyway.
-    const n = self.finished ? 1 : Math.max(1, self.sample || 1);
-    paintAccum(self.accum, self.w, self.h, self.data.data, self.scene ? self.scene.exposure : 1, 1 / n, self.post.vignette || 0);
+    const n = self.finished ? 1 : self.counts ? 1 : Math.max(1, self.sample || 1);
+    paintAccum(self.accum, self.w, self.h, self.data.data, self.scene ? self.scene.exposure : 1, 1 / n, self.post.vignette || 0, self.counts);
     self.ctx.putImageData(self.data, 0, 0);
     return self;
   };
@@ -239,6 +328,15 @@ export function createRender3d(opts = {}) {
     self.data = null;
     self.ctx = null;
     self.canvas = null;
+    self.counts = null;
+    self.done = null;
+    self.maxSamples = null;
+    self.means = null;
+    self.varSum = null;
+    self.gnormal = null;
+    self.gdepth = null;
+    self.galbedo = null;
+    self.qmc = null;
     return self;
   };
 

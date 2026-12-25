@@ -10,7 +10,7 @@ Concepteur paramétrique d'armoires : modèle 3D, planche technique, débit, opt
 ```bash
 npm install
 npm run dev      # http://127.0.0.1:5178/
-npm test         # 188 tests du moteur
+npm test         # 225 tests du moteur
 npm run e2e      # 14 contrôles dans un vrai Chrome sur dist/ (voir CI, job `e2e`)
 npm run build    # dist/ (site) + dist-offline/index.html (fichier unique)
 npm run preview
@@ -40,7 +40,7 @@ une release doit chasser un vieux snapshot, pas à chaque push.
 
 ### CI · ce que vérifie GitHub
 
-Le workflow `ci` a trois jobs : **`test`** (les 218 tests du moteur sous `node --test`),
+Le workflow `ci` a trois jobs : **`test`** (les 225 tests du moteur sous `node --test`),
 **`e2e`** (le smoke `.e2e/smoke.mjs` : `dist/` est servi par `.e2e/serve.mjs`, un vrai Chrome
 headless ouvre la page, change une cote, enregistre un devis, imprime les quatre documents,
 exporte le PNG et le CSV, puis passe en 430 × 932) et **`pages`** (déploiement). Le job `e2e`
@@ -145,6 +145,33 @@ vantail à 45° dans l'image, avec son épaisseur réelle (`board(mat).t`).
   **3 s de tracé** à 3840 px : l'onglet ne répondait plus entre deux tranches et le magasin croyait à
   un plantage. `tick(budgetMs)` découpe maintenant `budget × ~190 px` par passe — une ligne à 4K — et
   la page garde la main. Un test le fige (« a 4K tick stays inside its budget »).
+- **Le matériau est un BSDF, pas trois courbes ajustées à l'œil.** `trace.js` évalue un mélange
+  diffuse + GGX + vernis avec **Fresnel-Schlick et le terme d'ombrage de Smith**, et le même lobe
+  sert à la fois à l'évaluation et à la densité de probabilité : les poids (`pDiff/pSpec/pCoat`) sont
+  partagés entre `bsdfEval` et l'échantillonnage, sinon le estimateur est biaisé et laque et métal
+  brillent faux. Les lobes spéculaires partent du **VNDF** (`sampleVndf`), l'aire lumineuse est payée
+  par **NEE + MIS** entre l'échantillon de la lampe et celui du lobe, et le diffuse par demi-sphère
+  cosinus. Une seule exception assumée : la capture de rugosité d'aire (Turquin) — un softbox 60 × 80
+  fait ~0,04 sr vu de la façade, et un GGX poli à `rough` 0,16 le réfléchit en rasoir que deux
+  échantillons ne trouvent jamais. Le NEE élargit donc α de l'angle solide de l'émetteur, **pour cette
+  évaluation seulement** ; le rebond garde le vrai α.
+- **Calibrage de la lumière.** L'ancien renderer utilisait un lobe de Lambert **non normalisé** avec un
+  gain de 0,32 ; passer au `/π` physique éteignait la pièce (mean 117, plus aucune ombre portée).
+  `prepare()` rend donc `k = π × 0,42` aux couleurs d'émetteur, et `scene.js` autorise `power` en
+  irradiance reçue (`lux × (d² + aire/2) / aire`) : la distance se compense par construction, une lampe
+  qu'on recule n'éteint pas le meuble.
+- **Un rayon diffus ne regarde pas une lampe.** Le NEE a déjà payé la lumière qui arrive sur cette
+  face ; un rebond diffus qui tombe sur le softbox mesure un second trajet que personne ne voit, payé
+  d'un pic ~5 × la moyenne — c'était le sel-et-poivre sur les façades mates (grain de mur 1,574).
+  Seul un rayon **spéculaire** garde le droit de voir un émetteur : c'est le reflet du bandeau sur une
+  arête de chant, et sa densité est assez haute pour que le poids reste proche de 1.
+- **Le budget est par pixel, pas par image.** `qmc.js` donne un stream (0,2)-Cranley-Palmer + scramble
+  + permutation de Owen (une seule table de 256 octets) pour que les passes soient corrélées ;
+  `sampleBand` tient `means`/`varSum`/`counts`/`done` et retire un pixel dès qu'il est stable après
+  12 échantillons. Un plan de mur converge en ~14 passes, une arête de chant garde ses 48. **Ce que ça
+  change :** le grain mesuré de l'image finale tombe de 0,46 à 0,22 à 48 éch./px pour le même temps
+  (~4 min), et le mur passe de 0,217 à 0,126 — sans que les poignées disparaissent, ce que la version
+  non guidée faisait.
 - **La finition photographique** (linear, avant le tonemap) : trois cases sous les tailles —
   **grisées sur مسودة و معاينة** : une taille rapide reste brute, une case peut donc *retirer* une
   passe, jamais l'imposer (laissé « توهّج » coché sur une مسودة, le bright-pass étalait chaque pic de
@@ -153,8 +180,13 @@ vantail à 45° dans l'image, avec son épaisseur réelle (`board(mat).t`).
   linge net et le fond doux — fermée d'office sous 640 px, où le disque de flou fait 2 px et se lit
   comme du bruit), **توهّج** (`bloom` : passe-haut sur la luminance, flou séparable, remise à l'échelle
   — une cellule basse résolution est une **moyenne**, pas une somme, sinon la frange vaut 64 × son
-  énergie), **تنعيم الحبيبات** (`denoise` : bilatéral joint guidé par la luminance, à la àrous, pyramide
-  `1<<i`, qui écrase le grain sans emporter le chant d'une planche), **précédé de `clampFireflies`** :
+  énergie), **تنعيم الحبيبات** (`denoise` : bilatéral joint **guidé par le G-buffer**, à la àrous, pyramide
+  `1<<i` : la normale d'ombrage, la distance à l'œil **et l'albédo** du premier impact, moyenne sur les
+  échantillons de chaque pixel. La luminance seule ne peut pas distinguer un chant de 2 mm d'un pic GGX —
+  les deux changent la valeur de la même manière — et elle ne peut pas davantage séparer une poignée
+  métallique sombre de la planche claire qu'elle couvre : les deux faces pointent vers la caméra et sont à
+  quelques centimètres, donc seul l'albédo les sépare. Sans lui, la fenêtre élargie par la variance
+  absorbait la poignée dans la porte et le métal partait en barre grise), **précédé de `clampFireflies`** :
   un rayon qui regarde la bande LED en entier y dépose vingt fois l'énergie de son voisin, et un
   bilatéral *protège* ce genre de discontinuité — l'épi isolé ressort du 4K en point blanc. Le clamp ne
   touche un pixel que si son anneau est plat, ce qui laisse la trame du rotin intacte. **Ne pas monter
@@ -203,8 +235,14 @@ vantail à 45° dans l'image, avec son épaisseur réelle (`board(mat).t`).
   garde le bord**, le clamp d'épis — un point blanc isolé sur panneau plat disparaît, une feature d'un
   pixel de large (le chant) garde sa valeur au bit près, et le fond plat ne bouge pas —, le halo qui
   reste une frange, la lentille, `bumpNormal` qui ne retourne jamais une face, le vernis réservé au
-  laqué, la tranche 4K qui tient son budget, et les parties nouvelles (poignées, rotin, étiquette,
-  couronne, semelles).
+  laqué, la tranche 4K qui tient son budget, les parties nouvelles (poignées, rotin, étiquette,
+  couronne, semelles), et le moteur physique lui-même : le stream QMC se répète et couvre quand même
+  l'intervalle, les livres adaptatifs stoppent un pixel posé **sans perdre son compte d'échantillons**,
+  `paintAccum` avec compteurs rend l'image exacte de leurs moyennes, l'échantillonneur GGX ne lance
+  jamais un rayon sous la surface, et le G-buffer tient trois cas — un décroché de facette que la
+  luminance seule efface, une **objet sombre sur face claire** que seul l'albédo sauve, et une fenêtre de
+  variance **non bornée** qui lisse mieux le plan et efface la feature en même temps (le cap est là
+  pour que la métrique et l'image soient d'accord).
 - **Hors ligne total** : pas d'ouvrier, pas de WASM, pas de texture externe — donc la copie portable
   `file://` (un seul fichier HTML) image aussi bien que le site.
 
