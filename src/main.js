@@ -1,5 +1,5 @@
 import { defaultProject, clone, hydrate, cleanStock, cleanPayments, PAY_MODES } from './core/model.js';
-import { buildLayout, cutList, doorCount, drawerBox, composition, cutOffsets, nextCut, SLIDE_LENGTHS, EDGE_TYPES, EDGE_LABELS, edgeTypeOf } from './core/geometry.js';
+import { buildLayout, cutList, doorCount, drawerBox, composition, cutOffsets, nextCut, roomOf, SLIDE_LENGTHS, EDGE_TYPES, EDGE_LABELS, edgeTypeOf } from './core/geometry.js';
 import { advisories } from './core/rules.js';
 import { nestFor, nestSummary, harvestOffcuts, stockArea } from './core/nest.js';
 import { quote, invoice, hardwareRows } from './core/price.js';
@@ -334,6 +334,7 @@ function projectsCard() {
  * walls are nobody's business, and a drawn room changes the render and the plan, never the cut list. */
 function roomCard() {
   const r = state.room || {};
+  const traced = Array.isArray(r.corners) && r.corners.length >= 3;
   const FIELDS = [['L', 'طول الجدار', 'Longueur du mur'], ['D', 'عمق الغرفة', 'Profondeur'],
     ['H', 'إرتفاع السقف', 'Hauteur sous plafond'], ['off', 'البعد عن الجدار', 'Déport au mur'],
     ['wall', 'سماكة الجدار', 'Épaisseur cloison']];
@@ -341,9 +342,20 @@ function roomCard() {
     <h3>${bi('الغرفة (سم)', 'La pièce (cm)')}</h3>
     <label class="f"><input type="checkbox" data-bind="room.on" ${r.on ? 'checked' : ''}>${bi('أرسم الغرفة حول الدولاب', 'Dessiner la pièce autour')}</label>
     ${r.on ? `<div class="roomedit" style="margin-top:8px">${V.roomEditor(state)}</div>
-      <p class="mut" style="margin:2px 0 0">${bi('اسحب الدولاب أو الجدار الأيمن أو الحد الأمامي؛ الأسهم تحرّك سنتيمتراً وShift عشرة.', 'Faites glisser l’armoire, le mur droit ou le seuil ; les flèches déplacent de 1 cm, Maj de 10.')}</p>
+      <p class="mut" style="margin:2px 0 0">${traced
+    ? bi('اسحب أي زاوية؛ الأسهم تحرّكها سنتيمتراً وShift عشرة، و«مستطيل» يرجعها أربعة جدران.',
+      'Faites glisser un sommet ; les flèches le déplacent de 1 cm, Maj de 10 ; « Rectangle » revient aux quatre murs.')
+    : bi('اسحب الدولاب أو الجدار الأيمن أو الحد الأمامي؛ الأسهم تحرّك سنتيمتراً وShift عشرة.',
+      'Faites glisser l’armoire, le mur droit ou le seuil ; les flèches déplacent de 1 cm, Maj de 10.')}</p>
+      <div class="row" style="margin-top:6px">
+        ${traced
+    ? `<button class="btn" data-act="room-add">＋ ${bi('زاوية', 'sommet')}</button>
+              ${r.corners.length > 3 ? `<button class="btn" data-act="room-del">− ${bi('زاوية', 'sommet')}</button>` : ''}
+              <button class="btn" data-act="room-rect">${bi('مستطيل', 'Rectangle')}</button>`
+    : `<button class="btn red" data-act="room-shape">${bi('ارسم الجدران', 'Tracer les murs')}</button>`}
+      </div>
       <div class="row" style="margin-top:8px">${FIELDS
-      .map(([k, a, f]) => `<label class="f">${bi(a, f)}<input type="number" step="1" min="1" data-bind="room.${k}" value="${r[k]}"></label>`).join('')}</div>`
+    .map(([k, a, f]) => `<label class="f">${bi(a, f)}<input type="number" step="1" min="1" data-bind="room.${k}" value="${r[k]}"${traced && ['L', 'D', 'off'].includes(k) ? ' disabled' : ''}></label>`).join('')}</div>`
       : `<p class="mut" style="margin:6px 0 0">${bi('عند التشغيل: زاوية في التصور ثلاثي الأبعاد وجدار مرسوم في البلاطة.', 'Activée : un angle dans le rendu et un mur sur le plan.')}</p>`}
   </div>`;
 }
@@ -1449,6 +1461,65 @@ document.getElementById('app').addEventListener('click', async (e) => {
   else if (act === 'rd-png') {
     if (rd3) rd3.download(`dawaleeb-${slug(state.meta.ref || state.meta.name, 'rendu')}.png`);
   }
+  else if (act === 'room-shape') {
+    // The four typed walls become four corners, so the first click changes nothing about the room — it
+    // only hands its outline to the pointer.
+    const room = roomOf(state, buildLayout(state).g);
+    if (room) {
+      snapshot('room-shape');
+      state.room = { ...state.room, corners: [[room.x0, room.zBack], [room.x1, room.zBack], [room.x1, room.zFront], [room.x0, room.zFront]] };
+      persist();
+      render();
+      paintCanvas();
+    }
+  }
+  else if (act === 'room-add') {
+    /* A shop pressing «＋ زاوية» wants an alcove, not a point sitting on the wall it came from, so the
+     * new corner is dropped on the longest leg and pushed out from the middle of the ring. */
+    const room = roomOf(state, buildLayout(state).g);
+    if (room && room.poly) {
+      snapshot('room-add');
+      const pts = room.poly.map((c) => [...c]);
+      const cx = pts.reduce((a, c) => a + c[0], 0) / pts.length;
+      const cz = pts.reduce((a, c) => a + c[1], 0) / pts.length;
+      let li = 0;
+      let ll = -1;
+      pts.forEach((c, i) => {
+        const n = pts[(i + 1) % pts.length];
+        const l = Math.hypot(n[0] - c[0], n[1] - c[1]);
+        if (l > ll) { ll = l; li = i; }
+      });
+      const a = pts[li];
+      const b = pts[(li + 1) % pts.length];
+      const mx = (a[0] + b[0]) / 2;
+      const mz = (a[1] + b[1]) / 2;
+      const dx = mx - cx;
+      const dz = mz - cz;
+      const len = Math.hypot(dx, dz) || 1;
+      pts.splice(li + 1, 0, [Math.round(mx + (dx / len) * 30), Math.round(mz + (dz / len) * 30)]);
+      state.room = { ...state.room, corners: pts };
+      persist();
+      render();
+      paintCanvas();
+    }
+  }
+  else if (act === 'room-del') {
+    const room = roomOf(state, buildLayout(state).g);
+    if (room && room.poly && room.poly.length > 3) {
+      snapshot('room-del');
+      state.room = { ...state.room, corners: room.poly.slice(0, -1) };
+      persist();
+      render();
+      paintCanvas();
+    }
+  }
+  else if (act === 'room-rect') {
+    snapshot('room-rect');
+    state.room = { ...state.room, corners: null };
+    persist();
+    render();
+    paintCanvas();
+  }
   else if (act === 'week-toggle') {
     const cur = weekPicked().map((r) => r.id);
     weekIds = cur.includes(v) ? cur.filter((x) => x !== v) : [...cur, v];
@@ -1696,14 +1767,26 @@ function roomEditPaint() {
   const host = document.querySelector('.roomedit');
   if (!host) return;
   host.innerHTML = V.roomEditor(state);
+  // Once the flat is traced, the ring decides what the room is: the fields show the box that exists,
+  // not the numbers that were typed before the first corner was pulled.
+  const room = roomOf(state, buildLayout(state).g);
   ['L', 'D', 'H', 'off', 'wall'].forEach((k) => {
     const i = document.querySelector(`[data-bind="room.${k}"]`);
-    if (i) i.value = state.room[k];
+    if (i) i.value = room && room.poly ? Math.round(room[k]) : state.room[k];
   });
 }
-function roomNudge(handle, d) {
+const cornerOf = (h) => (/^c\d+$/.test(h) ? Number(h.slice(1)) : -1);
+function roomNudge(handle, d, axis = 0) {
+  const i = cornerOf(handle);
+  if (i >= 0 && !(state.room.corners || [])[i]) return;
   snapshot('room-nudge');
-  state.room[handle] = Math.round(Number(state.room[handle]) + d);
+  if (i >= 0) {
+    const pts = state.room.corners.map((c) => [Number(c[0]) || 0, Number(c[1]) || 0]);
+    pts[i][axis] = Math.round(pts[i][axis] + d);
+    state.room = { ...state.room, corners: pts };
+  } else {
+    state.room[handle] = Math.round(Number(state.room[handle]) + d);
+  }
   persist();
   roomEditPaint();
   paintCanvas();
@@ -1712,7 +1795,12 @@ document.getElementById('app').addEventListener('pointerdown', (e) => {
   const el = e.target.closest && e.target.closest('[data-h]');
   if (!el || !el.closest('.roomedit')) return;
   const p0 = roomPoint(el.ownerSVGElement, e);
-  rdrag = { h: el.dataset.h, x: p0[0], y: p0[1], from: { ...state.room } };
+  rdrag = {
+    h: el.dataset.h,
+    x: p0[0],
+    y: p0[1],
+    from: { ...state.room, corners: (state.room.corners || []).map((c) => [...c]) },
+  };
   snapshot('room-drag');
   e.preventDefault();
 });
@@ -1721,11 +1809,16 @@ window.addEventListener('pointermove', (e) => {
   const svgEl = document.querySelector('.roomedit svg');
   if (!svgEl) return;
   const p = roomPoint(svgEl, e);
-  const r = { ...rdrag.from };
-  if (rdrag.h === 'off') r.off += p[0] - rdrag.x;
-  if (rdrag.h === 'L') r.L += p[0] - rdrag.x;
-  if (rdrag.h === 'D') r.D -= p[1] - rdrag.y;
-  ['off', 'L', 'D'].forEach((k) => { if (r[k] != null) r[k] = Math.round(r[k]); });
+  const r = { ...rdrag.from, corners: (rdrag.from.corners || []).map((c) => [...c]) };
+  const i = cornerOf(rdrag.h);
+  if (i >= 0) {
+    if (r.corners[i]) r.corners[i] = [Math.round(p[0]), Math.round(p[1])];
+  } else {
+    if (rdrag.h === 'off') r.off += p[0] - rdrag.x;
+    if (rdrag.h === 'L') r.L += p[0] - rdrag.x;
+    if (rdrag.h === 'D') r.D -= p[1] - rdrag.y;
+    ['off', 'L', 'D'].forEach((k) => { if (r[k] != null) r[k] = Math.round(r[k]); });
+  }
   state.room = r;
   roomEditPaint();
 });
@@ -1738,17 +1831,22 @@ window.addEventListener('pointerup', () => {
 
 // The same handles, for a keyboard: the figure is ltr, so « right » is the physical right whatever the
 // interface language, and the threshold reads upward because the fond is drawn below the front face.
+// A traced corner moves on both axes, and up means toward the door face for the same reason.
 document.addEventListener('keydown', (e) => {
   const el = e.target.closest && e.target.closest('.roomedit [data-h]');
   if (!el) return;
   const step = e.shiftKey ? 10 : 1;
   const h = el.dataset.h;
-  const d = h === 'D'
-    ? (e.key === 'ArrowUp' ? step : e.key === 'ArrowDown' ? -step : 0)
-    : (e.key === 'ArrowRight' ? step : e.key === 'ArrowLeft' ? -step : 0);
+  const traced = cornerOf(h) >= 0;
+  let d = 0;
+  let axis = 0;
+  if (e.key === 'ArrowRight') d = step;
+  else if (e.key === 'ArrowLeft') d = -step;
+  else if (e.key === 'ArrowUp') { d = h === 'D' ? step : traced ? -step : 0; axis = 1; }
+  else if (e.key === 'ArrowDown') { d = h === 'D' ? -step : traced ? step : 0; axis = 1; }
   if (!d) return;
   e.preventDefault();
-  roomNudge(h, d);
+  roomNudge(h, d, axis);
 });
 
 document.addEventListener('keydown', (e) => {

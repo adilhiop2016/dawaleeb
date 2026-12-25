@@ -106,7 +106,13 @@ export function buildLayout(p) {
  * own coordinates (x from 0, depth 0..P) and the room is placed around it: `off` is the gap from the
  * left wall to the carcass, and the back wall sits just behind the fond. Every figure is clamped to
  * something a flat actually has, because the plan and the render both read this and a 40 cm wall or a
- * room narrower than the wardrobe would swallow the drawing whole. */
+ * room narrower than the wardrobe would swallow the drawing whole.
+ *
+ * A drawn flat is not always a rectangle — the shop traces an alcove, a bay, a wall that runs
+ * diagonally to the corner — so `room.corners` is a ring of points and `segs` are its wall centre
+ * lines. `x0/x1/zBack/zFront` remain the **bounding box** of that ring, because a floor, a ceiling and
+ * a light rig can only be boxes; a ring that would put a corner inside the carcass has that corner
+ * pushed out to the nearest face, since plaster through a wardrobe is not a room. */
 export function roomOf(p, g) {
   const r = p && p.room;
   if (!r || !r.on) return null;
@@ -114,15 +120,66 @@ export function roomOf(p, g) {
   const wall = lim(r.wall, 12, 4, 40);
   const off = lim(r.off, 0, 0, 400);
   const L = lim(r.L, 360, off + g.L + 10, 1200);
+  const D = lim(r.D, 340, g.P + 20, 1200);
+  const H = lim(r.H, 250, g.H, 400);
+  const raw = Array.isArray(r.corners) ? r.corners.filter((c) => Array.isArray(c) && c.length >= 2) : [];
+  // The keep-out band is the carcass plus the gap a door and a person need in front of it.
+  const kx0 = -5;
+  const kx1 = g.L + 5;
+  const kz0 = -15;
+  const kz1 = g.P + 5;
+  const keep = (x, z) => {
+    if (!(x > kx0 && x < kx1 && z > kz0 && z < kz1)) return [r1(x), r1(z)];
+    const near = [[Math.abs(x - kx0), kx0, 'x'], [Math.abs(kx1 - x), kx1, 'x'],
+      [Math.abs(z - kz0), kz0, 'z'], [Math.abs(kz1 - z), kz1, 'z']].sort((a, b) => a[0] - b[0])[0];
+    return near[2] === 'x' ? [r1(near[1]), r1(z)] : [r1(x), r1(near[1])];
+  };
+  /* A traced corner stops where a flat stops being drawable: two metres and a half of floor in front of
+   * the fond is the deepest room the plan and the editor both show whole, so a handle can never be
+   * dragged out of the figure and left unreachable. Unlike a typed field, a corner at zero means the
+   * door plane, not an empty box, so it is kept rather than replaced by the default. */
+  const at = (v, d, a, b) => {
+    const n = Number(v);
+    return r1(Math.min(b, Math.max(a, Number.isFinite(n) ? n : d)));
+  };
+  const poly = raw.length >= 3
+    ? raw.map((c) => keep(at(c[0], 0, -260, g.L + 260), at(c[1], g.P, g.P - 260, g.P + 40)))
+    : null;
+  // The box feeds the floor, the ceiling and the light rig, so a traced ring is widened until it holds
+  // the whole carcass. The ring is left as drawn: a wall laid through the wardrobe reads wrong in the
+  // figure, and the shop is the one who sees it.
+  let x0 = poly ? Math.min(...poly.map((c) => c[0])) : r1(-off);
+  let x1 = poly ? Math.max(...poly.map((c) => c[0])) : r1(-off + L);
+  let zBack = poly ? Math.max(...poly.map((c) => c[1])) : r1(g.P);
+  let zFront = poly ? Math.min(...poly.map((c) => c[1])) : r1(g.P - D);
+  if (poly) {
+    x0 = Math.min(x0, kx0);
+    x1 = Math.max(x1, kx1);
+    zBack = Math.max(zBack, g.P);
+    zFront = Math.min(zFront, kz0);
+  }
+  const segs = poly
+    ? poly.map((c, i) => {
+      const n = poly[(i + 1) % poly.length];
+      return n[0] === c[0] && n[1] === c[1] ? null : { x0: c[0], z0: c[1], x1: n[0], z1: n[1] };
+    }).filter(Boolean)
+    : [
+      { x0, z0: zBack, x1, z1: zBack },
+      { x0, z0: zBack, x1: x0, z1: zFront },
+      { x0: x1, z0: zBack, x1, z1: zFront },
+    ];
   return {
     wall,
-    off,
-    L,
-    D: lim(r.D, 340, g.P + 20, 1200),
-    H: lim(r.H, 250, g.H, 400),
-    x0: r1(-off),
-    x1: r1(-off + L),
-    zBack: r1(g.P),
+    off: r1(-x0),
+    L: r1(x1 - x0),
+    D: r1(zBack - zFront),
+    H,
+    x0: r1(x0),
+    x1: r1(x1),
+    zBack: r1(zBack),
+    zFront: r1(zFront),
+    poly,
+    segs,
   };
 }
 

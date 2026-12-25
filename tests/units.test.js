@@ -520,6 +520,61 @@ test('roomOf clamps a flat that could not hold this carcass', () => {
   assert.equal(r.zBack, g.P, 'the back wall rides the fond plane, not the door face');
 });
 
+/* The reference editor lets the shop draw walls anywhere, not one rectangle the fields size. A traced
+ * ring therefore has to become the room itself: the box is read back out of the corners, a corner laid
+ * inside the carcass is pushed onto the nearest face, and the typed numbers stay parked underneath so
+ * « Rectangle » can give the old flat back. */
+test('a traced ring of corners is the room the sheet draws', () => {
+  const p = base();
+  const { g } = buildLayout(p);
+  p.room = { on: true, L: 360, D: 340, H: 250, off: 40, wall: 12 };
+  const rect = roomOf(p, g);
+  assert.equal(rect.poly, null, 'a flat nobody traced grew corners on its own');
+  assert.equal(rect.segs.length, 3, 'the typed flat builds a back wall and two returns');
+  const boards = () => JSON.stringify(cutList(p).panels.map((x) => [x.kind, x.w, x.h, x.qty]));
+  const cutBefore = boards();
+
+  p.room.corners = [[-40, 60], [320, 60], [320, -60], [200, -60], [200, -200], [-40, -200]];
+  const r = roomOf(p, g);
+  assert.equal(boards(), cutBefore, 'tracing walls moved a board');
+  assert.deepEqual(r.poly, p.room.corners, 'the ring was rewritten instead of followed');
+  assert.equal(r.segs.length, 6, 'a closed ring of six corners has six legs');
+  assert.deepEqual([r.x0, r.x1, r.zBack, r.zFront], [-40, 320, 60, -200], 'the box is not the traced ring');
+  assert.deepEqual([r.off, r.L, r.D], [40, 360, 260], 'the flat is measured from the typed field, not the walls');
+  assert.equal(r.H, 250);
+  assert.equal(r.wall, 12);
+  assert.equal(roomOf({ ...p, room: { ...p.room, corners: null } }, g).zFront, -280,
+    'the typed depth was spent by the trace');
+});
+
+test('a wall laid through the wardrobe is pushed onto its own face', () => {
+  const p = base();
+  const { g } = buildLayout(p);
+  p.room = { on: true, corners: [[-40, 60], [120, 30], [320, -5], [120, -5], [-40, -200]] };
+  assert.deepEqual(roomOf(p, g).poly, [[-40, 60], [120, 65], [320, -5], [120, -15], [-40, -200]],
+    'a corner inside the carcass was left standing in it');
+  // A ring the shop traced around half the wardrobe still has to hold all of it: the box feeds the floor,
+  // the ceiling and the lamps, and a wardrobe poking through a wall is a lie the render cannot tell.
+  const tiny = roomOf({ ...p, room: { on: true, corners: [[100, 20], [140, 20], [120, 40]] } }, g);
+  assert.ok(tiny.x0 <= -5 && tiny.x1 >= g.L + 5 && tiny.zFront <= -15 && tiny.zBack >= g.P,
+    `the traced box ${JSON.stringify(tiny)} does not hold the ${g.L} × ${g.P} carcass`);
+  // A corner at zero is the door plane, not an empty field.
+  assert.deepEqual(roomOf({ ...p, room: { on: true, corners: [[0, 60], [320, 60], [320, 12], [0, 12]] } }, g).poly,
+    [[-5, 60], [320, 60], [320, 12], [-5, 12]], 'a traced corner on the zero axis fell back to the default');
+});
+
+test('junk corners fall back to the typed flat instead of a NaN wall', () => {
+  const p = base();
+  const { g } = buildLayout(p);
+  p.room = { on: true, L: 360, D: 340, H: 250, off: 40, wall: 12, corners: ['x', null, [1], [NaN, NaN]] };
+  assert.equal(roomOf(p, g).poly, null, 'two points make a wall, not a room');
+  p.room.corners = [[1e9, 1e9], [-1e9, -1e9], [0, 0], [40, 40]];
+  const r = roomOf(p, g);
+  assert.ok(r.poly && r.poly.length === 4, 'a ring of four points was refused');
+  assert.deepEqual([r.x0, r.x1, r.zBack, r.zFront], [-260, 500, 100, -200], 'the traced ring was never clamped');
+  assert.ok(!/NaN|Infinity/.test(String(plan(p, OPT({ doors: true })))), 'the plan leaked a corner');
+});
+
 test('a drawn room costs the plan paper, never a board', () => {
   const p = base();
   p.modules.forEach((m) => { m.open = 100; });

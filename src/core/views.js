@@ -776,20 +776,56 @@ export function plan(p, opt = {}) {
     const wf = mix(bs.side, '#9a9aa2', 0.5);
     const stub = Math.min(room.D - wg, 58);
     const brk = (x, y) => `<path d="M${(x - 1.8).toFixed(2)} ${(y + 2.6).toFixed(2)}L${(x + 1.8).toFixed(2)} ${(y - 2.6).toFixed(2)}" stroke="${bs.ink}" stroke-width="0.3"/>`;
-    const xw0 = room.x0 - room.wall;
-    const xw1 = Math.min(room.x1 + room.wall, g.L + 40);
-    s += `<rect x="${X(xw0)}" y="${Y(wy)}" width="${(xw1 - xw0).toFixed(2)}" height="${room.wall}" fill="${wf}" stroke="${bs.ink}" stroke-width="0.2"/>`;
-    s += brk(xw1 - 1, wy + room.wall / 2);
-    s += `<rect x="${X(xw0)}" y="${Y(wy - stub)}" width="${room.wall}" height="${stub}" fill="${wf}" stroke="${bs.ink}" stroke-width="0.2"/>`;
-    s += brk(xw0 + room.wall / 2, wy - stub + 1);
-    if (room.x1 < g.L + 40) {
-      s += `<rect x="${X(room.x1)}" y="${Y(wy - stub)}" width="${room.wall}" height="${stub + room.wall}" fill="${wf}" stroke="${bs.ink}" stroke-width="0.2"/>`;
-      s += brk(room.x1 + room.wall / 2, wy - stub + 1);
+    if (room.poly) {
+      /* A drawn ring cannot be fitted into rectangles: each leg is a quad of wall thickness turned
+       * along its own normal, so a diagonal reads as plaster and not as a staircase. The legs on the
+       * threshold are skipped — the sheet looks into the room from there, and closing it would hide the
+       * carcass the cotes belong to. Only the band the typed flat already pays for is *kept inside* the
+       * figure: a 6 m flat would otherwise shrink the wardrobe to a fingernail and change the scale
+       * signed under it, so its walls run out of the frame and the ones they meet carry a break tick. */
+      const legs = room.segs.filter((l) => !(Math.abs(l.z0 - room.zFront) < 1 && Math.abs(l.z1 - room.zFront) < 1));
+      const half = room.wall / 2;
+      const xLo = Math.max(room.x0 - half, -stub);
+      const xHi = Math.min(room.x1 + half, g.L + stub);
+      const zHi = Math.min(room.zBack + half, wy + room.wall);
+      const zLo = Math.max(g.P - stub, room.zFront - half);
+      const quad = (l) => {
+        const dx = l.x1 - l.x0;
+        const dz = l.z1 - l.z0;
+        const len = Math.hypot(dx, dz) || 1;
+        const nx = (-dz / len) * half;
+        const nz = (dx / len) * half;
+        return [[l.x0 + nx, l.z0 + nz], [l.x1 + nx, l.z1 + nz], [l.x1 - nx, l.z1 - nz], [l.x0 - nx, l.z0 - nz]]
+          .map(([x, z]) => `${X(x).toFixed(2)} ${Y(z).toFixed(2)}`).join('L');
+      };
+      s += `<path d="${legs.map((l) => `M${quad(l)}Z`).join('')}" fill="${wf}" stroke="${bs.ink}" stroke-width="0.2"/>`;
+      const loose = (x, z) => x < xLo - 0.5 || x > xHi + 0.5 || z > zHi + 0.5 || z < zLo - 0.5;
+      legs.forEach((l) => {
+        if (loose(l.x0, l.z0)) s += brk(l.x0, l.z0);
+        if (loose(l.x1, l.z1)) s += brk(l.x1, l.z1);
+      });
+      xs.push(xLo, xHi);
+      ys.push(zHi, zLo);
+    } else {
+      const xw0 = room.x0 - room.wall;
+      const xw1 = Math.min(room.x1 + room.wall, g.L + 40);
+      s += `<rect x="${X(xw0)}" y="${Y(wy)}" width="${(xw1 - xw0).toFixed(2)}" height="${room.wall}" fill="${wf}" stroke="${bs.ink}" stroke-width="0.2"/>`;
+      s += brk(xw1 - 1, wy + room.wall / 2);
+      s += `<rect x="${X(xw0)}" y="${Y(wy - stub)}" width="${room.wall}" height="${stub}" fill="${wf}" stroke="${bs.ink}" stroke-width="0.2"/>`;
+      s += brk(xw0 + room.wall / 2, wy - stub + 1);
+      if (room.x1 < g.L + 40) {
+        s += `<rect x="${X(room.x1)}" y="${Y(wy - stub)}" width="${room.wall}" height="${stub + room.wall}" fill="${wf}" stroke="${bs.ink}" stroke-width="0.2"/>`;
+        s += brk(room.x1 + room.wall / 2, wy - stub + 1);
+      }
+      xs.push(xw0);
+      ys.push(wy + room.wall, wy - stub);
     }
-    xs.push(xw0);
-    ys.push(wy + room.wall, wy - stub);
+    // The metres label keeps its old seat on a rectangular flat — the sheet is measured, not guessed —
+    // and sits on the plaster band when the room was drawn by hand.
+    const lx = room.poly ? room.x0 - room.wall / 2 : room.x0 - room.wall;
+    const ly = room.poly ? room.zBack + room.wall / 2 : wy + room.wall;
     if (opt.labels) {
-      s += `<text x="${X(xw0 + 1)}" y="${Y(wy + room.wall + 5)}" ${DTXT}>${fmtM(room.L)} × ${fmtM(room.D)}</text>`;
+      s += `<text x="${X(lx + 1)}" y="${Y(ly + 5)}" ${DTXT}>${fmtM(room.L)} × ${fmtM(room.D)}</text>`;
       if (room.off > 3) s += `<text x="${X(room.x0 + room.off / 2)}" y="${Y(g.P - 2.5)}" text-anchor="middle" ${DTXT}>${fmt(room.off)}</text>`;
     }
   }
@@ -822,22 +858,42 @@ export function roomEditor(p) {
   const room = roomOf(p, g);
   if (!room) return '';
   const w = room.wall;
+  const half = w / 2;
   const zf = g.P - room.D;
   // The room is context, not the subject: at most a metre of floor in front of the carcass is drawn, or
   // the wardrobe shrinks to a sliver in an empty box. Where the flat goes deeper the threshold is broken
-  // off, exactly as the plan breaks its wall stubs.
-  const zTop = Math.max(zf, g.P - 110);
-  const cut = zTop > zf + 0.5;
+  // off, exactly as the plan breaks its wall stubs. A ring drawn by hand is shown whole — the corners
+  // the shop placed are the work here, and roomOf() already stops the ring where the figure runs out.
+  const zTop = room.poly
+    ? Math.min(...room.poly.map((c) => c[1])) - 4
+    : Math.max(zf, g.P - 110);
+  const cut = !room.poly && zTop > zf + 0.5;
   const xL = room.x0 - w;
   const xR = room.x1 + w;
   const yB = room.zBack + w;
   const ink = '#1d1d1f';
   const brick = '#c3c2c4';
   const wallBand = (x, y, bw, bh, h) => `<rect x="${x.toFixed(2)}" y="${y.toFixed(2)}" width="${bw.toFixed(2)}" height="${bh.toFixed(2)}" fill="${brick}" stroke="${ink}" stroke-width="0.2"${h ? ` data-h="${h}" style="cursor:${h === 'D' ? 'ns' : 'ew'}-resize" tabindex="0"` : ''}/>`;
+  const legQuad = (l) => {
+    const dx = l.x1 - l.x0;
+    const dz = l.z1 - l.z0;
+    const len = Math.hypot(dx, dz) || 1;
+    const nx = (-dz / len) * half;
+    const nz = (dx / len) * half;
+    return [[l.x0 + nx, l.z0 + nz], [l.x1 + nx, l.z1 + nz], [l.x1 - nx, l.z1 - nz], [l.x0 - nx, l.z0 - nz]]
+      .map(([x, z]) => `${x.toFixed(2)} ${z.toFixed(2)}`).join('L');
+  };
   let s = `<rect x="${xL.toFixed(2)}" y="${zTop.toFixed(2)}" width="${(xR - xL).toFixed(2)}" height="${(yB - zTop).toFixed(2)}" fill="#f7f7f8" stroke="${ink}" stroke-width="0.2"/>`;
-  s += wallBand(xL, room.zBack, xR - xL, w);
-  s += wallBand(xL, zTop, w, yB - zTop);
-  s += wallBand(room.x1, zTop, w, yB - zTop, 'L');
+  if (room.poly) {
+    // Every leg is a band turned along its own normal, so a diagonal reads as plaster and not as steps.
+    // The legs lying on the threshold stay unbuilt: the eye — and the camera — come from that side.
+    const legs = room.segs.filter((l) => !(Math.abs(l.z0 - room.zFront) < 1 && Math.abs(l.z1 - room.zFront) < 1));
+    s += `<path d="${legs.map((l) => `M${legQuad(l)}Z`).join('')}" fill="${brick}" stroke="${ink}" stroke-width="0.2"/>`;
+  } else {
+    s += wallBand(xL, room.zBack, xR - xL, w);
+    s += wallBand(xL, zTop, w, yB - zTop);
+    s += wallBand(room.x1, zTop, w, yB - zTop, 'L');
+  }
   // the carcass is the thing being placed, so it carries the déport
   s += `<rect x="0" y="0" width="${g.L}" height="${g.P}" fill="#eae6e0" stroke="${ink}" stroke-width="0.3" data-h="off" style="cursor:ew-resize" tabindex="0"/>`;
   s += `<path d="M0 0H${g.L}" stroke="${ink}" stroke-width="1.1"/>`;
@@ -849,8 +905,14 @@ export function roomEditor(p) {
     const brk = (x) => `<path class="brk" d="M${(x - 1.8).toFixed(2)} ${(zTop + 2.6).toFixed(2)}L${(x + 1.8).toFixed(2)} ${(zTop - 2.6).toFixed(2)}" stroke="${ink}" stroke-width="0.3"/>`;
     s += brk(xL + 16) + brk(xR - 16);
   }
-  s += `<rect x="${(mx - 8).toFixed(2)}" y="${(zTop - 3.4).toFixed(2)}" width="16" height="6.8" rx="2" fill="#fff" stroke="#d0021b" stroke-width="0.5" data-h="D" style="cursor:ns-resize" tabindex="0"/>`;
-  s += `<path d="M${mx - 3} ${zTop + 0.6}l3 -3l3 3" fill="none" stroke="#d0021b" stroke-width="0.5"/>`;
+  if (room.poly) {
+    room.poly.forEach((c, i) => {
+      s += `<circle cx="${c[0].toFixed(2)}" cy="${c[1].toFixed(2)}" r="2.8" fill="#fff" stroke="#d0021b" stroke-width="0.6" data-h="c${i}" style="cursor:move" tabindex="0"/>`;
+    });
+  } else {
+    s += `<rect x="${(mx - 8).toFixed(2)}" y="${(zTop - 3.4).toFixed(2)}" width="16" height="6.8" rx="2" fill="#fff" stroke="#d0021b" stroke-width="0.5" data-h="D" style="cursor:ns-resize" tabindex="0"/>`;
+    s += `<path d="M${mx - 3} ${zTop + 0.6}l3 -3l3 3" fill="none" stroke="#d0021b" stroke-width="0.5"/>`;
+  }
   if (room.off > 8) {
     s += `<path d="M${room.x0.toFixed(2)} ${yB + 4}H0" ${DIM}/>`;
     s += `<text x="${(room.x0 / 2).toFixed(2)}" y="${yB + 2.4}" text-anchor="middle" ${DTXT}>${fmt(room.off)}</text>`;
