@@ -1331,6 +1331,8 @@ export function sampleBand(scene, cam, w, h, y0, y1, sample, rng, accum, opts) {
   const gnorm = opts && opts.normal;
   const gdepth = opts && opts.depth;
   const galb = opts && opts.albedo;
+  const gs = galb ? Math.max(1, opts.albedoScale || 1) : 1;
+  const gaw = Math.ceil(w / gs);
   const gbuf = gnorm || gdepth || galb ? GBUF : null;
   for (let iy = y0; iy < y1; iy++) {
     for (let ix = 0; ix < w; ix++) {
@@ -1364,9 +1366,12 @@ export function sampleBand(scene, cam, w, h, y0, y1, sample, rng, accum, opts) {
           gnorm[o + 2] += gbuf[2];
         }
         if (galb) {
-          galb[o] += gbuf[4];
-          galb[o + 1] += gbuf[5];
-          galb[o + 2] += gbuf[6];
+          /* On a coarse grid the block, not the pixel, owns the slot: a 4K frame carries a quarter of the
+           * guide. The driver divides a cell by samples × gs², since gs² pixels each contributed. */
+          const go = gs > 1 ? (((iy / gs) | 0) * gaw + ((ix / gs) | 0)) * 3 : o;
+          galb[go] += gbuf[4];
+          galb[go + 1] += gbuf[5];
+          galb[go + 2] += gbuf[6];
         }
         if (gdepth) gdepth[p] += gbuf[3];
       }
@@ -1471,6 +1476,101 @@ export function clampFireflies(buf, w, h, tol = 0.12) {
   return buf;
 }
 
+/* One pass of the àrous ladder: the joint bilateral, over the whole frame at full resolution.
+ * it. `P.arow`/`P.acol` exist when the albedo guide was captured coarser than the picture — two table
+ * lookups per tap instead of a divide, and the blur itself never leaves full resolution. */
+function blurLevel(L, rad, P) {
+  const w = L.w;
+  const h = L.h;
+  const src = L.src;
+  const dst = L.dst;
+  const guide = L.guide;
+  const gnorm = L.normal;
+  const gdepth = L.depth;
+  const galb = L.albedo;
+  const gnoise = L.noise;
+  const arow = P.arow;
+  const acol = P.acol;
+  const sigmaL = P.sigmaL;
+  const kn = P.kn;
+  const kd = P.kd;
+  const kw = P.kw;
+  const gain = P.gain;
+  const cap = P.cap;
+  const guided = P.guided;
+  const spatial = P.spatial;
+  const n = w * h;
+  for (let i = 0, g = 0; i < n; i++, g += 3) {
+    guide[i] = (src[g] + src[g + 1] + src[g + 2]) * 0.3333;
+  }
+  for (let iy = 0; iy < h; iy++) {
+    const y0 = Math.max(0, iy - rad);
+    const y1 = Math.min(h - 1, iy + rad);
+    for (let ix = 0; ix < w; ix++) {
+      const x0 = Math.max(0, ix - rad);
+      const x1 = Math.min(w - 1, ix + rad);
+      const c = (iy * w + ix) * 3;
+      const gi = iy * w + ix;
+      const gl = guide[gi];
+      const cnr = gnorm ? c : 0;
+      const car = galb ? (arow ? arow[iy] + acol[ix] : c) : 0;
+      const ni0 = gnorm ? gnorm[cnr] : 0;
+      const ni1 = gnorm ? gnorm[cnr + 1] : 0;
+      const ni2 = gnorm ? gnorm[cnr + 2] : 0;
+      const ai0 = galb ? galb[car] : 0;
+      const ai1 = galb ? galb[car + 1] : 0;
+      const ai2 = galb ? galb[car + 2] : 0;
+      const di = gdepth ? gdepth[gi] : 0;
+      const relI = gnoise ? Math.min(1, gnoise[gi] / (gl + 0.08)) : 0;
+      let sr = 0;
+      let sg = 0;
+      let sb = 0;
+      let sw = 0;
+      for (let yy = y0; yy <= y1; yy++) {
+        const dy = (yy - iy) * (yy - iy);
+        const row = yy * w;
+        for (let xx = x0; xx <= x1; xx++) {
+          const dx = (xx - ix) * (xx - ix);
+          const gj = row + xx;
+          const k = gj * 3;
+          const dl = guide[gj] - gl;
+          let shape = 1;
+          if (gnorm) {
+            const dn = 1 - (ni0 * gnorm[k] + ni1 * gnorm[k + 1] + ni2 * gnorm[k + 2]);
+            shape /= 1 + dn * kn;
+          }
+          if (gdepth) {
+            const dj = gdepth[gj];
+            const rel = Math.abs(di - dj) / (0.5 * (di + dj) + 1);
+            shape /= 1 + (rel / kd) * (rel / kd);
+          }
+          if (galb) {
+            const ak = arow ? arow[yy] + acol[xx] : k;
+            const dr = ai0 - galb[ak];
+            const dg = ai1 - galb[ak + 1];
+            const db = ai2 - galb[ak + 2];
+            shape /= 1 + (dr * dr + dg * dg + db * db) * kw;
+          }
+          /* Variance opens the luma window, but only as far as the guides allow and only by a
+           * fraction of each pixel's own light. Capped, because past about four times sigmaL the
+           * window stops being a filter and becomes a smudge: the grain metric keeps improving
+           * while the metal handles dissolve into the door board behind them. */
+          const open = guided ? Math.min(cap, gain * shape * (relI + (gnoise ? Math.min(1, gnoise[gj] / (guide[gj] + 0.08)) : 0))) : 0;
+          const sl = sigmaL * (1 + open);
+          const wgt = Math.exp(-(dl * dl) / (sl * sl + 1e-9)) * Math.exp(-(dx + dy) * spatial) * shape;
+          sr += src[k] * wgt;
+          sg += src[k + 1] * wgt;
+          sb += src[k + 2] * wgt;
+          sw += wgt;
+        }
+      }
+      dst[c] = sr / sw;
+      dst[c + 1] = sg / sw;
+      dst[c + 2] = sb / sw;
+    }
+  }
+}
+
 /* Edge-aware àrous blur: a few widening steps, guided by luminance so a chant line or the shadow
  * edge of a door survives while flat panels and cloth lose their grain noise. `scratch` lets the
  * caller hand over a buffer it no longer needs (the driver gives up its accumulator when the frame
@@ -1484,17 +1584,24 @@ export function clampFireflies(buf, w, h, tol = 0.12) {
  * `noise` is the standard error of each pixel's own sample mean, which the adaptive books already
  * measured. It opens the luma window only in proportion to the pixel's own brightness, and only while
  * the three guides agree: a panel still flickering between samples gets averaged, a well-sampled dark
- * chant line keeps its neighbours out of it. */
+ * chant line keeps its neighbours out of it.
+ *
+ * `albedoScale` says the albedo was captured on a coarser grid than the picture (one value per
+ * `scale × scale` block). A 4K frame cannot afford 99 MB of guide on the shop laptop, and the guide only
+ * has to answer "same face or not", which is a question about centimetres, not pixels. The blur stays at
+ * full resolution, so nothing is smoothed that the coarse grid could not have seen. */
 export function denoise(buf, w, h, opts = {}) {
   const iters = opts.iters == null ? 3 : opts.iters;
   const strength = opts.strength == null ? 1 : opts.strength;
+  const ascale = Math.max(1, opts.albedoScale == null ? 1 : opts.albedoScale);
   const n = w * h;
   const need = n * 3;
   const other = opts.scratch && opts.scratch.length >= need ? opts.scratch : new Float32Array(need);
   const guide = opts.guide && opts.guide.length >= n ? opts.guide : new Float32Array(n);
   const gnorm = opts.normal && opts.normal.length >= need ? opts.normal : null;
   const gdepth = opts.depth && opts.depth.length >= n ? opts.depth : null;
-  const galb = opts.albedo && opts.albedo.length >= need ? opts.albedo : null;
+  const aneed = Math.ceil(w / ascale) * Math.ceil(h / ascale) * 3;
+  const galb = opts.albedo && opts.albedo.length >= aneed ? opts.albedo : null;
   const gnoise = opts.noise && opts.noise.length >= n ? opts.noise : null;
   const sigmaL = (opts.edge == null ? 0.055 : opts.edge) * strength;
   // 1 − dot(Ni, Nj): a board facet turns by more than a grain of noise, so it is penalised harder.
@@ -1507,81 +1614,25 @@ export function denoise(buf, w, h, opts = {}) {
   const gain = opts.noiseGain == null ? 8 : opts.noiseGain;
   const cap = opts.noiseCap == null ? 3 : opts.noiseCap;
   const guided = !!(gnorm || gdepth || gnoise || galb);
+  /* The blur stays at full resolution at every level. Reaching further by blurring a quarter-scale copy
+   * instead (a true àrous pyramid) was tried and measured: on a four-pixel groove it cleaned the panel
+   * less than widening the luma window did, and filled the groove in five times over — a guide that was
+   * averaged away cannot protect what it can no longer see. */
+  const aw = Math.ceil(w / ascale);
+  const arow = galb && ascale > 1 ? new Int32Array(h) : null;
+  const acol = arow ? new Int32Array(w) : null;
+  if (arow) {
+    for (let y = 0; y < h; y++) arow[y] = ((y / ascale) | 0) * aw * 3;
+    for (let x = 0; x < w; x++) acol[x] = ((x / ascale) | 0) * 3;
+  }
+  const P = { sigmaL, kn, kd, kw, gain, cap, guided, spatial: 1, arow, acol };
   if (opts.clamp !== false) clampFireflies(buf, w, h, opts.clamp == null ? 0.12 : opts.clamp);
   let src = buf;
   let dst = other;
   for (let it = 0; it < iters; it++) {
-    const step = 1 << it;
-    for (let i = 0, g = 0; i < n; i++, g += 3) {
-      guide[i] = (src[g] + src[g + 1] + src[g + 2]) * 0.3333;
-    }
-    const rad = step;
-    const spatial = 1 / (2 * (step * step) * (strength || 1));
-    for (let iy = 0; iy < h; iy++) {
-      const y0 = Math.max(0, iy - rad);
-      const y1 = Math.min(h - 1, iy + rad);
-      for (let ix = 0; ix < w; ix++) {
-        const x0 = Math.max(0, ix - rad);
-        const x1 = Math.min(w - 1, ix + rad);
-        const c = (iy * w + ix) * 3;
-        const gi = iy * w + ix;
-        const gl = guide[gi];
-        const cnr = gnorm ? c : 0;
-        const car = galb ? c : 0;
-        const ni0 = gnorm ? gnorm[cnr] : 0;
-        const ni1 = gnorm ? gnorm[cnr + 1] : 0;
-        const ni2 = gnorm ? gnorm[cnr + 2] : 0;
-        const ai0 = galb ? galb[car] : 0;
-        const ai1 = galb ? galb[car + 1] : 0;
-        const ai2 = galb ? galb[car + 2] : 0;
-        const di = gdepth ? gdepth[gi] : 0;
-        const relI = gnoise ? Math.min(1, gnoise[gi] / (gl + 0.08)) : 0;
-        let sr = 0;
-        let sg = 0;
-        let sb = 0;
-        let sw = 0;
-        for (let yy = y0; yy <= y1; yy++) {
-          const dy = (yy - iy) * (yy - iy);
-          const row = yy * w;
-          for (let xx = x0; xx <= x1; xx++) {
-            const dx = (xx - ix) * (xx - ix);
-            const gj = row + xx;
-            const k = gj * 3;
-            const dl = guide[gj] - gl;
-            let shape = 1;
-            if (gnorm) {
-              const dn = 1 - (ni0 * gnorm[k] + ni1 * gnorm[k + 1] + ni2 * gnorm[k + 2]);
-              shape /= 1 + dn * kn;
-            }
-            if (gdepth) {
-              const dj = gdepth[gj];
-              const rel = Math.abs(di - dj) / (0.5 * (di + dj) + 1);
-              shape /= 1 + (rel / kd) * (rel / kd);
-            }
-            if (galb) {
-              const dr = ai0 - galb[k];
-              const dg = ai1 - galb[k + 1];
-              const db = ai2 - galb[k + 2];
-              shape /= 1 + (dr * dr + dg * dg + db * db) * kw;
-            }
-            /* Variance opens the luma window, but only as far as the guides allow and only by a
-             * fraction of each pixel's own light. Capped, because past about four times sigmaL the
-             * window stops being a filter and becomes a smudge: the grain metric keeps improving
-             * while the metal handles dissolve into the door board behind them. */
-            const open = guided ? Math.min(cap, gain * shape * (relI + (gnoise ? Math.min(1, gnoise[gj] / (guide[gj] + 0.08)) : 0))) : 0;
-            const sl = sigmaL * (1 + open);
-            const wgt = Math.exp(-(dl * dl) / (sl * sl + 1e-9)) * Math.exp(-(dx + dy) * spatial) * shape;
-            sr += src[k] * wgt;
-            sg += src[k + 1] * wgt;
-            sb += src[k + 2] * wgt;
-            sw += wgt;
-          }
-        }
-        dst[c] = sr / sw;
-        dst[c + 1] = sg / sw;
-        dst[c + 2] = sb / sw;
-      }
-    }
+    const rad = Math.max(1, 1 << it);
+    P.spatial = 1 / (2 * (rad * rad) * (strength || 1));
+    blurLevel({ w, h, src, dst, guide, normal: gnorm, depth: gdepth, albedo: galb, noise: gnoise }, rad, P);
     const t = src;
     src = dst;
     dst = t;

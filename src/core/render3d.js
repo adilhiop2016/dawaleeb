@@ -18,12 +18,16 @@ import { sceneOf, cameraFor, frameCam } from './scene.js';
  * 70 s of tracing per sweep, so instead of buying grain with another hundred samples the frame is
  * cleaned with the denoiser — same picture, seconds instead of an hour. `post` marks the tiers that
  * get the photographic finish (bloom, vignette, grain smoothing); the quick sizes stay the raw
- * technical image so a draft still shows exactly what the geometry is. */
+ * technical image so a draft still shows exactly what the geometry is.
+ *
+ * `edge` is the denoiser's luma window, and it is a colour distance, so it belongs to the tier's own
+ * noise and not to the filter. 0.055 suits a 48-sample print; on a 12-sample poster it rejects nearly
+ * every neighbour as an edge, which is what left the flat wall and floor visibly grainy. */
 export const RENDER_SIZES = {
   draft: { w: 420, h: 280, spp: 8, ar: 'مسودة', fr: 'Rapide', post: false },
   preview: { w: 640, h: 430, spp: 20, ar: 'معاينة', fr: 'Aperçu', post: false },
   final: { w: 960, h: 640, spp: 48, ar: 'صورة نهائية', fr: 'Image finale', post: true },
-  ultra: { w: 3840, h: 2160, spp: 12, ar: '4K نهائية', fr: 'Image 4K', post: true },
+  ultra: { w: 3840, h: 2160, spp: 12, ar: '4K نهائية', fr: 'Image 4K', post: true, edge: 0.2 },
 };
 
 export function createRender3d(opts = {}) {
@@ -58,6 +62,7 @@ export function createRender3d(opts = {}) {
     gnormal: null,
     gdepth: null,
     galbedo: null,
+    gscale: 0,
   };
 
   self.build = (project, view, camOpts, sizeKey) => {
@@ -88,6 +93,7 @@ export function createRender3d(opts = {}) {
       bloom: size.post && camOpts.glow !== false,
       denoise: size.post && camOpts.smooth !== false,
       vignette: camOpts.vignette == null ? (size.post ? 0.16 : 0) : camOpts.vignette,
+      edge: size.edge == null ? 0.055 : size.edge,
     };
     self.accum = new Float32Array(size.w * size.h * 3);
     self.qmc = createQmc();
@@ -103,11 +109,16 @@ export function createRender3d(opts = {}) {
     self.means = adaptive ? new Float32Array(pixels) : null;
     self.varSum = adaptive ? new Float32Array(pixels) : null;
     self.adaptive = adaptive ? { minSamples: 12, threshold: 0.00012 } : null;
-    /* The denoiser's G-buffer rides with the variance books: 17 MB at 960×640, 232 MB at 4K. The
-     * ultra tier has never had a guide because it has never had a budget left over for one. */
+    /* The denoiser's G-buffer rides with the variance books: 17 MB at 960×640, 232 MB at 4K. The ultra
+     * tier cannot carry a normal and a depth on top of a 100 MB accumulator without the tab swapping, but
+     * it does get the one channel that decides whether a dark handle stays out of the pale board behind
+     * it — the albedo, captured on a 2×2 grid, which is 25 MB instead of 99. A face is centimetres wide,
+     * so a guide that coarse still answers "same face or not" correctly. */
     self.gnormal = adaptive ? new Float32Array(pixels * 3) : null;
     self.gdepth = adaptive ? new Float32Array(pixels) : null;
-    self.galbedo = adaptive ? new Float32Array(pixels * 3) : null;
+    self.gscale = adaptive ? 1 : size.w > 960 ? 2 : 0;
+    const gcells = self.gscale ? Math.ceil(size.w / self.gscale) * Math.ceil(size.h / self.gscale) : 0;
+    self.galbedo = adaptive ? new Float32Array(pixels * 3) : gcells ? new Float32Array(gcells * 3) : null;
     self.y = 0;
     self.lastPaint = 0;
     self.rng = mulberry32(self.seed);
@@ -166,6 +177,7 @@ export function createRender3d(opts = {}) {
         normal: self.gnormal,
         depth: self.gdepth,
         albedo: self.galbedo,
+        albedoScale: self.gscale || 1,
       });
       if (self.onProgress && self.sample * h + y1 > (self.lastPaint || 0) + band) {
         self.lastPaint = self.sample * h + y1;
@@ -189,6 +201,7 @@ export function createRender3d(opts = {}) {
     const ga = self.galbedo;
     const gd = self.gdepth;
     const vs = self.varSum;
+    const gs = self.gscale > 1 ? self.gscale : 1;
     /* Same divisor as the colour, then back to a unit vector: the sums are of nearly parallel normals,
      * so the average only needs re-normalising to be a usable guide. */
     const avgG = (p, n) => {
@@ -204,7 +217,7 @@ export function createRender3d(opts = {}) {
           gn[o + 2] = z / l;
         }
       }
-      if (ga) {
+      if (ga && gs === 1) {
         const o = p * 3;
         ga[o] /= n;
         ga[o + 1] /= n;
@@ -232,10 +245,25 @@ export function createRender3d(opts = {}) {
         if (gn || gd || ga) for (let p = 0, m = a.length / 3; p < m; p++) avgG(p, n);
       }
     }
+    if (ga && gs > 1) {
+      /* A coarse cell is the sum of gs² pixels over every sample, so it divides by the product. Every tier
+       * size here is even, which is what makes that divisor exact rather than nearly right. */
+      const d = Math.max(1, self.sample) * gs * gs;
+      for (let i = 0, m = ga.length; i < m; i++) ga[i] /= d;
+    }
     self.counts = null;
     if (a && self.post.bloom) bloom(a, self.w, self.h, { strength: self.post.glow || 0.5 });
     if (a && self.post.denoise) {
-      denoise(a, self.w, self.h, { iters: 3, strength: 1, normal: gn, depth: gd, albedo: ga, noise: vs });
+      /* The luma window is a colour distance, and a twelve-sample poster is noisier than a forty-eight
+       * sample print: at the default 0.055 almost every neighbour of a 4K pixel is rejected as an edge,
+       * which is why the same settings that clean the print leave a flat wall sparkling. Widening it is
+       * only safe with the albedo guide present — measured on a four-pixel groove, 0.055 → 0.2 drops the
+       * panel grain from 0.072 to 0.054 and moves the groove from 0.013 to 0.014, while the same widening
+       * without a guide takes the groove to 0.056 and fills the line in. */
+      denoise(a, self.w, self.h, {
+        iters: 3, strength: 1, edge: self.post.edge, normal: gn, depth: gd,
+        albedo: ga, albedoScale: gs, noise: vs,
+      });
     }
     self.paint();
     if (self.onProgress) self.onProgress(1, self.spp);

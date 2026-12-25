@@ -606,3 +606,139 @@ test('a capped variance window cannot turn the filter into a smudge', () => {
   for (let i = 0; i < smudge.length; i += 97) assert.ok(Number.isFinite(smudge[i]));
 });
 
+/* The poster tier is 8.3 M pixels and cannot carry 99 MB of G-buffer, so its albedo guide lives on a
+ * 2×2 grid. These three tests are the whole argument for that design: a wide luma window is the only
+ * thing that cleans a 12-sample frame, and it is only safe because the guide says which neighbours are
+ * the same face. */
+const panelScene = () => {
+  const w = 96;
+  const h = 48;
+  const rnd = (x, y) => (((x * 73856093) ^ (y * 19349663)) % 1000) / 1000;
+  const mk = () => {
+    const b = new Float32Array(w * h * 3);
+    for (let y = 0; y < h; y++) {
+      for (let x = 0; x < w; x++) {
+        const v = x >= 30 && x < 34 ? 0.05 : 0.5 + (rnd(x, y) - 0.5) * 0.2;
+        const o = (y * w + x) * 3;
+        b[o] = b[o + 1] = b[o + 2] = v;
+      }
+    }
+    return b;
+  };
+  const alb = (scale) => {
+    const aw = Math.ceil(w / scale);
+    const ah = Math.ceil(h / scale);
+    const a = new Float32Array(aw * ah * 3);
+    for (let y = 0; y < ah; y++) {
+      for (let x = 0; x < aw; x++) {
+        /* the cell centre is what a coarse capture sees */
+        const cx = Math.min(w - 1, x * scale + (scale >> 1));
+        const dark = cx >= 30 && cx < 34;
+        const o = (y * aw + x) * 3;
+        a[o] = a[o + 1] = a[o + 2] = dark ? 0.05 : 0.8;
+      }
+    }
+    return a;
+  };
+  const spread = (img) => {
+    let n = 0;
+    let s = 0;
+    for (let y = 4; y < 44; y++) for (let x = 60; x < 92; x++) { n++; s += img[(y * w + x) * 3]; }
+    const m = s / n;
+    let v = 0;
+    for (let y = 4; y < 44; y++) for (let x = 60; x < 92; x++) { const d = img[(y * w + x) * 3] - m; v += d * d; }
+    return Math.sqrt(v / n);
+  };
+  const groove = (img) => {
+    let a = 0;
+    let b = 0;
+    for (let y = 8; y < 40; y++) {
+      for (let x = 30; x < 34; x++) a += img[(y * w + x) * 3];
+      for (let x = 60; x < 92; x++) b += img[(y * w + x) * 3];
+    }
+    return a / b;
+  };
+  return { w, h, mk, alb, spread, groove };
+};
+
+test('a wide luma window is only safe because the albedo guide is there', () => {
+  const { w, h, mk, alb, spread, groove } = panelScene();
+  const was = spread(mk());
+  const tight = denoise(mk(), w, h, { iters: 3, strength: 1, albedo: alb(1) });
+  const wide = denoise(mk(), w, h, { iters: 3, strength: 1, edge: 0.2, albedo: alb(1) });
+  const blind = denoise(mk(), w, h, { iters: 3, strength: 1, edge: 0.2 });
+  assert.ok(was > 0.07, `the poster panel starts filthy (${was.toFixed(4)})`);
+  assert.ok(spread(wide) < spread(tight) * 0.85,
+    `the window the 4K tier needs actually cleans: ${spread(tight).toFixed(4)} → ${spread(wide).toFixed(4)}`);
+  assert.ok(groove(wide) < groove(tight) * 1.25,
+    `and the chant line survives it (${groove(tight).toFixed(3)} → ${groove(wide).toFixed(3)})`);
+  assert.ok(groove(blind) > groove(wide) * 1.6,
+    `without the guide the same window fills the line in (${groove(wide).toFixed(3)} → ${groove(blind).toFixed(3)})`);
+});
+
+test('a guide captured on a 2×2 grid protects the edge as well as a full-res one', () => {
+  const { w, h, mk, alb, spread, groove } = panelScene();
+  const fine = denoise(mk(), w, h, { iters: 3, strength: 1, edge: 0.2, albedo: alb(1) });
+  const coarse = denoise(mk(), w, h, { iters: 3, strength: 1, edge: 0.2, albedo: alb(2), albedoScale: 2 });
+  const raw = groove(mk());
+  assert.ok(Math.abs(spread(coarse) - spread(fine)) < 0.004,
+    `quarter the memory, same cleanup (${spread(fine).toFixed(4)} vs ${spread(coarse).toFixed(4)})`);
+  assert.ok(groove(coarse) < raw * 2, `the quarter-res guide still sees the groove (${groove(coarse).toFixed(3)})`);
+  assert.ok(groove(coarse) < groove(denoise(mk(), w, h, { iters: 3, strength: 1, edge: 0.2 })) * 0.6,
+    'and it is the guide doing the work, not the resolution');
+});
+
+test('the poster tier carries a coarse albedo and nothing else', () => {
+  const p = base();
+  const view = { contents: true, lamp: 'studio', strip: true, frame: 'full' };
+  const cam = { az: 25, el: 11, dof: 0.6 };
+  const ultra = createRender3d({ seed: 7 }).build(p, view, cam, 'ultra');
+  const final = createRender3d({ seed: 7 }).build(p, view, cam, 'final');
+  const cells = Math.ceil(3840 / 2) * Math.ceil(2160 / 2) * 3;
+  assert.equal(ultra.gscale, 2, 'the 4K albedo is one value per 2×2 block');
+  assert.equal(ultra.galbedo.length, cells, `which is ${cells} floats, not the 24.9 M a full grid would be`);
+  assert.equal(ultra.gnormal, null, 'no normal on the poster: it would be 99 MB more');
+  assert.equal(ultra.gdepth, null, 'no depth either');
+  assert.equal(ultra.post.edge, 0.2, 'the tier that is starved of samples gets the wider window');
+  assert.equal(final.gscale, 1, 'the print tier keeps its guides pixel-exact');
+  assert.equal(final.galbedo.length, 960 * 640 * 3);
+  assert.ok(final.gnormal && final.gdepth, 'and it can afford all three');
+  assert.equal(final.post.edge, 0.055, 'which is what the default was always tuned for');
+  assert.equal(RENDER_SIZES.draft.post, false, 'a مسودة is never denoised, wide window or not');
+  ultra.dispose();
+  final.dispose();
+});
+
+test('the coarse albedo grid collects exactly the pixels it covers', () => {
+  const w = 16;
+  const h = 12;
+  const pixels = w * h;
+  const scene = sceneOf(base(), { contents: false, lamp: 'studio' });
+  prepare(scene, { bounces: 2 });
+  const cam = cameraFor(scene, { az: 0, el: 10, aspect: w / h });
+  const S = 4;
+  const fine = new Float32Array(pixels * 3);
+  const coarse = new Float32Array((w / 2) * (h / 2) * 3);
+  for (let s = 0; s < S; s++) {
+    const acc = () => new Float32Array(pixels * 3);
+    sampleBand(scene, cam, w, h, 0, h, s, mulberry32(9), acc(), { seed: 9, albedo: fine });
+    sampleBand(scene, cam, w, h, 0, h, s, mulberry32(9), acc(), { seed: 9, albedo: coarse, albedoScale: 2 });
+  }
+  let checked = 0;
+  for (let cy = 0; cy < h / 2; cy++) {
+    for (let cx = 0; cx < w / 2; cx++) {
+      const co = (cy * (w / 2) + cx) * 3;
+      for (let ch = 0; ch < 3; ch++) {
+        let sum = 0;
+        for (let dy = 0; dy < 2; dy++) {
+          for (let dx = 0; dx < 2; dx++) sum += fine[((cy * 2 + dy) * w + (cx * 2 + dx)) * 3 + ch];
+        }
+        assert.ok(Math.abs(coarse[co + ch] - sum) < 1e-4, `cell ${cx},${cy} ch${ch}: ${coarse[co + ch]} vs ${sum}`);
+        checked++;
+      }
+    }
+  }
+  assert.equal(checked, (w / 2) * (h / 2) * 3, 'no cell left unwritten');
+  const cellMean = coarse[0] / (S * 4);
+  assert.ok(cellMean >= 0 && cellMean <= 1.0001, `the driver's divisor lands an albedo in [0,1], got ${cellMean}`);
+});

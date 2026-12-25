@@ -10,7 +10,7 @@ Concepteur paramétrique d'armoires : modèle 3D, planche technique, débit, opt
 ```bash
 npm install
 npm run dev      # http://127.0.0.1:5178/
-npm test         # 225 tests du moteur
+npm test         # 229 tests du moteur
 npm run e2e      # 25 contrôles dans un vrai Chrome sur dist/ (voir CI, job `e2e`)
 npm run build    # dist/ (site) + dist-offline/index.html (fichier unique)
 npm run preview
@@ -40,7 +40,7 @@ une release doit chasser un vieux snapshot, pas à chaque push.
 
 ### CI · ce que vérifie GitHub
 
-Le workflow `ci` a trois jobs : **`test`** (les 225 tests du moteur sous `node --test`),
+Le workflow `ci` a trois jobs : **`test`** (les 229 tests du moteur sous `node --test`),
 **`e2e`** (le smoke `.e2e/smoke.mjs` : `dist/` est servi par `.e2e/serve.mjs`, un vrai Chrome
 headless ouvre la page, change une cote, **trace une pièce à la souris** (les deux axes du coin
 suivent le curseur, pas la lettre-box du `viewBox`), enregistre un devis, imprime les quatre documents,
@@ -187,7 +187,13 @@ vantail à 45° dans l'image, avec son épaisseur réelle (`board(mat).t`).
   les deux changent la valeur de la même manière — et elle ne peut pas davantage séparer une poignée
   métallique sombre de la planche claire qu'elle couvre : les deux faces pointent vers la caméra et sont à
   quelques centimètres, donc seul l'albédo les sépare. Sans lui, la fenêtre élargie par la variance
-  absorbait la poignée dans la porte et le métal partait en barre grise), **précédé de `clampFireflies`** :
+  absorbait la poignée dans la porte et le métal partait en barre grise), et sur l'étiquette **4K** —
+  8,3 Mpx, pas de livres adaptatifs, donc pas de normale ni de profondeur — l'albédo seul est capturé sur
+  une grille **2 × 2** : 25 Mo au lieu de 99, et la fenêtre de luminance passe à 0,2 parce qu'un cadre à
+  12 échantillons rejette presque tous ses voisins à 0,055 (le mur et le sol restaient granuleux au 1:1).
+  Aller plus loin en floutant une copie quart-résolution — le vrai pyramid àrous — a été **mesuré puis
+  abandonné** : sur une rainure de 4 px ça nettoyait moins que la fenêtre élargie, et ça la remplissait
+  cinq fois. Un guide moyenné ne peut plus protéger ce qu'il ne voit plus, **précédé de `clampFireflies`** :
   un rayon qui regarde la bande LED en entier y dépose vingt fois l'énergie de son voisin, et un
   bilatéral *protège* ce genre de discontinuité — l'épi isolé ressort du 4K en point blanc. Le clamp ne
   touche un pixel que si son anneau est plat, ce qui laisse la trame du rotin intacte. **Ne pas monter
@@ -240,10 +246,12 @@ vantail à 45° dans l'image, avec son épaisseur réelle (`board(mat).t`).
   couronne, semelles), et le moteur physique lui-même : le stream QMC se répète et couvre quand même
   l'intervalle, les livres adaptatifs stoppent un pixel posé **sans perdre son compte d'échantillons**,
   `paintAccum` avec compteurs rend l'image exacte de leurs moyennes, l'échantillonneur GGX ne lance
-  jamais un rayon sous la surface, et le G-buffer tient trois cas — un décroché de facette que la
+  jamais un rayon sous la surface, et le G-buffer tient quatre cas — un décroché de facette que la
   luminance seule efface, une **objet sombre sur face claire** que seul l'albédo sauve, et une fenêtre de
   variance **non bornée** qui lisse mieux le plan et efface la feature en même temps (le cap est là
-  pour que la métrique et l'image soient d'accord).
+  pour que la métrique et l'image soient d'accord), et un **guide quart-résolution** qui protège la rainure
+  aussi bien que le guide pixel — vérifié de plus par la planche 960 rendue **octet pour octet identique**
+  à celle d'avant : ce qui est validé ne bouge pas quand l'étiquette 4K change.
 - **Hors ligne total** : pas d'ouvrier, pas de WASM, pas de texture externe — donc la copie portable
   `file://` (un seul fichier HTML) image aussi bien que le site.
 
