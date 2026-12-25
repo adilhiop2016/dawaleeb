@@ -1758,10 +1758,16 @@ document.getElementById('app').addEventListener('input', (e) => {
  * end the gesture on the first move. roomOf() does the clamping, so pulling a wall through the carcass
  * just stops the drawing where a flat stops being a flat. */
 let rdrag = null;
+/* The client point in the figure's own user units. Doing it by hand off `getBoundingClientRect` is wrong
+ * here: the room is drawn at its real aspect and the card is not, so Chrome fits the viewBox by height
+ * and letterboxes the sides — the scale is then the vertical one on BOTH axes, plus a left pad. A corner
+ * dragged with the pad ignored lands ~90 cm away from the cursor, and a purely vertical drag moves X.
+ * `getScreenCTM` already knows the preserveAspectRatio answer, so ask it instead of recomputing it. */
 const roomPoint = (svgEl, ev) => {
-  const r = svgEl.getBoundingClientRect();
-  const vb = String(svgEl.getAttribute('viewBox')).split(' ').map(Number);
-  return [vb[0] + ((ev.clientX - r.left) * vb[2]) / r.width, vb[1] + ((ev.clientY - r.top) * vb[3]) / r.height];
+  const m = svgEl.getScreenCTM();
+  if (!m) return [0, 0];
+  const p = new DOMPoint(ev.clientX, ev.clientY).matrixTransform(m.inverse());
+  return [p.x, p.y];
 };
 function roomEditPaint() {
   const host = document.querySelector('.roomedit');

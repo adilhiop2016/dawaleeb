@@ -11,7 +11,7 @@ Concepteur paramétrique d'armoires : modèle 3D, planche technique, débit, opt
 npm install
 npm run dev      # http://127.0.0.1:5178/
 npm test         # 225 tests du moteur
-npm run e2e      # 14 contrôles dans un vrai Chrome sur dist/ (voir CI, job `e2e`)
+npm run e2e      # 25 contrôles dans un vrai Chrome sur dist/ (voir CI, job `e2e`)
 npm run build    # dist/ (site) + dist-offline/index.html (fichier unique)
 npm run preview
 ```
@@ -42,7 +42,8 @@ une release doit chasser un vieux snapshot, pas à chaque push.
 
 Le workflow `ci` a trois jobs : **`test`** (les 225 tests du moteur sous `node --test`),
 **`e2e`** (le smoke `.e2e/smoke.mjs` : `dist/` est servi par `.e2e/serve.mjs`, un vrai Chrome
-headless ouvre la page, change une cote, enregistre un devis, imprime les quatre documents,
+headless ouvre la page, change une cote, **trace une pièce à la souris** (les deux axes du coin
+suivent le curseur, pas la lettre-box du `viewBox`), enregistre un devis, imprime les quatre documents,
 exporte le PNG et le CSV, puis passe en 430 × 932) et **`pages`** (déploiement). Le job `e2e`
 tourne sur **node 22** : node 20 n'a pas de `WebSocket` global, et c'est par là que le pilote
 parle à Chrome. `pages` ne dépend que de `test` — une panne de Chrome dans le runner ne doit pas

@@ -152,6 +152,77 @@ async function main() {
     ok('switching the room off gives the old sheet back', roomGone);
     await cdp.evaluate(`click(document.querySelector('[data-act="tab"][data-v="editor"]'))`);
     await cdp.waitFor(() => !!document.querySelector('[data-bind="global.L"]'));
+    /* ---------- the traced room: a hand-drawn ring is a drawing decision, never a cut-list one ----------
+     * The unit tests prove roomOf() widens the ring around the carcass; nothing here yet proved that the
+     * button a shop actually presses exists, that the typed fields lock when they stop being true, and
+     * that a diagonal wall does not leak NaN into the printed sheet. */
+    await cdp.evaluate(`(function(){ const c = document.querySelector('[data-bind="room.on"]');
+      c.checked = true; c.dispatchEvent(new Event('input', { bubbles: true })); })()`);
+    await cdp.waitFor(() => !!document.querySelector('[data-act="room-shape"]'));
+    await cdp.evaluate(`click(document.querySelector('[data-act="tab"][data-v="sheet"]'))`);
+    await cdp.waitFor(() => !!document.querySelector('.nomen .foot'));
+    const cutTyped = await piecesNow();
+    await cdp.evaluate(`click(document.querySelector('[data-act="tab"][data-v="editor"]'))`);
+    await cdp.waitFor(() => !!document.querySelector('[data-act="room-shape"]'));
+    await cdp.evaluate(`click(document.querySelector('[data-act="room-shape"]'))`);
+    await cdp.waitFor(() => document.querySelectorAll('.roomedit [data-h^="c"]').length >= 4);
+    const traced = await cdp.evaluate(`({
+      handles: document.querySelectorAll('.roomedit [data-h^="c"]').length,
+      locked: ['L', 'D', 'off'].every((k) => document.querySelector('[data-bind="room.' + k + '"]').disabled),
+    })`);
+    await cdp.evaluate(`click(document.querySelector('[data-act="tab"][data-v="sheet"]'))`);
+    await cdp.waitFor(() => !!document.querySelector('.nomen .foot'));
+    const planTraced = await cdp.evaluate(`(function(){
+      const s = [...document.querySelectorAll('.sheet svg')].map((x) => x.outerHTML).join('');
+      return { junk: /NaN|undefined/.test(s), metres: /\\d,\\d\\d × \\d,\\d\\d/.test(s) };
+    })()`);
+    ok('tracing the walls leaves the cut list alone and the plan clean',
+      traced.handles === 4 && traced.locked && (await piecesNow()) === cutTyped && !planTraced.junk && planTraced.metres,
+      `${traced.handles} sommets · ${cutTyped} pièces · fields locked ${traced.locked} · NaN ${planTraced.junk}`);
+    await cdp.evaluate(`click(document.querySelector('[data-act="tab"][data-v="editor"]'))`);
+    await cdp.waitFor(() => !!document.querySelector('.roomedit [data-h="c1"]'));
+    const cornerAt = () => cdp.evaluate(`(function(){ const el = document.querySelector('.roomedit [data-h="c1"]');
+      return [Number(el.getAttribute('cx')), Number(el.getAttribute('cy'))]; })()`);
+    /* Two drags, because the bug was in the mapping and not in the handler: the figure fits its own
+     * viewBox to the card, and the card is wider than the room, so Chrome letterboxes the sides. Reading
+     * the pointer off `getBoundingClientRect` alone scaled X by the wrong factor AND ignored the pad —
+     * a horizontal pull moved the corner by a centimetre while a purely vertical one slid it 90 cm. */
+    const cA = await cornerAt();
+    await cdp.evaluate(`drag(document.querySelector('.roomedit [data-h="c1"]'), -70, 0)`);
+    await cdp.wait(200);
+    const cB = await cornerAt();
+    ok('a horizontal pull moves a corner sideways and nothing else',
+      Math.abs(cB[0] - cA[0]) > 20 && Math.abs(cB[1] - cA[1]) < 2, `${cA} → ${cB}`);
+    const cC = await cornerAt();
+    await cdp.evaluate(`drag(document.querySelector('.roomedit [data-h="c1"]'), 0, -60)`);
+    await cdp.wait(200);
+    const cD = await cornerAt();
+    ok('a vertical pull opens the depth without dragging the wall',
+      Math.abs(cD[1] - cC[1]) > 20 && Math.abs(cD[0] - cC[0]) < 2, `${cC} → ${cD}`);
+    await cdp.evaluate(`click(document.querySelector('[data-act="room-add"]'))`);
+    await cdp.wait(150);
+    const five = await cdp.evaluate(`document.querySelectorAll('.roomedit [data-h^="c"]').length`);
+    await cdp.evaluate(`click(document.querySelector('[data-act="room-del"]'))`);
+    await cdp.wait(150);
+    const four = await cdp.evaluate(`document.querySelectorAll('.roomedit [data-h^="c"]').length`);
+    ok('a sommet is added and removed without breaking the ring', five === 5 && four === 4, `${five} → ${four}`);
+    await cdp.evaluate(`click(document.querySelector('[data-act="room-rect"]'))`);
+    await cdp.waitFor(() => !document.querySelector('.roomedit [data-h^="c"]'));
+    const backRect = await cdp.evaluate(`({
+      handles: document.querySelectorAll('.roomedit [data-h^="c"]').length,
+      free: !document.querySelector('[data-bind="room.L"]').disabled,
+    })`);
+    await cdp.evaluate(`click(document.querySelector('[data-act="tab"][data-v="sheet"]'))`);
+    await cdp.waitFor(() => !!document.querySelector('.nomen .foot'));
+    const planRect = await cdp.evaluate(`(function(){
+      const s = [...document.querySelectorAll('.sheet svg')].map((x) => x.outerHTML).join('');
+      return /NaN|undefined/.test(s);
+    })()`);
+    ok('« Rectangle » returns the typed fields and the same pieces',
+      backRect.handles === 0 && backRect.free && (await piecesNow()) === cutTyped && !planRect,
+      `${backRect.handles} sommets · editable ${backRect.free}`);
+    await cdp.evaluate(`click(document.querySelector('[data-act="tab"][data-v="editor"]'))`);
+    await cdp.waitFor(() => !!document.querySelector('[data-bind="global.L"]'));
     // The close-up is a lens switch on the render card: it selects, it survives the settings file, it
     // goes back, and it must not quietly spin up a path tracer the shop did not press.
     const framed = await cdp.evaluate(`(function(){
