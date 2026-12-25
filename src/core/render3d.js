@@ -69,9 +69,14 @@ export function createRender3d(opts = {}) {
     self.sample = 0;
     self.finished = false;
     self.t0 = 0;
+    /* The tier, not the checkbox, decides whether a frame is a photograph. A draft is the "is the
+     * geometry right" check and it carries eight samples per pixel: run a bright-pass over that and
+     * every grain spike smears into its neighbours, and the fog that comes back looks like a broken
+     * render rather than a fast one. So the switches can only ever turn a pass OFF — a مسودة stays
+     * raw whatever the shop left ticked. */
     self.post = {
-      bloom: camOpts.glow == null ? size.post : !!camOpts.glow,
-      denoise: camOpts.smooth == null ? size.post : !!camOpts.smooth,
+      bloom: size.post && camOpts.glow !== false,
+      denoise: size.post && camOpts.smooth !== false,
       vignette: camOpts.vignette == null ? (size.post ? 0.16 : 0) : camOpts.vignette,
     };
     self.accum = new Float32Array(size.w * size.h * 3);

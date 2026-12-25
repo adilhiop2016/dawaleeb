@@ -524,9 +524,9 @@ function renderCard() {
         .map(([k, lab]) => `<button class="mini ${rd.frame === k ? 'on' : ''}" data-act="rd-frame" data-v="${k}" title="${AR ? 'تأطير الصورة' : 'Cadrage de l’image'}">${AR ? lab.split(' · ')[0] : lab.split(' · ')[1]}</button>`).join('')}</span>
     </div>
     <div class="row">
-      <label class="f" title="${AR ? 'ملابس واضحة والخلفية ناعمة، بحال تصوير أتيليه' : 'Vêtements nets, fond doux, comme en studio'}"><input type="checkbox" data-act="rd-dof" ${rd.dof ? 'checked' : ''}>${AR ? 'عمق ميداني' : 'Profondeur de champ'}</label>
-      <label class="f" title="${AR ? 'انتشار ضوء الشرائط على الألواح' : 'Le halo des bandeaux sur les panneaux'}"><input type="checkbox" data-act="rd-glow" ${rd.glow ? 'checked' : ''}>${AR ? 'توهّج' : 'Halo'}</label>
-      <label class="f" title="${AR ? 'تنعيم الحبيبات الناتجة عن قلّة العيّنات' : 'Lisse le grain dû au faible nombre d’échantillons'}"><input type="checkbox" data-act="rd-smooth" ${rd.smooth ? 'checked' : ''}>${AR ? 'تنعيم الحبيبات' : 'Dégrainage'}</label>
+      <label class="f" title="${size.w >= 640 ? bi('ملابس واضحة والخلفية ناعمة، بحال تصوير أتيليه', 'Vêtements nets, fond doux, comme en studio') : bi('المسودة كتبقى خام: قرص الفلو كيصغّر من حدّة الصورة', 'La مسودة reste brute : le disque y fait deux pixels')}"><input type="checkbox" data-act="rd-dof" ${size.w >= 640 ? '' : 'disabled'} ${rd.dof ? 'checked' : ''}>${AR ? 'عمق ميداني' : 'Profondeur de champ'}</label>
+      <label class="f" title="${size.post ? bi('انتشار ضوء الشرائط على الألواح', 'Le halo des bandeaux sur les panneaux') : bi('كيخدم على الصورة نهائية و4K فقط: المسودة والمعاينة خام', 'À partir de l’image finale : les tailles rapides restent brutes')}"><input type="checkbox" data-act="rd-glow" ${size.post ? '' : 'disabled'} ${rd.glow ? 'checked' : ''}>${AR ? 'توهّج' : 'Halo'}</label>
+      <label class="f" title="${size.post ? bi('تنعيم الحبيبات الناتجة عن قلّة العيّنات', 'Lisse le grain dû au faible nombre d’échantillons') : bi('كيخدم على الصورة نهائية و4K فقط: المسودة والمعاينة خام', 'À partir de l’image finale : les tailles rapides restent brutes')}"><input type="checkbox" data-act="rd-smooth" ${size.post ? '' : 'disabled'} ${rd.smooth ? 'checked' : ''}>${AR ? 'تنعيم الحبيبات' : 'Dégrainage'}</label>
     </div>
     <div class="row">
       <label class="f">${AR ? 'الزاوية' : 'Azimut'}<input type="range" min="-52" max="52" step="1" value="${rd.az}" data-act="rd-az"></label>

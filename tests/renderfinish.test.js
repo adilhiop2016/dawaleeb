@@ -304,3 +304,22 @@ test('a hamper is rattan and a closed box carries a label', () => {
   assert.ok(label.aabb[4] > Math.max(...body.map((x) => x.aabb[5])), 'the label sits proud of the front wall');
   assert.ok(rs.prims.some((x) => x.part === 'gap' && x.prop === label.prop), 'with a seam under the lid');
 });
+
+test('the finish belongs to the tier, not to the checkbox', () => {
+  /* A draft with the boxes left ticked came back as fog: a bright pass run over eight samples per
+   * pixel spreads every grain spike into its neighbours, and the shop reads that as a broken render.
+   * The switches may clear a pass, never force one onto a size that is meant to stay raw. */
+  const p = base();
+  const view = { contents: true, lamp: 'studio', strip: true, frame: 'full' };
+  const cam = { az: 25, el: 11, glow: true, smooth: true };
+  const draft = createRender3d({}).build(p, view, cam, 'draft').post;
+  assert.equal(draft.bloom, false, 'no halo on a مسودة');
+  assert.equal(draft.denoise, false, 'no smoothing on a مسودة');
+  assert.equal(draft.vignette, 0, 'and no lens falloff either');
+  const shot = createRender3d({}).build(p, view, cam, 'final').post;
+  assert.equal(shot.bloom, true, 'the photographic tiers still take the finish');
+  assert.equal(shot.denoise, true);
+  const cleared = createRender3d({}).build(p, view, { ...cam, glow: false }, 'ultra').post;
+  assert.equal(cleared.bloom, false, 'a box the shop cleared is respected');
+  assert.equal(cleared.denoise, true);
+});

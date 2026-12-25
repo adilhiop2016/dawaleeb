@@ -138,6 +138,9 @@ vantail à 45° dans l'image, avec son épaisseur réelle (`board(mat).t`).
   un plantage. `tick(budgetMs)` découpe maintenant `budget × ~190 px` par passe — une ligne à 4K — et
   la page garde la main. Un test le fige (« a 4K tick stays inside its budget »).
 - **La finition photographique** (linear, avant le tonemap) : trois cases sous les tailles —
+  **grisées sur مسودة و معاينة** : une taille rapide reste brute, une case peut donc *retirer* une
+  passe, jamais l'imposer (laissé « توهّج » coché sur une مسودة, le bright-pass étalait chaque pic de
+  grain sur ses voisins et le draft revenait en brouillard — mean 150 au lieu de 122) —
   **عمق ميداني** (mise au point : lentille mince dans `cameraFor`, `aperture` √ distance focale, le
   linge net et le fond doux — fermée d'office sous 640 px, où le disque de flou fait 2 px et se lit
   comme du bruit), **توهّج** (`bloom` : passe-haut sur la luminance, flou séparable, remise à l'échelle
