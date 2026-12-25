@@ -1,4 +1,4 @@
-const CACHE = 'dawaleeb-v2';
+const CACHE = 'dawaleeb-v3';
 const BASE = self.location.href.replace(/sw\.js$/, '');
 const SHELL = [BASE, BASE + 'index.html', BASE + 'manifest.webmanifest', BASE + 'icons/icon-192.png', BASE + 'icons/icon-512.png'];
 
@@ -14,6 +14,17 @@ self.addEventListener('activate', (e) => {
   self.clients.claim();
 });
 
+/* A hashed bundle is content-addressed, so caching it forever is correct. Anything else
+ * (icons, manifest, and the shell snapshot GitHub keeps for 10 minutes) has to be refreshed
+ * behind the reply, otherwise an atelier keeps the app it installed weeks ago. */
+function revalidate(req) {
+  fetch(req, { cache: 'reload' })
+    .then((res) => {
+      if (res.ok) caches.open(CACHE).then((c) => c.put(req, res.clone()));
+    })
+    .catch(() => {});
+}
+
 self.addEventListener('fetch', (e) => {
   const req = e.request;
   if (req.method !== 'GET') return;
@@ -22,7 +33,7 @@ self.addEventListener('fetch', (e) => {
 
   if (req.mode === 'navigate') {
     e.respondWith(
-      fetch(req)
+      fetch(req, { cache: 'reload' })
         .then((res) => {
           caches.open(CACHE).then((c) => c.put(BASE + 'index.html', res.clone()));
           return res;
@@ -34,12 +45,16 @@ self.addEventListener('fetch', (e) => {
 
   e.respondWith(
     caches.match(req).then(
-      (hit) =>
-        hit ||
-        fetch(req).then((res) => {
+      (hit) => {
+        if (hit) {
+          if (!url.pathname.includes('/assets/')) revalidate(req);
+          return hit;
+        }
+        return fetch(req).then((res) => {
           if (res.ok) caches.open(CACHE).then((c) => c.put(req, res.clone()));
           return res;
-        })
+        });
+      }
     )
   );
 });

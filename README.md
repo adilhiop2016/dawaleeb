@@ -30,9 +30,17 @@ sur une clé USB et double-cliquer `index.html` : éditeur, planche, nomenclatur
 impression PDF fonctionnent sans serveur ni internet ; les projets restent dans le
 `localStorage` du poste. Le service worker et le manifest ne s'activent qu'en `http(s)`.
 
+Le service worker (`public/sw.js`) recharge toujours `index.html` (`fetch(req, { cache: 'reload' })`) :
+GitHub Pages sert le document avec `max-age=600`, donc sans cela un atelier qui redémarre l'appli
+après une mise en ligne voit encore l'interface de la veille — vérifié en comparant le bundle chargé
+(`index-CvkHuBar.js` en cache contre `index-Cj1Iwp5C.js` en ligne). Les fichiers sous `/assets/` sont
+hashés, donc nommés par contenu : ils restent en cache-first. Icônes et manifeste, eux, se revalident
+en arrière-plan derrière la réponse. `CACHE = 'dawaleeb-v3'` fige le shell installé ; à changer quand
+une release doit chasser un vieux snapshot, pas à chaque push.
+
 ### CI · ce que vérifie GitHub
 
-Le workflow `ci` a trois jobs : **`test`** (les 188 tests du moteur sous `node --test`),
+Le workflow `ci` a trois jobs : **`test`** (les 218 tests du moteur sous `node --test`),
 **`e2e`** (le smoke `.e2e/smoke.mjs` : `dist/` est servi par `.e2e/serve.mjs`, un vrai Chrome
 headless ouvre la page, change une cote, enregistre un devis, imprime les quatre documents,
 exporte le PNG et le CSV, puis passe en 430 × 932) et **`pages`** (déploiement). Le job `e2e`
