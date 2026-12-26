@@ -9,6 +9,7 @@
     "preview": "vite preview --port 5178 --host 127.0.0.1",
     "test": "node --test tests/*.test.js",
     "e2e": "node .e2e/smoke.mjs",
+    "golden": "node .e2e/golden.mjs",
     "icons": "node scripts/make-icons.mjs"
   },
   "devDependencies": {

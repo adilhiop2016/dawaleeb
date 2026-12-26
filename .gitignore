@@ -7,3 +7,5 @@ dev.err
 .DS_Store
 dist-offline/
 scratch/
+
+.e2e/golden/actual/

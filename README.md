@@ -12,6 +12,7 @@ npm install
 npm run dev      # http://127.0.0.1:5178/
 npm test         # 229 tests du moteur
 npm run e2e      # 25 contrôles dans un vrai Chrome sur dist/ (voir CI, job `e2e`)
+npm run golden   # 10 captures de référence + géométrie papier, à ±1/255 près
 npm run build    # dist/ (site) + dist-offline/index.html (fichier unique)
 npm run preview
 ```
@@ -48,6 +49,24 @@ exporte le PNG et le CSV, puis passe en 430 × 932) et **`pages`** (déploiement
 tourne sur **node 22** : node 20 n'a pas de `WebSocket` global, et c'est par là que le pilote
 parle à Chrome. `pages` ne dépend que de `test` — une panne de Chrome dans le runner ne doit pas
 bloquer le site.
+
+### `npm run golden` · la porte des captures
+
+`.e2e/golden.mjs` rouvre les mêmes écrans que le dossier de développement (`Dawaleeb-screens/`) sur
+`dist/` et les compare pixel par pixel aux images de `.e2e/golden/baseline/` : **un canal ne bouge que
+d'un pas de 8 bits, et sur une part bornée de l'image** (0,2 % sur desktop, 2 % sur téléphone où le
+texte en DPR 2 respire). Le pilote dresse aussi la **géométrie papier** — `page: a3sheet` calculé,
+bandes 112×123 mm en A4 contre 163×173,6 mm en A3, les règles `@page` lues dans la CSSOM — parce
+qu'aucune capture ne peut montrer une taille de page.
+
+Vérifié dans les deux sens : rejoué deux fois, l'écart est de **0 pixel** sur les dix cadres (le tracé
+SVG est déterministe) ; un seul hexe de l'accent (`#d0021b → #c01020`) fait tomber **8 cadres sur 10**
+avec un pas maximal de 16, et les feuilles d'étiquettes restent `SAME` puisqu'elles n'utilisent pas
+cette couleur. Après un changement visuel voulu : `npm run golden -- --update`, puis relire les images.
+
+**Les baselines viennent d'un Windows rendu.** Chrome dessine les polices arabes différemment sous
+Linux, donc cette porte est locale — l'intégrer au job `e2e` ferait échouer chaque PR sans rien prouver.
+C'est le contrôle à passer avant et après toute retouche matière, lumière ou tone mapping.
 
 ## Organisation
 
