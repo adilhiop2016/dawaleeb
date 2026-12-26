@@ -10,8 +10,8 @@ Concepteur paramétrique d'armoires : modèle 3D, planche technique, débit, opt
 ```bash
 npm install
 npm run dev      # http://127.0.0.1:5178/
-npm test         # 234 tests du moteur
-npm run e2e      # 25 contrôles dans un vrai Chrome sur dist/ (voir CI, job `e2e`)
+npm test         # 239 tests du moteur
+npm run e2e      # 26 contrôles dans un vrai Chrome sur dist/ (voir CI, job `e2e`)
 npm run golden   # 10 captures de référence + géométrie papier, à ±1/255 près
 npm run build    # dist/ (site) + dist-offline/index.html (fichier unique)
 npm run preview
@@ -41,7 +41,7 @@ une release doit chasser un vieux snapshot, pas à chaque push.
 
 ### CI · ce que vérifie GitHub
 
-Le workflow `ci` a trois jobs : **`test`** (les 234 tests du moteur sous `node --test`),
+Le workflow `ci` a trois jobs : **`test`** (les 239 tests du moteur sous `node --test`),
 **`e2e`** (le smoke `.e2e/smoke.mjs` : `dist/` est servi par `.e2e/serve.mjs`, un vrai Chrome
 headless ouvre la page, change une cote, **trace une pièce à la souris** (les deux axes du coin
 suivent le curseur, pas la lettre-box du `viewBox`), enregistre un devis, imprime les quatre documents,
@@ -83,6 +83,7 @@ C'est le contrôle à passer avant et après toute retouche matière, lumière o
 | `src/core/rules.js` | moteur d'avis (tiroir > 90 cm, plateau > 80 cm, porte > 240 cm, profondeur de tiroir, **pièces contre le fil / hors-format du plateau retenu**) |
 | `src/core/nest.js` | placement guillotine **par matériau** (format du plateau venant du projet), **sens du fil**, **12 stratégies tri×insertion**, **stock de chutes**, remplissage et perte |
 | `src/core/cnc.js` | perçages 32 mm et fraisages ⌀35, export XML + points |
+| `src/core/dxf.js` | **DXF R12 ASCII sans dépendance** : `sheetsDxf()` (plateaux + pièces placés + flèche du fil + couches par matière) et `partsDxf()` (pièces à leur origine + un cercle par perçage, couche par outil) |
 | `src/core/price.js` | coût matière **en feuilles débitées** (ou surface nette), **plateaux évités par le stock**, marge, prix client |
 | `src/core/storage.js` | projets multiples (localStorage), import/export JSON |
 | `src/core/share.js` | **lien de partage** : le projet compressé (gzip) voyage dans le fragment `#p=…` de l'URL — le navigateur n'envoie jamais le fragment, aucun serveur |
@@ -455,6 +456,14 @@ vantail à 45° dans l'image, avec son épaisseur réelle (`board(mat).t`).
   avec l'étagère de l'atelier.
 - `CNC XML` — pièces + chants + perçages, avec `material` / `material-name` / `thickness` par pièce.
 - `CSV points` — une ligne par perçage (repère, X, Y, outil).
+- **`DXF débit` / `DXF perçage`** — deux dessins **R12 en ASCII, écrits à la main** (`dxf.js`, aucune
+  dépendance) : le premier pose chaque plateau de la nomenclature avec ses boards à leur place, la
+  boundary du format fournisseur, une **flèche de sens du fil** par pièce grainée et la couche `MEL-18-CHN`
+  par matière ; le second aligne les pièces une à une à leur propre origine avec **un cercle par perçage**,
+  la couche `TOOL2_D35` portant l'outil et son diamètre. R12 (AC1009) parce que c'est le plus vieux dialecte
+  qu'une scie de 1998 et un DAO moderne ouvrent tous les deux : `POLYLINE` / `VERTEX` / `CIRCLE` / `TEXT`,
+  pas d'entité post-1997, pas d'UTF-8 (les libellés arabes passent par `ascii()` — la machine garde la
+  cote, l'atelier garde le nom). Validé en relisant les deux fichiers avec **ezdxf 1.4.5 : 0 erreur**.
 - `JSON` — sauvegarde du projet, transférable entre machines.
 - **ZIP de l’atelier entier** — bouton « نسخة احتياطية ZIP ↓ » (carte المشاريع المحفوظة) : projets,
   carnet clients, réglages, ferrures et chutes dans **une archive** nommée `dawaleeb-sauvegarde-AAAA-MM-JJ.zip`,

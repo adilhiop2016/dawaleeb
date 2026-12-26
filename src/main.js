@@ -17,6 +17,7 @@ import {
   downloadJson, downloadText, pickJson,
 } from './core/storage.js';
 import { cncModel, toXml, toPointsCsv } from './core/cnc.js';
+import { sheetsDxf, partsDxf } from './core/dxf.js';
 import { packProject, unpackProject } from './core/share.js';
 import { POOL_KEY, readPool, writePool, mergeStock } from './core/pool.js';
 import { qrSvg } from './core/qr.js';
@@ -1129,6 +1130,8 @@ function prodTab() {
         <button class="btn" data-act="csv">CSV ${lang === 'ar' ? 'لائحة' : 'débit'}</button>
         <button class="btn red" data-act="cnc-xml">CNC XML ↓</button>
         <button class="btn" data-act="cnc-pts">CSV ${lang === 'ar' ? 'نقاط الثقب' : 'points de perçage'}</button>
+        <button class="btn" data-act="dxf-sheet">DXF ${lang === 'ar' ? 'القص' : 'débit'}</button>
+        <button class="btn" data-act="dxf-parts">DXF ${lang === 'ar' ? 'الثقب' : 'perçage'}</button>
         <label class="f"><input type="checkbox" data-act="dense" ${dense ? 'checked' : ''}>${lang === 'ar' ? 'صفوف كل 32mm' : 'Rangs tous les 32 mm'}</label>
         <span class="chip">⌀5 / ⌀35×13 / ⌀10 · ${lang === 'ar' ? 'الأصل = الزاوية الأمامية اليسرى للوجه' : 'origine = angle avant-gauche, face recto'}</span>
       </div>
@@ -1703,6 +1706,10 @@ document.getElementById('app').addEventListener('click', async (e) => {
   } else if (act === 'cnc-pts') {
     const m = cncModel(state, { dense });
     downloadText(toPointsCsv(m), `points-${state.meta.ref || 'armoire'}.csv`, 'text/csv;charset=utf-8;');
+  } else if (act === 'dxf-sheet') {
+    downloadText(sheetsDxf(currentPlan(), { ref: state.meta.ref }), `debit-${state.meta.ref || 'armoire'}.dxf`, 'application/dxf');
+  } else if (act === 'dxf-parts') {
+    downloadText(partsDxf(cncModel(state, { dense }), { ref: state.meta.ref }), `percage-${state.meta.ref || 'armoire'}.dxf`, 'application/dxf');
   }
 });
 

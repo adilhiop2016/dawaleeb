@@ -325,6 +325,26 @@ async function main() {
     ok('the week exports a spreadsheet with totals', /TOTAL/.test(body) && body.split('\n').length > 3,
       `${body.split('\n').length} lines`);
 
+    /* The saw and the drilling beam take a drawing, not a table — so what is checked here is the file the
+     * machine opens: paired group codes, an EOF it can find, and the entity counts it will cut. */
+    await cdp.evaluate(`click(document.querySelector('[data-act="dxf-sheet"]'))`);
+    await cdp.waitFor(() => (window.__dl || []).some((d) => /^debit-.*\.dxf$/.test(d.name)), 6000);
+    await cdp.evaluate(`click(document.querySelector('[data-act="dxf-parts"]'))`);
+    await cdp.waitFor(() => (window.__dl || []).some((d) => /^percage-.*\.dxf$/.test(d.name)), 6000);
+    const dxfs = (await cdp.downloads()).filter((d) => /\.dxf$/.test(d.name));
+    const drawings = dxfs.map((d) => {
+      const lines = d.text.replace(/\r\n$/, '').split('\r\n');
+      const of = (t) => lines.filter((l, i) => l.trim() === '0' && lines[i + 1] === t).length;
+      return {
+        name: d.name, aligned: lines.length % 2 === 0, eof: lines[lines.length - 1] === 'EOF',
+        ascii: !/[^\x20-\x7e]/.test(lines.join(' ')), poly: of('POLYLINE'), circle: of('CIRCLE'), text: of('TEXT'),
+      };
+    });
+    ok('the saw and the beam each get a readable R12 drawing',
+      drawings.length === 2 && drawings.every((s) => s.aligned && s.eof && s.ascii && s.poly > 10 && s.text > 1)
+      && drawings[0].circle === 0 && drawings[1].circle > 20,
+      drawings.map((s) => `${s.name}: ${s.poly} poly, ${s.circle} circles, ${s.text} labels, EOF=${s.eof}`).join(' · '));
+
     /* ---------- the phone ---------- */
     await cdp.send('Emulation.setDeviceMetricsOverride', { width: 430, height: 932, deviceScaleFactor: 2, mobile: true });
     await cdp.evaluate(`click(document.querySelector('[data-act="tab"][data-v="prod"]'))`);
