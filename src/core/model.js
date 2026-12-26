@@ -113,11 +113,20 @@ function cleanSections(stored, p) {
   return out.length ? out : [Math.round(L / 2)];
 }
 
+/* The shape this build writes. hydrate() already fills every field an older draft can lack, but it had to
+ * guess from missing keys; the stamp lets a later build branch on what was actually stored instead.
+ * Bump it whenever a saved field changes meaning, and teach hydrate the old shape before you do. */
+export const SCHEMA = 3;
+
 export function hydrate(p) {
   if (!p || !Array.isArray(p.modules)) return defaultProject();
   const d = defaultProject();
-  const view = { ...d.view, ...(p.view || {}) };
-  if (!view.quality) view.quality = view.shade ? 'shaded' : 'line';
+  const storedView = p.view || {};
+  const view = { ...d.view, ...storedView };
+  // A draft saved before the quality selector existed carries only the old shade switch. Left alone, the
+  // default below repaints a shop's flat line drawing shaded the moment the file opens, so honour what was
+  // actually stored. qualityOf() covers a hand-written JSON that has neither key.
+  if (!storedView.quality && 'shade' in storedView) view.quality = storedView.shade ? 'shaded' : 'line';
   const stored = p.global || {};
   const mat = { ...d.global.mat, ...(stored.mat || {}) };
   if (!stored.mat && stored.panel) {
@@ -164,11 +173,13 @@ export function hydrate(p) {
     })),
   };
   out.sections = cleanSections(p.sections, out);
+  out.schema = SCHEMA;
   return out;
 }
 
 export function defaultProject() {
   return {
+    schema: SCHEMA,
     meta: {
       name: 'دولاب غرفة النوم', client: '', clientPhone: '', clientCity: '', ref: '', date: new Date().toISOString().slice(0, 10),
       shop: '', phone: '', city: '', tva: 0, acompte: 30, validity: 15, notes: '', payments: [],

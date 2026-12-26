@@ -10,7 +10,7 @@ Concepteur paramétrique d'armoires : modèle 3D, planche technique, débit, opt
 ```bash
 npm install
 npm run dev      # http://127.0.0.1:5178/
-npm test         # 229 tests du moteur
+npm test         # 234 tests du moteur
 npm run e2e      # 25 contrôles dans un vrai Chrome sur dist/ (voir CI, job `e2e`)
 npm run golden   # 10 captures de référence + géométrie papier, à ±1/255 près
 npm run build    # dist/ (site) + dist-offline/index.html (fichier unique)
@@ -41,7 +41,7 @@ une release doit chasser un vieux snapshot, pas à chaque push.
 
 ### CI · ce que vérifie GitHub
 
-Le workflow `ci` a trois jobs : **`test`** (les 229 tests du moteur sous `node --test`),
+Le workflow `ci` a trois jobs : **`test`** (les 234 tests du moteur sous `node --test`),
 **`e2e`** (le smoke `.e2e/smoke.mjs` : `dist/` est servi par `.e2e/serve.mjs`, un vrai Chrome
 headless ouvre la page, change une cote, **trace une pièce à la souris** (les deux axes du coin
 suivent le curseur, pas la lettre-box du `viewBox`), enregistre un devis, imprime les quatre documents,
@@ -96,6 +96,25 @@ C'est le contrôle à passer avant et après toute retouche matière, lumière o
 | `src/core/labels.js` | **planche d'étiquettes** : `labelRows()` une ligne par pièce (repère, devis, matière, position sur le plateau, rotation), `labelSheetHtml()` 15 autocollants 62 × 40 mm par A4, chacun avec son QR |
 | `src/core/png.js` | **SVG → PNG** : `prepareSvg()` répare le `xmlns` et les tailles portées par le CSS, `pngFromSvg()` rasterise sur un canvas à l'échelle demandée |
 | `src/core/backup.js` | **ZIP sans dépendance** : en-têtes locaux + répertoire central + EOCD écrits à la main, CRC-32 table, noms UTF-8 — `collectBackup()` / `readBackup()` / `applyBackup()` |
+
+### Le format sauvegardé · إصدار الملف
+
+`src/core/model.js` exporte `SCHEMA` (3 aujourd'hui) : chaque projet enregistré porte la forme qui l'a
+écrit, et `hydrate()` ramène n'importe quel fichier à cette forme. C'est le seul point de passage —
+reprise automatique, ouverture du carnet, duplication, import JSON, lien `#p=` et plan de la semaine.
+Trois règles, tenues par `tests/schema.test.js` :
+
+- un brouillon **sans tampon** est reconstruit à partir des clés encore vivantes (`global.panel` /
+  `global.back` deviennent des panneaux du catalogue, le `materials.slide.mad` à chiffres unique est la
+  glisse de 50 cm, `room`, `view` et les prix manquants viennent des défauts), puis il repart stampé ;
+- un fichier **plus récent que le build** s'ouvre quand même : les clés inconnues sont gardées, jamais
+  effacées, seul le tampon revient à `SCHEMA` — un devis ne se perd pas parce qu'il a été enregistré sur
+  le poste du voisin ;
+- `view.quality` se déduit de l'ancien `shade` **seulement** quand l'enregistrement n'a pas de `quality`,
+  sinon un dessin resté en trait plat s'ouvrirait ombré.
+
+Dans l'autre sens : on **enseigne d'abord l'ancienne forme à `hydrate()`**, puis on incrémente `SCHEMA`.
+`readBackup()` contrôle le CRC-32 de chaque entrée du ZIP avant de restaurer quoi que ce soit.
 
 ## Rendu · الرسم
 
