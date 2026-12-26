@@ -1313,6 +1313,32 @@ export function samplePixel(scene, cam, ix, iy, w, h, sample, rng, out3, gout) {
   return out3;
 }
 
+/* One sample is unbiased and unbounded. A diffuse ray that happens to land whole on the LED strip
+ * measures the lamp once and pays for it with a spike several times the pixel's own average, and the
+ * running mean carries that grain for the rest of the frame: at eight samples it is still a white dot
+ * twenty steps above a matte front, and only the final tier is allowed a denoiser to clean it.
+ *
+ * The ceiling comes from the samples this pixel already holds, so a genuinely bright area — where the
+ * mean is high because the light really is there — keeps everything it traced, while a spike standing
+ * over a flat neighbourhood is folded back into it. The first sample has no neighbourhood, so it is
+ * measured against the frame's own p99 (≈1.9 linear) instead of against nothing. Dividing all three
+ * channels by one factor keeps the hue: a clamp must not tint. */
+const CAP_FIRST = 1.9;
+const CAP_FLOOR = 0.42;
+const CAP_REL = 2.4;
+
+export function capSample(accum, o, n, c) {
+  const y = c[0] * 0.2126 + c[1] * 0.7152 + c[2] * 0.0722;
+  if (y <= 0) return c;
+  const cap = n > 0 ? CAP_FLOOR + (CAP_REL * (accum[o] + accum[o + 1] + accum[o + 2])) / (3 * n) : CAP_FIRST;
+  if (y <= cap) return c;
+  const k = cap / y;
+  c[0] *= k;
+  c[1] *= k;
+  c[2] *= k;
+  return c;
+}
+
 /* One sweep of a row band added into the linear accumulator. Without `opts`, every pixel receives the
  * named sweep's sample. With per-pixel `counts`, a converged flat area can stop early while a noisy
  * chant edge keeps its budget, and the paint divides each pixel by the samples it actually took. */
@@ -1326,6 +1352,7 @@ export function sampleBand(scene, cam, w, h, y0, y1, sample, rng, accum, opts) {
   const threshold = opts && opts.threshold ? opts.threshold : 0;
   const minSamples = opts && opts.minSamples != null ? opts.minSamples : 6;
   const qmc = opts && opts.qmc;
+  const clamp = !opts || opts.clamp !== false;
   const seed = opts && opts.seed ? opts.seed : 0;
   const fixedMax = typeof max === 'number' ? max : 0;
   const gnorm = opts && opts.normal;
@@ -1353,6 +1380,7 @@ export function sampleBand(scene, cam, w, h, y0, y1, sample, rng, accum, opts) {
         gbuf[6] = 0;
       }
       samplePixel(scene, cam, ix, iy, w, h, n, stream, c, gbuf);
+      if (clamp) capSample(accum, o, counts ? n : sample, c);
       accum[o] += c[0];
       accum[o + 1] += c[1];
       accum[o + 2] += c[2];

@@ -10,7 +10,7 @@ import assert from 'node:assert/strict';
 import { defaultProject, clone } from '../src/core/model.js';
 import { BOARDS } from '../src/core/materials.js';
 import { sceneOf, cameraFor } from '../src/core/scene.js';
-import { prepare, mulberry32, paintAccum, materialOf, bumpNormal, denoise, clampFireflies, bloom, samplePixel, sampleBand, createQmc, sampleVNDF } from '../src/core/trace.js';
+import { prepare, mulberry32, paintAccum, materialOf, bumpNormal, denoise, clampFireflies, capSample, bloom, samplePixel, sampleBand, createQmc, sampleVNDF } from '../src/core/trace.js';
 import { RENDER_SIZES, createRender3d } from '../src/core/render3d.js';
 
 const base = () => clone(defaultProject());
@@ -741,4 +741,53 @@ test('the coarse albedo grid collects exactly the pixels it covers', () => {
   assert.equal(checked, (w / 2) * (h / 2) * 3, 'no cell left unwritten');
   const cellMean = coarse[0] / (S * 4);
   assert.ok(cellMean >= 0 && cellMean <= 1.0001, `the driver's divisor lands an albedo in [0,1], got ${cellMean}`);
+});
+
+/* The ceiling a single sample may carry, taken from the samples the same pixel already holds. */
+test('a spike is folded into its own pixel, a highlight is left alone', () => {
+  const flat = new Float32Array([0.9, 0.9, 0.9]);
+  const bright = new Float32Array([4.8, 4.8, 4.8]);
+  const spike = [2.5, 2.0, 1.5];
+  const before = spike[0] / spike[1];
+  capSample(flat, 0, 3, spike);
+  const luma = spike[0] * 0.2126 + spike[1] * 0.7152 + spike[2] * 0.0722;
+  assert.ok(luma <= 0.42 + 2.4 * 0.3 + 1e-9, `folded under its ceiling, got ${luma}`);
+  assert.ok(Math.abs(spike[0] / spike[1] - before) < 1e-12, 'the three channels share one factor: a clamp must not tint');
+  const kept = [1.0, 0.8, 0.6];
+  const copy = kept.slice();
+  capSample(flat, 0, 3, copy);
+  assert.deepEqual(copy, kept, 'a sample inside the ceiling is not touched at all');
+  const lamp = [3.6, 3.6, 3.6];
+  capSample(bright, 0, 3, lamp);
+  assert.equal(lamp[0], 3.6, 'a pixel whose own mean is bright keeps every sample it traced');
+  const first = [6.2, 5.0, 4.0];
+  capSample(new Float32Array(3), 0, 0, first);
+  assert.ok(first[0] < 6.2, 'a lone sample is measured against the frame p99, not against nothing');
+  const soft = [1.6, 1.5, 1.4];
+  capSample(new Float32Array(3), 0, 0, soft);
+  assert.deepEqual(soft, [1.6, 1.5, 1.4], 'the first sample of a real highlight still gets drawn');
+});
+
+test('the band loop clamps by default and stops when asked', () => {
+  const scene = sceneOf(base(), { contents: true, lamp: 'studio' });
+  prepare(scene, { bounces: 2 });
+  const cam = cameraFor(scene, { az: 24, el: 12, aspect: 1.4 });
+  const w = 14;
+  const h = 10;
+  const run = (clamp) => {
+    const accum = new Float32Array(w * h * 3);
+    for (let s = 0; s < 4; s++) {
+      sampleBand(scene, cam, w, h, 0, h, s, mulberry32(7), accum, { seed: 7, clamp });
+    }
+    return accum;
+  };
+  const off = run(false);
+  const on = run(true);
+  assert.ok(on.every((v) => Number.isFinite(v) && v >= 0), 'no NaN and no negative light');
+  let lower = 0;
+  for (let p = 0; p < w * h * 3; p++) if (on[p] < off[p] - 1e-9) lower++;
+  assert.ok(lower > 0, 'the ceiling actually reaches the accumulator');
+  const sum = (a) => a.reduce((x, y) => x + y, 0);
+  const drift = sum(on) / sum(off);
+  assert.ok(drift > 0.9 && drift <= 1.0001, `the frame keeps its light: ${drift.toFixed(4)}`);
 });

@@ -10,7 +10,7 @@ Concepteur paramétrique d'armoires : modèle 3D, planche technique, débit, opt
 ```bash
 npm install
 npm run dev      # http://127.0.0.1:5178/
-npm test         # 239 tests du moteur
+npm test         # 241 tests du moteur
 npm run e2e      # 26 contrôles dans un vrai Chrome sur dist/ (voir CI, job `e2e`)
 npm run golden   # 10 captures de référence + géométrie papier, à ±1/255 près
 npm run build    # dist/ (site) + dist-offline/index.html (fichier unique)
@@ -41,7 +41,7 @@ une release doit chasser un vieux snapshot, pas à chaque push.
 
 ### CI · ce que vérifie GitHub
 
-Le workflow `ci` a trois jobs : **`test`** (les 239 tests du moteur sous `node --test`),
+Le workflow `ci` a trois jobs : **`test`** (les 241 tests du moteur sous `node --test`),
 **`e2e`** (le smoke `.e2e/smoke.mjs` : `dist/` est servi par `.e2e/serve.mjs`, un vrai Chrome
 headless ouvre la page, change une cote, **trace une pièce à la souris** (les deux axes du coin
 suivent le curseur, pas la lettre-box du `viewBox`), enregistre un devis, imprime les quatre documents,
@@ -243,6 +243,17 @@ vantail à 45° dans l'image, avec son épaisseur réelle (`board(mat).t`).
   normale tramée ne fait que courber la lumière), le **vernis** des panneaux laqués (lobe Schlick),
   les cernes de placage et les pores du bois, et un vignettage doux. Les deux tailles rapides restent
   **brutes** : une مسودة doit montrer la géométrie exactement telle qu'elle est.
+- **L'épi est tranché à l'échantillon, plus seulement au filtre** : `capSample()` plafonne la luminance de
+  chaque échantillon avant qu'il rejoigne la somme, à `0,42 + 2,4 ×` la moyenne **de ce pixel** (1,9 au
+  premier échantillon, faute de moyenne). Un seuil absolu aurait raboté une face réellement éclairée ; le
+  rapport à la moyenne de la cellule ne voit que ce qui dépasse son voisinage, et le facteur est commun
+  aux trois canaux pour ne pas déplacer la teinte. Coût : zéro mémoire de plus — `accum` tient déjà la
+  somme — et une comparaison dans le même processus, même graine : écart maximal **44 → 27** niveaux sur
+  8 bits en معاينة 20 éch./px, **57 → 35** en مسودة, luminance moyenne **−0,01 %**, 0,38 % des pixels
+  touchés. Sur les 1:1 des huit points les plus modifiés, poignées, joints et chant oblique sont
+  **superposables** et l'écart-type local ne bouge pas de plus de 0,1 (15,08 → 15,07) : ce qui part est un
+  point blanc isolé, pas la matière. `opts.clamp:false` laisse le passage désactivable, c'est ce qui a servi
+  à mesurer les deux moitiés de l'A/B.
 - **Ce que l'œil lit dans un dressing** : chaque façade de tiroir reçoit une **poignée métallique** sur
   deux pieds (quatre petites faces qui accrochent le bandeau et portent l'ombre sur le foil), le panier
   est en **rotin** (`wicker` : chaîne/trame serrée, anses pincées dans les flancs, bouche sombre avec le
@@ -279,7 +290,9 @@ vantail à 45° dans l'image, avec son épaisseur réelle (`board(mat).t`).
   filtre propageait ensuite à toute l'image — la moitié d'une 4K était partie en noir sans une seule
   erreur levée), l'équivalence `paintAccum` avec et sans diviseur, l'anti-bruit qui écrase le grain **et
   garde le bord**, le clamp d'épis — un point blanc isolé sur panneau plat disparaît, une feature d'un
-  pixel de large (le chant) garde sa valeur au bit près, et le fond plat ne bouge pas —, le halo qui
+  pixel de large (le chant) garde sa valeur au bit près, et le fond plat ne bouge pas —, et le plafond à
+  l'échantillon — un épi ramené sous le plafond relatif, une vraie haute lumière qui passe intacte, une
+  teinte qui ne dérive pas, et `clamp:false` qui rouvre exactement le vieux chemin —, le halo qui
   reste une frange, la lentille, `bumpNormal` qui ne retourne jamais une face, le vernis réservé au
   laqué, la tranche 4K qui tient son budget, les parties nouvelles (poignées, rotin, étiquette,
   couronne, semelles), et le moteur physique lui-même : le stream QMC se répète et couvre quand même
