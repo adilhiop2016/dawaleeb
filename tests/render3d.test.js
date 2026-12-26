@@ -656,3 +656,128 @@ test('the close-up frames the clothes and never touches the furniture', () => {
   assert.equal(nb.focus, null, 'a wardrobe with no rail invented a focus');
   assert.ok(frameCam(nb, 'in').target === nb.target, 'with no rail the close-up lost its fallback');
 });
+
+/* ---- the poster keeps its light: a live tier pauses raw and continues from there ------------ */
+
+/* The 4K rung cannot be traced inside a test, so the mechanism is driven on a مسودة size with the live
+ * flags set by hand: what has to hold is the contract, not the pixel count. */
+test('a live tier hands the frame back raw and finishes it from the same samples', () => {
+  const r = createRender3d({ seed: 5 });
+  r.build(base(), { contents: true, lamp: 'studio', frame: 'full' }, { az: 20, el: 12 }, 'draft');
+  r.live = true;
+  r.base = 2;
+  r.spp = 2;
+  r.cap = 5;
+  while (r.tick(60000)) {
+    if (r.sample >= r.spp) break;
+  }
+  assert.equal(r.sample, 2, 'the first target is reached');
+  assert.equal(r.finished, false, 'a paused poster never saw the finish passes');
+  assert.equal(r.ready, true);
+  assert.equal(r.running, false, 'the pump stops, so the machine goes back to the shop');
+  const sum = r.accum.reduce((a, v) => a + v, 0);
+  assert.ok(sum > 1, `the accumulator is still a sum of light: ${sum}`);
+  assert.ok(r.extend(2), 'the button adds samples to this frame');
+  assert.equal(r.spp, 4);
+  assert.equal(r.ready, false);
+  assert.equal(r.running, true, 'and it starts tracing again where it stopped');
+  while (r.tick(60000)) {
+    if (r.sample >= r.spp) break;
+  }
+  assert.equal(r.sample, 4, 'four sweeps in total, not two plus a fresh start');
+  const sum2 = r.accum.reduce((a, v) => a + v, 0);
+  assert.ok(sum2 > sum * 1.5, 'the new light landed on top of the old');
+  r.extend(9);
+  assert.equal(r.spp, r.cap, 'and the ceiling is where the run stops growing');
+  while (r.tick(60000)) {
+    if (r.sample >= r.spp) break;
+  }
+  assert.equal(r.finished, true, 'at the cap the photographic passes finally run');
+  assert.equal(r.ready, false);
+  assert.ok(r.accum.every(Number.isFinite), 'the averaged frame holds no NaN');
+  assert.equal(r.extend(2), false, 'a finished frame has nothing left to continue');
+  r.dispose();
+});
+
+test('the quick tiers stop when their target is met, ceiling or no ceiling', () => {
+  const r = createRender3d({ seed: 5 });
+  r.build(base(), { contents: true, lamp: 'studio', frame: 'full' }, { az: 20, el: 12 }, 'draft');
+  assert.equal(r.live, false, 'a مسودة is a check, not a poster');
+  assert.equal(r.cap, RENDER_SIZES.draft.spp, 'with no ceiling above its own target');
+  while (r.tick(60000)) {
+    if (r.sample >= r.spp) break;
+  }
+  assert.equal(r.sample, RENDER_SIZES.draft.spp);
+  assert.equal(r.finished, true, 'it finishes the way it always did');
+  assert.equal(r.ready, false);
+  assert.equal(r.extend(4), false, 'and it refuses to be refined');
+  assert.equal(r.spp, RENDER_SIZES.draft.spp, 'no target moved');
+  r.dispose();
+});
+
+test('a poster stopped halfway keeps the light it already gathered', () => {
+  const r = createRender3d({ seed: 5 });
+  r.build(base(), { contents: true, lamp: 'studio', frame: 'full' }, { az: 20, el: 12 }, 'draft');
+  r.live = true;
+  r.base = 3;
+  r.spp = 3;
+  r.cap = 9;
+  r.tick(0);
+  assert.equal(r.sample, 0, 'one row is not one sweep');
+  r.stop();
+  assert.equal(r.running, false);
+  const sum = r.accum.reduce((a, v) => a + v, 0);
+  assert.ok(sum > 0, 'the rows traced before «إيقاف» are still in the accumulator');
+  assert.ok(r.extend(1), 'so a press continues them instead of starting over');
+  assert.equal(r.spp, 4);
+  while (r.tick(60000)) {
+    if (r.sample >= r.spp) break;
+  }
+  assert.equal(r.sample, 4, 'the partial row counted toward the first sweep');
+  assert.equal(r.finished, false, 'and the frame is still raw at four samples');
+  assert.equal(r.ready, true);
+  assert.ok(r.accum.reduce((a, v) => a + v, 0) > sum, 'more light, not a different picture');
+  r.dispose();
+});
+
+test('a continued frame lifts the per-pixel budget the books were closed at', () => {
+  const r = createRender3d({ seed: 5 });
+  r.build(base(), { contents: true, lamp: 'studio', frame: 'full' }, { az: 20, el: 12 }, 'final');
+  assert.ok(r.counts && r.maxSamples && r.done, 'this tier carries the variance books');
+  r.live = true;
+  r.base = 2;
+  r.spp = 2;
+  r.cap = 6;
+  r.maxSamples.fill(2);
+  // a band retired by the variance rule, which is what a flat wall looks like after twelve sweeps
+  for (let p = 0; p < r.w; p++) r.done[p] = 1;
+  while (r.tick(60000)) {
+    if (r.sample >= r.spp) break;
+  }
+  const before = Uint16Array.from(r.counts);
+  assert.equal(before[5], 0, 'the retired first row took no light at all');
+  assert.equal(before[r.w + 5], 2, 'while its neighbour below sampled to the old ceiling');
+  assert.ok(r.extend(2), 'and the poster button asks for more light');
+  assert.ok(r.done.every((d) => d === 0), 'so the retired pixels are reopened');
+  assert.ok(r.maxSamples.every((v) => v === 4), 'and their per-pixel budget moves with the target');
+  while (r.tick(60000)) {
+    if (r.sample >= r.spp) break;
+  }
+  let more = 0;
+  for (let p = 0; p < before.length; p++) {
+    if (r.counts[p] > before[p]) more++;
+  }
+  assert.ok(more > before.length * 0.5, `the continued frame actually sampled again: ${more} pixels`);
+  r.dispose();
+});
+
+test('the poster rung is the only size that asks to be continued', () => {
+  assert.deepEqual(
+    Object.keys(RENDER_SIZES).filter((k) => RENDER_SIZES[k].live),
+    ['ultra'],
+    'one live tier, the one that takes minutes'
+  );
+  const u = RENDER_SIZES.ultra;
+  assert.ok(u.max > u.spp, `the ceiling must sit above the first target: ${u.max} vs ${u.spp}`);
+  assert.ok(u.max <= 48, 'and stay low enough that a forgotten tab cannot bake the laptop all afternoon');
+});

@@ -523,6 +523,11 @@ function renderCard() {
   const done = rd3 && rd3.sample >= size.spp;
   const stale = rd3 && rd3.sig && rd3.sig !== rdSig();
   const pct = rd3 ? Math.round(rd3.progress() * 100) : 0;
+  /* Only the poster tier pauses with its samples intact, so only there does «تعزيز الدقة» have something
+   * to continue: on the other sizes the frame is already finished and a press would just re-render it.
+   * A poster stopped halfway is in the same case — its accumulator is still a raw sum, so the press adds
+   * light to what the machine already gathered instead of throwing minutes away. */
+  const canRefine = rd3 && rd3.live && !rd3.running && !rd3.finished && rd3.sample > 0 && rd3.spp < rd3.cap;
   return `<div class="card" style="margin-top:12px">
     <h3>${AR ? 'تصيير واقعي — تتبع مسار الضوء' : 'Rendu réaliste — tracé de lumière'}</h3>
     <div class="mut">${AR ? 'يعمل محلياً دون إنترنت · نفس التصميم دون أي تعديل' : 'Local, hors ligne · le même plan, sans aucune modification'}</div>
@@ -549,6 +554,7 @@ function renderCard() {
     <div class="row" style="margin-top:4px">
       <button class="btn red" data-act="rd-run">${AR ? 'تصيير' : 'Lancer'}</button>
       <button class="btn" data-act="rd-stop" ${rd3 && rd3.running ? '' : 'disabled'}>${AR ? 'إيقاف' : 'Arrêter'}</button>
+      <button class="btn" data-act="rd-refine" ${canRefine ? '' : 'disabled'} title="${bi('كيكمل العينات على نفس الصورة، بلا إعادة حساب', 'Poursuit les échantillons sur la même image, sans recalculer')}">${AR ? 'تعزيز الدقة' : 'Affiner'}</button>
       <button class="btn" data-act="rd-png" ${rd3 && rd3.sample ? '' : 'disabled'}>PNG ↓</button>
       <span class="chip" id="rdStat">${rdStatText(pct, done, stale)}</span>
     </div>
@@ -560,11 +566,18 @@ function rdStatText(pct, done, stale) {
   const AR = lang === 'ar';
   if (!rd3) return AR ? 'ما تصيّر بعد — اضغط «تصيير»' : 'Aucun rendu — lancez le calcul';
   if (stale) return AR ? 'التصميم تبدّل — أعد التصيير' : 'Plan modifié — relancez le rendu';
+  // running first: a resumed poster is past its tier target but still tracing, and «Terminé» over a
+  // moving bar is the kind of lie that makes a shop press the button again and lose the samples.
+  if (rd3.running) return rdRunText(rd3.progress());
+  if (rd3.ready) {
+    return AR
+      ? `جاهز · ${rd3.sample} عيّنات/بكسل — «تعزيز الدقة» كيكمّل`
+      : `Net · ${rd3.sample} éch./px — « Affiner » poursuit le calcul`;
+  }
   if (done) {
     const sz = RENDER_SIZES[rd.size] || RENDER_SIZES.preview;
     return AR ? `كمّل · ${sz.w}×${sz.h}` : `Terminé · ${sz.w}×${sz.h}`;
   }
-  if (rd3.running) return rdRunText(rd3.progress());
   return AR ? `موقوف · ${pct}%` : `Arrêté · ${pct}%`;
 }
 
@@ -601,7 +614,13 @@ function rdRunText(frac) {
 function rdRun() {
   const size = RENDER_SIZES[rd.size] || RENDER_SIZES.preview;
   if (!rd3) {
-    rd3 = createRender3d({ seed: 7, onProgress: rdProgress, onDone: () => { const b = document.querySelector('[data-act="rd-stop"]'); if (b) b.disabled = true; render(); } });
+    rd3 = createRender3d({
+      seed: 7,
+      onProgress: rdProgress,
+      onDone: () => { const b = document.querySelector('[data-act="rd-stop"]'); if (b) b.disabled = true; render(); },
+      // the poster pauses here with its accumulator raw; the pane redraws so «تعزيز الدقة» appears
+      onReady: () => render(),
+    });
   }
   rd3.stop();
   // The draft is the "is the geometry right" check, so it stays a pinhole: at 420 px the bokeh disc
@@ -1451,6 +1470,7 @@ document.getElementById('app').addEventListener('click', async (e) => {
   else if (act === 'png-axo') await exportAxoPng();
   else if (act === 'rd-run') rdRun();
   else if (act === 'rd-stop') { if (rd3) rd3.stop(); render(); }
+  else if (act === 'rd-refine') { if (rd3) rd3.extend(rd3.base); render(); }
   else if (act === 'rd-size') { rd.size = v; writeSettings(); render(); }
   else if (act === 'rd-frame') {
     // Like the camera sliders: the framing is a lens decision, so the picture stays valid and is only
@@ -1462,6 +1482,10 @@ document.getElementById('app').addEventListener('click', async (e) => {
     if (st && rd3) st.textContent = lang === 'ar' ? 'التأطير تبدّل — أعد التصيير' : 'Cadrage modifié — relancez le rendu';
   }
   else if (act === 'rd-png') {
+    /* A poster paused mid-progression is still a raw sum of light — no bloom, no dégrainage. Exporting
+     * is the moment the photographic passes run, so the file carries the same finish as a «نهائية». A
+     * frame that is still tracing is left alone: the shop wants the picture, not its run cancelled. */
+    if (rd3 && rd3.live && !rd3.running && !rd3.finished) rd3.finish();
     if (rd3) rd3.download(`dawaleeb-${slug(state.meta.ref || state.meta.name, 'rendu')}.png`);
   }
   else if (act === 'room-shape') {

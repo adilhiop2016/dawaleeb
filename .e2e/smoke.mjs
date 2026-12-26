@@ -206,6 +206,30 @@ async function main() {
       framed.found && framed.inState.on && !framed.inState.full && framed.inState.saved === 'in' && framed.back && !framed.launched,
       `found ${framed.found} · «in» ${framed.inState && framed.inState.on} · «full» still on ${framed.inState && framed.inState.full} · saved ${framed.inState && framed.inState.saved} · back ${framed.back} · tracer launched ${framed.launched}`);
 
+    /* «تعزيز الدقة» continues a paused poster; it must never light up on a quick size, where the frame is
+     * already finished and a press would only re-render it from zero. The ladder itself is checked from the
+     * chip the card advertises, so a silent change of the 4K rung fails here too. */
+    const sizeChip = () => cdp.evaluate(`(function(){
+      const c = [...document.querySelectorAll('.chip')].find((x) => /×/.test(x.textContent));
+      return c ? c.textContent : '';
+    })()`);
+    await cdp.evaluate(`click(document.querySelector('[data-act="rd-size"][data-v="draft"]'))`);
+    await cdp.evaluate(`click(document.querySelector('[data-act="rd-run"]'))`);
+    await cdp.waitFor(() => /كمّل|Terminé/.test((document.querySelector('#rdStat') || {}).textContent || ''), 180000);
+    const quick = await cdp.evaluate(`({
+      refine: !document.querySelector('[data-act="rd-refine"]').disabled,
+      stat: (document.querySelector('#rdStat') || {}).textContent,
+    })`);
+    const draftChip = await sizeChip();
+    await cdp.evaluate(`click(document.querySelector('[data-act="rd-size"][data-v="ultra"]'))`);
+    await cdp.waitFor(() => /3840/.test((function(){const c=[...document.querySelectorAll('.chip')].find((x)=>/×/.test(x.textContent));return c?c.textContent:''})()), 8000);
+    const posterChip = await sizeChip();
+    const posterBtn = await cdp.evaluate(`!document.querySelector('[data-act="rd-refine"]').disabled`);
+    await cdp.evaluate(`click(document.querySelector('[data-act="rd-size"][data-v="preview"]'))`);
+    ok('«تعزيز الدقة» belongs to the poster tier alone',
+      !quick.refine && !posterBtn && /3840×2160/.test(posterChip) && /420×280/.test(draftChip),
+      `مسودة chip «${draftChip}» · 4K chip «${posterChip}» · enabled after a quick frame ${quick.refine} · with no frame ${posterBtn}`);
+
     /* ---------- the order book ---------- */
     await cdp.evaluate(`click(document.querySelector('[data-act="save"]'))`);
     await cdp.wait(200);

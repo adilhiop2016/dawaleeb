@@ -10,8 +10,8 @@ Concepteur paramétrique d'armoires : modèle 3D, planche technique, débit, opt
 ```bash
 npm install
 npm run dev      # http://127.0.0.1:5178/
-npm test         # 241 tests du moteur
-npm run e2e      # 26 contrôles dans un vrai Chrome sur dist/ (voir CI, job `e2e`)
+npm test         # 246 tests du moteur
+npm run e2e      # 27 contrôles dans un vrai Chrome sur dist/ (voir CI, job `e2e`)
 npm run golden   # 10 captures de référence + géométrie papier, à ±1/255 près
 npm run build    # dist/ (site) + dist-offline/index.html (fichier unique)
 npm run preview
@@ -41,7 +41,7 @@ une release doit chasser un vieux snapshot, pas à chaque push.
 
 ### CI · ce que vérifie GitHub
 
-Le workflow `ci` a trois jobs : **`test`** (les 241 tests du moteur sous `node --test`),
+Le workflow `ci` a trois jobs : **`test`** (les 246 tests du moteur sous `node --test`),
 **`e2e`** (le smoke `.e2e/smoke.mjs` : `dist/` est servi par `.e2e/serve.mjs`, un vrai Chrome
 headless ouvre la page, change une cote, **trace une pièce à la souris** (les deux axes du coin
 suivent le curseur, pas la lettre-box du `viewBox`), enregistre un devis, imprime les quatre documents,
@@ -263,6 +263,21 @@ vantail à 45° dans l'image, avec son épaisseur réelle (`board(mat).t`).
 - **La pompe n'est pas un timer.** Chrome réduit `setTimeout` à ~1 appel/s dès que l'onglet passe en
   arrière-plan : une مسودة y mettait **142 s**. Un `MessageChannel` n'est pas clampé → **6,5 s**, avec
   une tranche de 16 ms quand la page est visible et 140 ms quand elle est cachée.
+- **Un 4K qui continue au lieu de recommencer** (`live`/`max` sur le seul barreau **4K نهائية**) : à 12
+  éch./px la tranche s'arrête **avant** les passes de finition — `hold()` rend l'accumulateur tel quel,
+  somme brute de lumière, et le pompage s'arrête pour rendre la machine à l'atelier. **« تعزيز الدقة »**
+  (`extend()`) remonte la cible de douche en douche jusqu'à 48 et reprend le pompage : les nouveaux
+  échantillons tombent **sur** les anciens, donc 24 éch./px coûtent le temps de 24, pas celui de 36.
+  Le plafond est là parce qu'un onglet oublié ne doit pas cuire le portable tout l'après-midi, et
+  `pausedAt` décale `t0` pour que l'ETA d'une image reprise ne compte pas l'appel téléphonique comme un
+  rendu lent. **Reprendre oblige aussi à rouvrir les livres adaptatifs** : `sampleBand` saute tout pixel
+  dont `counts ≥ maxSamples` ou dont `done` est posé, donc monter la cible sans toucher aux deux ne
+  traçait **rien** — mesuré sur un barreau 4K assez petit pour porter les livres, l'image « continuée »
+  revenait identique octet pour octet. `extend()` remplit donc `maxSamples` du nouveau budget et efface
+  `done`, et le test tient les deux. Les passes photographiques courent à l'export **PNG ↓** (ou au plafond atteint) : le fichier
+  porte le même halo et le même dégrainage qu'une «نهائية», et une image encore en cours n'est jamais
+  arrêtée par un export. Un 4K coupé par **« إيقاف »** reprend au même endroit — l'accumulateur est intact.
+  Les tailles rapides ne changent pas de comportement — elles finissent comme avant et le bouton reste grisé.
 - **Lumière** : trois ambiances `LAMPS` — **أتيليه · Studio**, **نهار · Jour**, **ليلي · Nuit** — plus la
   case **إضاءة داخلية** (bandeaux LED des colonnes ouvertes, balisées `'strip'`, émissives seulement
   quand le vantail est ouvert). Chaque rect est **visé** sur la caisse par `aim()`, et sa puissance est

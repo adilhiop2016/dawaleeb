@@ -22,12 +22,18 @@ import { sceneOf, cameraFor, frameCam } from './scene.js';
  *
  * `edge` is the denoiser's luma window, and it is a colour distance, so it belongs to the tier's own
  * noise and not to the filter. 0.055 suits a 48-sample print; on a 12-sample poster it rejects nearly
- * every neighbour as an edge, which is what left the flat wall and floor visibly grainy. */
+ * every neighbour as an edge, which is what left the flat wall and floor visibly grainy.
+ *
+ * `live`/`max` belong to the poster rung alone. A 4K frame is the one the shop leaves running while it
+ * keeps working, and a frame that stops at twelve samples and then has to be thrown away to get
+ * twenty-four teaches the atelier to stop early. So the live tier pauses with its accumulator intact —
+ * raw, unfiltered, still the exact sum of the light it has seen — and `extend()` adds another sweep on
+ * top of it. `max` is the ceiling that keeps a forgotten tab from tracing until the laptop is hot. */
 export const RENDER_SIZES = {
   draft: { w: 420, h: 280, spp: 8, ar: 'مسودة', fr: 'Rapide', post: false },
   preview: { w: 640, h: 430, spp: 20, ar: 'معاينة', fr: 'Aperçu', post: false },
   final: { w: 960, h: 640, spp: 48, ar: 'صورة نهائية', fr: 'Image finale', post: true },
-  ultra: { w: 3840, h: 2160, spp: 12, ar: '4K نهائية', fr: 'Image 4K', post: true, edge: 0.2 },
+  ultra: { w: 3840, h: 2160, spp: 12, ar: '4K نهائية', fr: 'Image 4K', post: true, edge: 0.2, live: true, max: 48 },
 };
 
 export function createRender3d(opts = {}) {
@@ -51,7 +57,13 @@ export function createRender3d(opts = {}) {
     seed: opts.seed || 7,
     onProgress: opts.onProgress || null,
     onDone: opts.onDone || null,
+    onReady: opts.onReady || null,
     post: {},
+    live: false,
+    base: 0,
+    cap: 0,
+    ready: false,
+    pausedAt: 0,
     qmc: null,
     counts: null,
     done: null,
@@ -81,6 +93,11 @@ export function createRender3d(opts = {}) {
     self.w = size.w;
     self.h = size.h;
     self.spp = size.spp;
+    self.base = size.spp;
+    self.cap = Math.max(size.spp, size.max || size.spp);
+    self.live = !!size.live;
+    self.ready = false;
+    self.pausedAt = 0;
     self.sample = 0;
     self.finished = false;
     self.t0 = 0;
@@ -156,7 +173,11 @@ export function createRender3d(opts = {}) {
         self.y = 0;
         self.sample++;
         if (self.sample >= self.spp) {
-          self.finish();
+          /* The poster tier hands the frame back *unfiltered* when its first target is met: bloom and
+           * the denoiser are the last thing that touches a picture, so running them here would freeze
+           * the accumulator and every further sample would have to start from zero. */
+          if (self.live && self.spp < self.cap) self.hold();
+          else self.finish();
           return false;
         }
         self.paint();
@@ -187,6 +208,38 @@ export function createRender3d(opts = {}) {
     return true;
   };
 
+  /* A live frame paused at its target: the pump stops, the machine goes back to the shop, and the
+   * accumulator stays a raw sum, so the next press continues this image instead of starting another. */
+  self.hold = () => {
+    if (self.ready || self.finished) return self;
+    self.running = false;
+    clearTimeout(self.timer);
+    self.pausedAt = Date.now();
+    self.ready = true;
+    self.paint();
+    if (self.onProgress) self.onProgress(1, self.spp);
+    if (self.onReady) self.onReady(self);
+    return self;
+  };
+
+  /* «تعزيز الدقة» — more light on the same frame. Nothing is reallocated and no sample is discarded:
+   * the target moves up and the pump resumes where it stopped, so a poster paused at twelve samples
+   * reaches twenty-four in the time twenty-four costs, not in the time thirty-six would. */
+  self.extend = (extra) => {
+    if (!self.live || self.running || self.finished || !self.accum || self.spp >= self.cap) return false;
+    self.spp = Math.min(self.cap, self.spp + Math.max(1, Math.round(extra || self.base)));
+    /* The variance books retire a pixel by name: `done` is what `sampleBand` skips and `maxSamples` is
+     * the per-pixel budget it was given. Both were written for the old target, so a frame that simply
+     * raises its target would trace nothing — measured on a poster rung that fits the books, the whole
+     * continued frame came back byte-identical. Clearing them lets a settled pixel be settled again,
+     * on top of the statistics it already has. */
+    if (self.maxSamples) self.maxSamples.fill(self.spp);
+    if (self.done) self.done.fill(0);
+    self.ready = false;
+    self.run();
+    return true;
+  };
+
   /* The last sweep is not the last image. The frame is averaged in place, then the photographic
    * passes run on linear values: bloom first, because light spills onto the boards before a sensor
    * (or a denoiser) smooths anything, then the grain cleanup. Only the finished frame gets them —
@@ -195,6 +248,8 @@ export function createRender3d(opts = {}) {
     if (self.finished) return self;
     self.finished = true;
     self.running = false;
+    self.ready = false;
+    self.pausedAt = 0;
     clearTimeout(self.timer);
     const a = self.accum;
     const gn = self.gnormal;
@@ -302,6 +357,10 @@ export function createRender3d(opts = {}) {
 
   self.run = () => {
     if (!self.accum || self.running || self.finished) return self;
+    /* Time spent paused is not time spent tracing: without this the ETA of a resumed poster counts the
+     * phone call as a slow render and tells the shop the machine needs another ten minutes. */
+    if (self.t0 && self.pausedAt) self.t0 += Date.now() - self.pausedAt;
+    self.pausedAt = 0;
     self.running = true;
     if (!self.t0) self.t0 = Date.now();
     if (!chan && typeof MessageChannel !== 'undefined') {
@@ -314,6 +373,7 @@ export function createRender3d(opts = {}) {
 
   self.stop = () => {
     self.running = false;
+    self.pausedAt = self.t0 ? Date.now() : 0;
     clearTimeout(self.timer);
     return self;
   };
@@ -379,5 +439,8 @@ export function renderStill(project, view, camOpts, sizeKey = 'preview', spp = n
   while (r.tick(60000)) {
     if (r.sample >= r.spp) break;
   }
+  /* A live tier hands the frame back raw because a next press may still come. A still image has no next
+   * press, so the averaging and the finish passes have to run here or the caller gets a sum of light. */
+  if (!r.finished) r.finish();
   return r;
 }
