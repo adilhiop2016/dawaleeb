@@ -10,8 +10,8 @@ Concepteur paramétrique d'armoires : modèle 3D, planche technique, débit, opt
 ```bash
 npm install
 npm run dev      # http://127.0.0.1:5178/
-npm test         # 338 tests du moteur
-npm run e2e      # 58 contrôles dans un vrai Chrome sur dist/ (voir CI, job `e2e`)
+npm test         # 340 tests du moteur
+npm run e2e      # 60 contrôles dans un vrai Chrome sur dist/ (voir CI, job `e2e`)
 npm run offline  # 10 contrôles sur dist-offline/index.html ouvert en file:// (le double-clic)
 npm run golden   # 11 captures de référence + géométrie papier, à ±1/255 près
 npm run golden:view 05-print-plancha   # les 6 fenêtres qui ont bougé, 3×, référence/capture
@@ -43,7 +43,7 @@ une release doit chasser un vieux snapshot, pas à chaque push.
 
 ### CI · ce que vérifie GitHub
 
-Le workflow `ci` a quatre jobs : **`test`** (les 338 tests du moteur sous `node --test`),
+Le workflow `ci` a quatre jobs : **`test`** (les 340 tests du moteur sous `node --test`),
 **`e2e`** (le smoke `.e2e/smoke.mjs` : `dist/` est servi par `.e2e/serve.mjs`, un vrai Chrome
 headless ouvre la page, change une cote, **trace une pièce à la souris** (les deux axes du coin
 suivent le curseur, pas la lettre-box du `viewBox`), enregistre un devis, imprime les quatre documents,
@@ -58,7 +58,7 @@ centimètres, le tap du bord bombé fait passer 76,5 × 53,5 à **59,5 × 44,5**
 projet revient de la base après qu'on a vidé le slot et rechargé), **scelle un projet et le rouvre** (le
 `.dlws` téléchargé ne contient ni le nom ni le code, le lien `#e=` arrive comme une question — hash vidé,
 cote locale intacte — un mot faux est refusé comme tel, et le même mot tapé sur un clavier arabe l'ouvre
-avec Entrée), **affiche la semaine au mur** (un plateau à la fois, dessiné en centimètres, zéro défilement, chaque cote dans sa pièce et lue de gauche à droite malgré le paragraphe arabe, la coche repris après un rechargement de page), exporte le PNG et le CSV, puis passe en 430 × 932),
+avec Entrée), **affiche la semaine au mur** (un plateau à la fois, dessiné en centimètres, zéro défilement, chaque cote dans sa pièce et lue de gauche à droite malgré le paragraphe arabe, la coche repris après un rechargement de page), **passe les cotes au contrôle bidi** (un `Range` par chiffre sur toute la page peinte — 43 courses sur la page devis, 7 sur la nomenclature — et zéro course dont le premier nombre arrive à droite du second), exporte le PNG et le CSV, puis passe en 430 × 932),
 **`offline`** (`.e2e/offline.mjs` : la livraison
 réelle — `dist-offline/index.html` ouvert en `file://` sans serveur, où Chrome n'accepte qu'un worker
 classique en blob URL, ce qui est exactement ce que `?worker&inline` produit, dont la puce de caisse doit
@@ -104,7 +104,7 @@ C'est le contrôle à passer avant et après toute retouche matière, lumière o
 | `src/core/materials.js` | **catalogue de 19 panneaux** : code, épaisseur, prix MAD/m², aspect (uni / bois / pierre) |
 | `src/core/geometry.js` | normalisation, implantation, **nomenclature/débit**, `drawerBox()`, ferrures, cinématique des portes, `composition()`, `cutOffsets()`, `nextCut()`, `roomOf()` / `fmtM()` (la pièce, en cm bruts et en mètres affichés), **`cm()` : seul passage mm → cm** |
 | `src/core/props.js` | placement déterministe du linge (penderie, piles, paniers, réserves, chaussures) |
-| `src/core/views.js` | isométrique, vue de face, coupes A-A à D-D, plan (SVG) + rendu procédural, largeurs papier, `heroTracks()` et le plancher d'encre `inkFloor()` / `guardInk()` |
+| `src/core/views.js` | isométrique, vue de face, coupes A-A à D-D, plan (SVG) + rendu procédural, largeurs papier, `heroTracks()` et le plancher d'encre `inkFloor()` / `guardInk()`, `guardBidi()` qui isole chaque groupe de cotes peint |
 | `src/core/scene.js` | **scène du tracer** : chaque pièce du layout devient un OBB yawé (épaisseur réelle du matériau, porte ouverte = vantail pivoté), + sol/murs/plafond de la **pièce tracée** (`roomOf`), `LAMPS` et la rig lumière visée |
 | `src/core/trace.js` | **path tracer maison** : BVH sur tableaux plats, aires lumineuses rectangulaires, rebonds diffus cosinus, tonemap filmique, `sampleBand` / `paintAccum` |
 | `src/core/render3d.js` | **pilote progressif** : un échantillon par bande, `MessageChannel` (pas `setTimeout`), PNG exporté du canvas, `renderStill()` pour l'impression |
@@ -884,6 +884,32 @@ est en centimètres, donc un 280 × 207 reste un 280 × 207 sur un mur de 55″ 
   `Esc` sort **en gardant les coches**. L'heure est peinte **avec** l'écran et non par le seul minuteur : une
   coche redessine le mur, et une horloge qui repasse à `--:--` à chaque plateau est une horloge qui ment dix
   secondes.
+
+## Cotes dans un texte arabe · الحاجز ثنائي الاتجاه
+
+`×` (U+00D7) est un **neutre** bidi posé entre deux chiffres européens : dans un paragraphe arabe, N2 lui
+donne la direction du paragraphe et « 280×207 » sort **« 207×280 »** — le panneau retourné, et l'atelier lit
+ça comme un fait. Le piège ne concerne pas que l'écran : il était sur le papier, sur les 34 lignes de la
+feuille de coupe et sur la puce « ⌀35×13 » du perçage.
+
+- **Un seul point d'entrée** : `V.guardBidi(html)` (`src/core/views.js`) est appelé aux trois frontières où
+  du HTML peint arrive dans le DOM — `render()` pour `#app`, `printDoc()` pour les feuilles, l'éditeur de
+  pièce. Pas cinquante sites à oublier, et un `grep guardBidi` suffit à savoir si un nouveau panneau est
+  couvert.
+- **`<bdi>` et pas U+200E** : le balisage change la mise en page et **aucun caractère**. `textContent`,
+  le copier-coller, le CSV et les assertions restent ce que l'app a écrit. Un LRM dans la donnée aurait cassé
+  `/3840×2160/` sur une puce et pollué les `dims` comparés par `tests/autosave.test.js`.
+- **Les SVG se défendent seuls** : `guardBidi` saute les blocs `<svg>…</svg>` (on ne peut pas y injecter du
+  balisage), et les libellés du mur portent `direction:ltr;unicode-bidi:isolate`.
+- **Un `<bdi>` écrit à la main isole le groupe qu'on lui donne** : posé sur « القطعة الجاية · الظهر 228×185 ·
+  1/1 · لوح1 », il rend le groupe RTL (première lettre forte arabe) et retourne la cote qu'il croyait
+  protéger. Il n'isole donc que le groupe de cotes, jamais la ligne.
+- **Vérifié à la mesure, pas à l'œil** : `npm run e2e` promène un `Range` sur chaque chiffre de chaque course
+  `×` peinte — 43 sur la page devis, 7 sur la nomenclature — et exige qu'elles aillent vers la droite :
+  `43 run(s) on the devis page · 7 on the nomenclature · 0 turned`.
+- **Contrôle avant de re-semer les captures** : guard désactivé, les 11 cadres tombent à 0 px de la
+  référence d'avant (sauf le mur, dont la référence avait déjà le correctif) — donc les six cadres qui
+  bougent bougent **uniquement** de l'ordre des chiffres, pas d'un CSS emporté avec.
 
 ## Compter les pièces par l'étiquette · مسح الأستيك
 

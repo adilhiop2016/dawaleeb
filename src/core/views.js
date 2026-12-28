@@ -42,6 +42,27 @@ export function guardInk(html, floor) {
   if (!(floor > 0)) return src;
   return src.replace(/stroke-width="(\d*\.?\d+)"/g, (m, v) => (Number(v) >= floor ? m : `stroke-width="${floor.toFixed(3)}"`));
 }
+/* U+00D7 is a bidi *neutral* sitting between two European numbers, so an Arabic paragraph reads «280×207»
+ * as «207×280»: the same board turned on its side, and the shop reads that as a fact. Every dimension run
+ * in painted HTML is therefore isolated with <bdi>, which changes layout and no character — textContent,
+ * copy-paste and the assertions stay exactly what the app wrote. Tag interiors are skipped so a `title`
+ * never grows markup, and SVG is skipped because its labels carry their own direction already.
+ */
+export function guardBidi(html) {
+  const pin = (t) => t.replace(/(\d[\d.,]*(?:\s*×\s*\d[\d.,]*)+)/g, '<bdi>$1</bdi>');
+  return String(html)
+    .split(/(<svg\b[\s\S]*?<\/svg>)/g)
+    .map((block, i) => {
+      if (i % 2) return block;
+      let tag = '';
+      // A run already inside a <bdi> the author wrote is left alone, so the guard can be applied twice.
+      return block.split(/(<[^>]*>)/g).map((part, k) => {
+        if (k % 2) { tag = part; return part; }
+        return tag === '<bdi>' ? part : pin(part);
+      }).join('');
+    })
+    .join('');
+}
 // The prancha prints two coupes, so the hero row carries the perspective, a second cut strip and
 // the cartouche: 150 + 38 + the rest of the band. A4 landscape less the 8 mm margins and the sheet
 // padding is a 278 mm row. These are the paper widths each figure really prints at — one number

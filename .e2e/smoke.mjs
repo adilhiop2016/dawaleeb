@@ -353,6 +353,74 @@ async function main() {
     ok('the weekly plan nests the book and saves boards', week.mats > 0 && week.sheets > 0 && week.sheets <= week.alone,
       `${week.sheets} plateaux vs ${week.alone} cut apart`);
 
+    /* The bidi guard is measured on the layout, not on the markup: a range per digit has to march rightward
+     * even though the paragraph itself runs the other way. */
+    const weekOrder = await cdp.evaluate(`(function(){
+      const cell = document.querySelector('table.week tbody td.n');
+      const wrap = cell && cell.querySelector('bdi');
+      const node = wrap && wrap.firstChild && wrap.firstChild.nodeType === 3 ? wrap.firstChild : null;
+      if (!node) return { order: 'none', marked: false, txt: cell ? cell.textContent.trim() : '' };
+      const t = node.nodeValue;
+      const rg = document.createRange();
+      let prev = -Infinity;
+      let ok = true;
+      for (let i = 0; i < t.length; i++) {
+        if (!/[0-9]/.test(t[i])) continue;
+        rg.setStart(node, i);
+        rg.setEnd(node, i + 1);
+        const x = rg.getBoundingClientRect().left;
+        if (x < prev) ok = false;
+        prev = x;
+      }
+      return { order: ok ? 'ltr' : 'swapped', marked: true, txt: t.trim() };
+    })()`);
+    ok('the week table reads its plate format left to right, not turned by the Arabic paragraph',
+      weekOrder.order === 'ltr' && weekOrder.marked,
+      `«${weekOrder.txt}» laid ${weekOrder.order} · bidi mark ${weekOrder.marked}`);
+
+    /* One sweep, because a guard is only worth what it covers: every × run painted anywhere on the page is
+     * measured, so a card added later without the guard fails here instead of shipping a turned cote. */
+    const sweepTurned = () => cdp.evaluate(`(function(){
+      const X = String.fromCharCode(215);
+      const walk = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+      let runs = 0;
+      const bad = [];
+      while (walk.nextNode()) {
+        const t = walk.currentNode;
+        if (!t.parentElement || t.parentElement.closest('svg')) continue;
+        if (t.nodeValue.indexOf(X) < 0) continue;
+        const parts = t.nodeValue.split(X);
+        const xs = [];
+        let at = 0;
+        for (let k = 0; k < parts.length; k++) {
+          const m = /[0-9][0-9.,]*/.exec(parts[k]);
+          if (m) {
+            const rg = document.createRange();
+            rg.setStart(t, at + m.index);
+            rg.setEnd(t, at + m.index + m[0].length);
+            const b = rg.getBoundingClientRect();
+            if (b.width > 0) xs.push({ s: m[0], left: b.left });
+          }
+          at += parts[k].length + 1;
+        }
+        if (xs.length < 2) continue;
+        runs++;
+        for (let k = 1; k < xs.length; k++) {
+          if (xs[k].left < xs[k - 1].left) { bad.push(t.nodeValue.trim().slice(0, 34)); break; }
+        }
+      }
+      return { runs: runs, bad: bad.length, sample: bad.slice(0, 2) };
+    })()`, true);
+    const onProd = await sweepTurned();
+    await cdp.evaluate(`click(document.querySelector('[data-act="tab"][data-v="sheet"]'))`);
+    await cdp.waitFor(() => !!document.querySelector('.nomen .foot'));
+    const onSheet = await sweepTurned();
+    await cdp.evaluate(`click(document.querySelector('[data-act="tab"][data-v="prod"]'))`);
+    await cdp.waitFor(() => !!document.querySelector('table.week'));
+    ok('no painted cote on the page reads backwards, devis sheet or nomenclature',
+      onProd.bad === 0 && onSheet.bad === 0 && onProd.runs > 0 && onSheet.runs > 0,
+      `${onProd.runs} run(s) on the devis page · ${onSheet.runs} on the nomenclature · ${onProd.bad + onSheet.bad} turned${onProd.sample.concat(onSheet.sample).length ? ' · ' + onProd.sample.concat(onSheet.sample).join(' // ') : ''}`);
+
     await cdp.evaluate(`click(document.querySelector('[data-act="week-print"]'))`);
     await cdp.waitFor(() => document.querySelectorAll('#printWeek .bpi').length > 0);
     const slips = await cdp.evaluate(`({

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { defaultProject, clone, hydrate } from '../src/core/model.js';
 import { buildLayout, cutList, drawerBox, composition, cutOffsets, nextCut, hardware, cm, roomOf, BACK_RECESS, BACK_REVEAL, FRONT_REVEAL, DRAWER_CLEAR } from '../src/core/geometry.js';
 import { quote } from '../src/core/price.js';
-import { front, plan, section, axo, roomEditor, scaleOf, vbSpan, paperBox, paperFor, heroTracks, propsFor, cutMarks, SHEET_PAPER, SHEET_PAPER_A3, fmt, inkFloor, guardInk, MIN_INK_PX, INK_MAX } from '../src/core/views.js';
+import { front, plan, section, axo, roomEditor, scaleOf, vbSpan, paperBox, paperFor, heroTracks, propsFor, cutMarks, SHEET_PAPER, SHEET_PAPER_A3, fmt, inkFloor, guardInk, guardBidi, MIN_INK_PX, INK_MAX } from '../src/core/views.js';
 import { board, resolveMat } from '../src/core/materials.js';
 
 const base = () => clone(defaultProject());
@@ -676,4 +676,31 @@ test('the ink floor is a statement about device pixels', () => {
   assert.equal(inkFloor(0, 1), 0, 'a figure with no box got an ink floor');
   assert.equal(inkFloor(2, 0), inkFloor(2, 1), 'a device ratio of zero erased the floor');
   assert.ok(MIN_INK_PX > 0.4 && MIN_INK_PX < 1, 'the floor is no longer a sub-pixel target');
+});
+
+/* Bidi is a correctness bug, not a typographic taste: between two European numbers U+00D7 is a neutral,
+ * so an Arabic paragraph renders «280×207» as «207×280» — the same board turned on its side. */
+test('a dimension run is isolated without changing one readable character', () => {
+  assert.equal(guardBidi('280×207'), '<bdi>280×207</bdi>');
+  assert.equal(guardBidi('62 × 40 mm'), '<bdi>62 × 40</bdi> mm');
+  assert.equal(guardBidi('240×240×60'), '<bdi>240×240×60</bdi>', 'a chain of cotes is one run, not two');
+  assert.equal(guardBidi('×'), '×', 'a lone close sign has nothing to reorder');
+  assert.equal(guardBidi(''), '');
+  const src = '<p class="a">L 240×236,4×60</p> et 60×15';
+  const once = guardBidi(src);
+  assert.equal(guardBidi(once), once, 'guarding twice must not stack wrappers');
+  const strip = (h) => h.replace(/<[^>]*>/g, '');
+  assert.equal(strip(once), strip(src), 'the reader gets exactly the characters the app wrote');
+  assert.equal(once.match(/<bdi>/g).length, 2, 'one wrapper per dimension run, and none inside a tag');
+});
+
+test('the guard stays out of the drawings and out of attributes', () => {
+  const fig = '<svg viewBox="0 0 280 207"><text x="10" y="10">240×60</text></svg>';
+  assert.equal(guardBidi(fig), fig, 'a wrapper inside SVG moves the centre of a cote');
+  assert.equal(guardBidi('<i title="62 × 40 mm">62 × 40</i>'), '<i title="62 × 40 mm"><bdi>62 × 40</bdi></i>',
+    'an attribute is not text: markup in a tooltip would be read aloud');
+  const mixed = '<p>280×207</p>' + fig + '<i>59×236</i>';
+  const out = guardBidi(mixed);
+  assert.ok(out.includes(fig), 'the figure came through untouched');
+  assert.equal(out.match(/<bdi>/g).length, 2, 'both prose runs were isolated');
 });

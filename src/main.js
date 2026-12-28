@@ -378,12 +378,12 @@ function render() {
   /* The bench screen replaces the app rather than floating over it: on a wall-mounted tablet the header, the
    * tabs and the aside are all things in the way of a panel drawing, and a screen the operator has to scroll
    * is a screen nobody reads with gloves on. */
-  document.getElementById('app').innerHTML = bench && weekOut ? benchView() : `
+  document.getElementById('app').innerHTML = V.guardBidi(bench && weekOut ? benchView() : `
     ${header()}
     <main class="${tab === 'prod' ? 'wide' : ''}">
       ${tab === 'prod' ? '' : aside()}
       <section>${tab === 'editor' ? editorTab() : tab === 'sheet' ? sheetTab() : prodTab()}</section>
-    </main>`;
+    </main>`);
   if (keep) {
     const again = document.querySelector(`[data-bind="${keep}"]`) || document.querySelector(`[data-act="${keep}"]`);
     if (again) {
@@ -1474,9 +1474,9 @@ function benchSvg(b) {
   </svg>`;
 }
 
-/* The wall, in Arabic, with dimensions: <bdi> is not decoration. «280×207» in an RTL paragraph is a neutral
- * × between two European numbers, so the browser lays it out as «207×280» — the panel turned on its side,
- * read as a fact. Every dimension group on this screen is isolated, and the SVG labels carry direction:ltr. */
+/* Two bidi guards on one screen, because two layers can get it wrong: render() pins every HTML dimension
+ * group with V.guardBidi («280×207» in an RTL paragraph lays out as «207×280» — the panel turned on its
+ * side, read as a fact), and the SVG labels carry direction:ltr because markup cannot be injected there. */
 function benchView() {
   const A = bi;
   const plan = weekOut.plan;
@@ -1504,7 +1504,7 @@ function benchView() {
         <div class="bhead">
           <span class="bnum">${b.n}<i>/${st.total}</i></span>
           <span class="bmat">${esc(b.code)}<i>${b.t} mm</i></span>
-          <span class="bdim"><bdi>${b.W}×${b.H}</bdi> ${A('سم', 'cm')}</span>
+          <span class="bdim">${b.W}×${b.H} ${A('سم', 'cm')}</span>
           ${b.rem ? `<span class="btag">${A('رفضة', 'chute')}</span>` : ''}
           <span class="btag">${b.fill}%</span>
           <span class="btag">${b.pieces.length} ${A('قطع', 'pièces')}</span>
@@ -1513,7 +1513,7 @@ function benchView() {
         ${benchSvg(b)}
         <div class="bleg">
           ${jobs.map((r, i) => `<span class="bjob"><i style="background:${BENCH_PAL[i % BENCH_PAL.length]}"></i>${esc(r.tag)} <b>${r.n}</b></span>`).join('')}
-          ${big ? `<span class="bjob">${A('أكبر قطعة', 'plus grande pièce')} <b><bdi>${cote(big.w)}×${cote(big.h)}${big.rot ? ' ↻' : ''}</bdi></b></span>` : ''}
+          ${big ? `<span class="bjob">${A('أكبر قطعة', 'plus grande pièce')} <b>${cote(big.w)}×${cote(big.h)}${big.rot ? ' ↻' : ''}</b></span>` : ''}
           ${turned ? `<span class="bjob warn">↻ ${turned} ${A('قطع ضد العرق', 'contre le fil')}</span>` : ''}
         </div>
       </div>
@@ -1546,7 +1546,7 @@ function labelsCard(rows) {
   return `<div class="card">
     <h3>${A('أستيك القطع · رمز QR', 'Étiquettes pièces · QR')}<span class="chip">${rows.length}</span></h3>
     <div class="row" style="flex-wrap:wrap;gap:5px">
-      <span class="chip">${pages} × A4 · ${LABELS_PER_PAGE}/page</span>
+      <span class="chip"><bdi>${pages} × A4</bdi> · ${LABELS_PER_PAGE}/page</span>
       ${off ? `<span class="chip wkwarn">${off} ${A('برّا من اللوح', 'hors plan')}</span>` : ''}
       ${broken ? `<span class="chip wkwarn" title="${A('قطعة مقلّبة ضد عرق اللوح', 'pièce tournées contre le fil')}">${broken} ⚠</span>` : ''}
       ${noQr ? `<span class="chip wkwarn">${A('رمز طويل بزاف', 'QR trop long')}</span>` : ''}
@@ -1637,7 +1637,7 @@ function scanCard(rows) {
         : A('الكاميرا مفتوحة', 'caméra ouverte'))}${scan && scan.cam && scan.cam !== 'live' ? ` · ${esc(scan.cam)}` : ''}</div>
     </div>` : ''}
     ${scanStatus()}
-    ${next && !open ? `<div class="chip" style="margin-top:6px">${A('القطعة الجاية', 'Prochaine pièce')} · <bdi>${esc(A(next.ar || next.kind, next.fr || next.kind))} ${Math.round(next.w)}×${Math.round(next.h)} · ${next.n}/${next.of} · ${A('لوح', 'pl.')}${next.sheet || '—'}</bdi></div>` : ''}
+    ${next && !open ? `<div class="chip" style="margin-top:6px">${A('القطعة الجاية', 'Prochaine pièce')} · ${esc(A(next.ar || next.kind, next.fr || next.kind))} ${Math.round(next.w)}×${Math.round(next.h)} · ${next.n}/${next.of} · ${A('لوح', 'pl.')}${next.sheet || '—'}</div>` : ''}
     ${prog.complete ? `<div class="chip" style="margin-top:6px;color:#1c7c4a">${A('كملتي اللائحة — تقدر تطبع الشهادة.', 'Plan entièrement scanné — le compte-rendu est prêt.')}</div>` : ''}
     ${seen.length ? `<div class="scroll" style="margin-top:8px"><table class="lbltab">
       <thead><tr><th>${A('القطعة', 'Pièce')}</th><th>${A('من', 'Par')}</th><th class="n">${A('مرات', 'Fois')}</th><th>${A('الوقت', 'Heure')}</th><th></th></tr></thead>
@@ -1730,7 +1730,8 @@ function printDoc(id, html) {
     host.className = 'printdoc';
     document.body.appendChild(host);
   }
-  host.innerHTML = html;
+  // The paper is where a swapped cote gets glued to a wardrobe, so the print hosts are guarded too.
+  host.innerHTML = V.guardBidi(html);
   return host;
 }
 
@@ -2841,7 +2842,7 @@ const roomPoint = (svgEl, ev) => {
 function roomEditPaint() {
   const host = document.querySelector('.roomedit');
   if (!host) return;
-  host.innerHTML = V.roomEditor(state);
+  host.innerHTML = V.guardBidi(V.roomEditor(state));
   // Once the flat is traced, the ring decides what the room is: the fields show the box that exists,
   // not the numbers that were typed before the first corner was pulled.
   const room = roomOf(state, buildLayout(state).g);
