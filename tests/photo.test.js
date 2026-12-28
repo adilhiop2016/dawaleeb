@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { A4, orderQuad, measureOffcut, roundHalf, applyH } from '../src/core/photo.js';
+import { A4, orderQuad, measureOffcut, roundHalf, applyH, fitK, undistort, radialPush, MODES, SHEET_SIZES, K_LIMIT } from '../src/core/photo.js';
 
 // A synthetic "photo": real centimetres pushed through a projective map into pixels.
 function project(X, Y) {
@@ -25,7 +25,7 @@ test('a 60 × 40 offcut next to the sheet comes back in centimetres', () => {
   assert.equal(m.w, 60);
   assert.equal(m.l, 40);
   assert.equal(m.area, 2400);
-  assert.ok(Math.abs(m.raw.w - 60) < 0.6 && Math.abs(m.raw.l - 40) < 0.6, 'raw values stay near the truth');
+  assert.ok(Math.abs(m.raw.e1 - 60) < 0.6 && Math.abs(m.raw.e2 - 40) < 0.6, 'raw values stay near the truth');
 });
 
 test('the corner tap order does not matter', () => {
@@ -100,4 +100,159 @@ test('a sheet lost in a wide frame is flagged as low confidence', () => {
   const far = measureOffcut(REF, cut, A4, [4000, 3000]);
   assert.equal(far.ok, true, 'the number is still returned');
   assert.equal(far.lowConf, true, '2 % of a 12 Mpx frame cannot carry the scale');
+});
+
+/* ---------- the lens bow ----------
+ * `project` is a pinhole, so every sheet edge it draws is a straight line. A phone wide-angle is not, and
+ * the synthetic photo below is bent the way a real one is: a world point goes through the pinhole first and
+ * only the lens pushes the resulting pixel outward by 1 + k·ρ². Tapping the pixel midpoint of a bowed chord
+ * instead would not be a photo of anything — perspective already moves it, and that part a homography eats. */
+const FRAME = [800, 600];
+function bend(pts, k) {
+  const cx = FRAME[0] / 2;
+  const cy = FRAME[1] / 2;
+  const r = Math.hypot(FRAME[0], FRAME[1]) / 2;
+  return pts.map(([x, y]) => {
+    const dx = x - cx;
+    const dy = y - cy;
+    const f = 1 + k * ((dx * dx + dy * dy) / (r * r));
+    return [cx + dx * f, cy + dy * f];
+  });
+}
+const WMID = [[A4.w / 2, 0], [A4.w, A4.h / 2], [A4.w / 2, A4.h], [0, A4.h / 2]];
+const bowShot = (K) => ({
+  ref: bend(REF, K),
+  cut: bend(shot(rect(34, 4, 60, 40)), K),
+  mids: WMID.map((w) => bend([project(w[0], w[1])], K)[0]),
+});
+
+test('a bowed sheet is read as bowed, and one tapped edge midpoint is enough to undo it', () => {
+  for (const K of [0.1, 0.3, 0.5, -0.2]) {
+    const { ref, cut, mids } = bowShot(K);
+    const blind = measureOffcut(ref, cut, A4, FRAME);
+    assert.ok(Math.abs(blind.w - 60) > 1.5, `k = ${K} moves the number a lot: ${blind.w} × ${blind.l}`);
+    const fit = fitK(ref, [mids[0]], FRAME);
+    assert.ok(fit, `one tap on one edge is enough for k = ${K}`);
+    assert.ok(Math.abs(fit.k - K) < 0.01, `k = ${K} comes back, got ${fit.k.toFixed(4)}`);
+    assert.equal(fit.n, 1);
+    const fixed = measureOffcut(ref, cut, A4, FRAME, { k: fit.k });
+    assert.deepEqual([fixed.w, fixed.l], [60, 40], `corrected with ${fit.k.toFixed(3)}, the true size returns`);
+    assert.equal(fixed.k, fit.k, 'the answer carries the k it used');
+    assert.equal(fixed.bow, Math.round(Math.abs(K) * 100), 'the bow is shown on the 0-100 scale');
+  }
+});
+
+test('four tapped edges agree, and the fit says how far the sheet really bowed', () => {
+  const { ref, cut, mids } = bowShot(0.3);
+  const fit = fitK(ref, mids, FRAME);
+  assert.ok(fit, 'every usable edge tap feeds the same answer');
+  assert.equal(fit.n, 4);
+  assert.ok(Math.abs(fit.k - 0.3) < 0.01, `got ${fit.k.toFixed(4)}`);
+  assert.ok(fit.spread < 0.5, `the taps agree at the answer, spread ${fit.spread} px`);
+  assert.ok(fit.px > 0.5 && fit.px < 3, `the bow was worth ${fit.px} px of tap, not nothing`);
+  assert.equal(fit.edge, 2, 'the first usable tap belongs to a ring edge the module named');
+  const m = measureOffcut(ref, cut, A4, FRAME, { k: fit.k });
+  assert.deepEqual([m.w, m.l], [60, 40]);
+  const straight = fitK(REF, shot(WMID), FRAME);
+  assert.ok(straight && straight.k === 0 && straight.px === 0, 'a pinhole sheet fits with no lens at all');
+});
+
+test('the bow fit refuses the taps that cannot show it', () => {
+  const M = shot(WMID);
+  assert.equal(fitK(REF, [], FRAME), null, 'no edge tap, no opinion');
+  assert.equal(fitK(REF, null, FRAME), null);
+  assert.equal(fitK(REF, [REF[0]], FRAME), null, 'a corner is not a bow');
+  assert.equal(fitK([REF[0], REF[1], REF[2]], [M[0]], FRAME), null, 'three corners are not four');
+  assert.equal(fitK(REF, [M[0]], null), null, 'no frame, no optical centre');
+  assert.equal(fitK(REF, [M[0]], [0, 0]), null, 'a zero-size frame is not a photo');
+  const junk = fitK(REF, ['x', null, M[0]], FRAME);
+  assert.ok(junk && junk.n === 1, 'junk taps are skipped, not fatal');
+  const far = fitK(REF, [[5, 5], M[0]], FRAME);
+  assert.equal(far.n, 1, 'a tap nowhere near a sheet edge is not quietly averaged in');
+});
+
+test('a fisheye beyond the model never hands out a plausible size', () => {
+  assert.ok(K_LIMIT > 0.1 && K_LIMIT < 1, `the model only claims a phone-width bow, up to k = ${K_LIMIT}`);
+  const { ref, cut, mids } = bowShot(4);
+  /* One on-edge tap is not enough to prove a lens this strong — it only ever sees ~2 px of a bend that
+   * really moved the corners by tens. What makes it safe is that the geometry then refuses itself: the
+   * corrected corners no longer form the sheet and the piece, so no centimetres are printed. */
+  const one = fitK(ref, [mids[0]], FRAME);
+  assert.ok(one, 'a single tap still fits something');
+  assert.ok(one.px < 3, `the tap only sees ${one.px} px of a bend that is far bigger`);
+  assert.equal(measureOffcut(ref, cut, A4, FRAME, { k: one.k }).ok, false, 'and the number is refused');
+  const wild = fitK(ref, mids, FRAME);
+  assert.equal(wild, null, 'four taps that no single lens can place are refused outright');
+});
+
+test('a finger that missed one edge does not drag the lens it is not describing', () => {
+  const { ref, cut, mids } = bowShot(0.3);
+  const sloppy = [mids[0], [mids[1][0] + 6, mids[1][1] - 4], mids[2], mids[3]];
+  const fit = fitK(ref, sloppy, FRAME);
+  assert.ok(fit, 'the three honest taps carry the answer');
+  assert.ok(Math.abs(fit.k - 0.3) < 0.01, `k = 0.3 still comes back, got ${fit.k.toFixed(4)}`);
+  assert.ok(fit.spread > 1, `and the disagreement is reported, spread ${fit.spread} px`);
+  assert.deepEqual([measureOffcut(ref, cut, A4, FRAME, { k: fit.k }).w, measureOffcut(ref, cut, A4, FRAME, { k: fit.k }).l], [60, 40]);
+});
+
+test('undistort is the exact inverse of the bend, and a no-op without a lens or a frame', () => {
+  assert.deepEqual(undistort(REF, 0, FRAME), REF.map((p) => [p[0], p[1]]), 'k = 0 leaves the taps alone');
+  assert.deepEqual(undistort(REF, 0.3, null), REF.map((p) => [p[0], p[1]]), 'no frame means nothing to push');
+  assert.deepEqual(undistort(REF, 0.3, [0, 0]), REF.map((p) => [p[0], p[1]]), 'a zero-size frame is not a photo');
+  for (const K of [0.35, -0.4, 0.6]) {
+    const back = undistort(bend(REF, K), K, FRAME);
+    for (let i = 0; i < 4; i++) {
+      assert.ok(Math.abs(back[i][0] - REF[i][0]) < 1e-6 && Math.abs(back[i][1] - REF[i][1]) < 1e-6, `k = ${K} corner ${i} returns`);
+    }
+  }
+  const f = radialPush(0.2, FRAME);
+  assert.deepEqual(f([FRAME[0] / 2, FRAME[1] / 2]), [FRAME[0] / 2, FRAME[1] / 2], 'the optical centre never moves');
+  assert.equal(radialPush(0.2, null), null);
+});
+
+/* ---------- the shop says how the piece is standing ---------- */
+test('the mode decides which recovered edge is the height and how big it may be', () => {
+  const tall = shot(rect(34, 4, 24, 120));
+  const onFloor = measureOffcut(REF, tall, A4, FRAME, { mode: 'upright' });
+  assert.equal(onFloor.ok, true);
+  assert.deepEqual([onFloor.w, onFloor.l], [120, 24], 'a leaning door is read as hauteur × largeur');
+  assert.equal(onFloor.mode, 'upright');
+  assert.equal(MODES.upright.a.fr, 'Hauteur');
+
+  const lying = measureOffcut(REF, tall, A4, FRAME, { mode: 'flat' });
+  assert.deepEqual([lying.w, lying.l], [120, 24], 'the same picture flat is longueur × largeur');
+  assert.equal(MODES.flat.a.fr, 'Longueur');
+
+  const flip = measureOffcut(REF, tall, A4, FRAME, { mode: 'upright', flip: true });
+  assert.equal(flip.ok, true);
+  assert.deepEqual([flip.w, flip.l], [24, 120], 'the shop can swap the two edges it tapped');
+  assert.equal(flip.flip, true);
+
+  const front = measureOffcut(REF, shot(rect(34, 4, 60, 40)), A4, FRAME, { mode: 'face' });
+  assert.equal(front.reason, 'range', 'a 60 × 40 offcut is not a wardrobe façade');
+  assert.equal(front.mode, 'face');
+  assert.equal(front.w, 60, 'the number is still shown so the shop sees why it was refused');
+  assert.equal(MODES.face.into, 'project', 'a façade in place belongs to a project, not to the offcut shelf');
+  assert.equal(MODES.flat.into, 'stock');
+});
+
+test('a standing piece is judged by the standing limits, not the flat ones', () => {
+  const huge = shot(rect(0, 0, 380, 300));
+  assert.equal(measureOffcut(REF, huge, A4, FRAME, { mode: 'flat' }).ok, true, '380 × 300 is a plausible board');
+  const up = measureOffcut(REF, huge, A4, FRAME, { mode: 'upright' });
+  assert.equal(up.ok, false, 'nothing leans 380 cm in a workshop');
+  assert.equal(up.reason, 'range');
+});
+
+test('the reference sheet is a choice, not a constant', () => {
+  for (const [key, sheet] of Object.entries(SHEET_SIZES)) {
+    const R = shot(rect(0, 0, sheet.w, sheet.h));
+    const cut = shot(rect(sheet.w + 5, 4, 60, 40));
+    const m = measureOffcut(R, cut, sheet, FRAME);
+    assert.equal(m.ok, true, key);
+    assert.deepEqual([m.w, m.l], [60, 40], `${key} carries the scale`);
+  }
+  assert.equal(SHEET_SIZES.a4.w, A4.w);
+  assert.equal(SHEET_SIZES.a2.h, 42);
+  assert.ok(SHEET_SIZES.a3.ar.includes('42'), 'the chip shows the real size to the shop');
 });

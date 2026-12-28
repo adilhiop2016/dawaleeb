@@ -511,6 +511,167 @@ async function main() {
         && scBack.join('|') === scBefore.join('|'),
       `${scBefore.filter((c, i, a) => a.indexOf(c) === i).join(' ')} → ${scAfter.filter((c, i, a) => a.indexOf(c) === i).join(' ')} → ${scBack.filter((c, i, a) => a.indexOf(c) === i).join(' ')}`);
 
+    /* ---------- the offcut measured from a photograph ----------
+     * Same synthetic shot as tests/photo.test.js: world centimetres through a pinhole, then a lens that
+     * bows every pixel outward by 1 + k·ρ² with k = 0.3. Only the taps reach the app — the JPEG merely has
+     * to decode — so the expected answer is the truth the picture was made from: 60 × 45 cm. */
+    const K = 0.3;
+    const PROJ = { a: 6, b: -1.6, c: 200, d: 1.6, e: 6, f: 150, g: 0.0012, h: -0.0008 };
+    const cmToPx = (X, Y) => {
+      const w = PROJ.g * X + PROJ.h * Y + 1;
+      return [(PROJ.a * X + PROJ.b * Y + PROJ.c) / w, (PROJ.d * X + PROJ.e * Y + PROJ.f) / w];
+    };
+    const bowPx = ([x, y]) => {
+      const dx = x - 400;
+      const dy = y - 300;
+      const f = 1 + K * ((dx * dx + dy * dy) / (500 * 500));
+      return [400 + dx * f, 300 + dy * f];
+    };
+    const shot = (X, Y) => bowPx(cmToPx(X, Y));
+    const frac = (p) => [+(p[0] / 800).toFixed(5), +(p[1] / 600).toFixed(5)];
+    const SHEET = [[0, 0], [29.7, 0], [29.7, 21], [0, 21]].map(([x, y]) => shot(x, y));
+    // 60 × 45 rather than 60 × 40 so the same picture can also be read as a standing façade (mode `face`
+    // refuses anything under 40 cm on the short edge, and the last check needs that mode to pass).
+    const PIECE = [[34, 4], [94, 4], [94, 49], [34, 49]].map(([x, y]) => shot(x, y));
+    const BOWMID = [[14.85, 0], [29.7, 10.5], [14.85, 21], [0, 10.5]].map(([x, y]) => shot(x, y));
+    const measureCard = `(() => [...document.querySelectorAll('.photopanel')].find((p) => p.querySelector('[data-act="photo-sheet"]')))()`;
+    await cdp.evaluate(`click(document.querySelector('[data-act="photo-open"]'))`);
+    await cdp.waitFor(() => !!document.querySelector('[data-act="photo-file"]'), 8000);
+    const fed = await cdp.evaluate(`(async function(){
+      const cv = document.createElement('canvas');
+      cv.width = 800; cv.height = 600;
+      const g = cv.getContext('2d');
+      g.fillStyle = '#efe9df'; g.fillRect(0, 0, 800, 600);
+      const ring = (pts, mids, fill, line) => {
+        g.beginPath();
+        g.moveTo(pts[0][0], pts[0][1]);
+        for (let i = 0; i < 4; i++) {
+          const a = pts[i], b = pts[(i + 1) % 4];
+          if (mids) {
+            const m = mids[i];
+            g.quadraticCurveTo(2 * m[0] - (a[0] + b[0]) / 2, 2 * m[1] - (a[1] + b[1]) / 2, b[0], b[1]);
+          } else g.lineTo(b[0], b[1]);
+        }
+        g.closePath(); g.fillStyle = fill; g.fill(); g.strokeStyle = line; g.lineWidth = 3; g.stroke();
+      };
+      ring(${JSON.stringify(SHEET.map((p) => p.map((v) => +v.toFixed(1))))}, ${JSON.stringify(BOWMID.map((p) => p.map((v) => +v.toFixed(1))))}, '#ffffff', '#c8102e');
+      ring(${JSON.stringify(PIECE.map((p) => p.map((v) => +v.toFixed(1))))}, null, '#d8c9a8', '#1c7c4a');
+      const blob = await new Promise((res) => cv.toBlob(res, 'image/jpeg', 0.92));
+      const dt = new DataTransfer();
+      dt.items.add(new File([blob], 'chute.jpg', { type: 'image/jpeg' }));
+      const inp = document.querySelector('[data-act="photo-file"]');
+      inp.files = dt.files;
+      inp.dispatchEvent(new Event('change', { bubbles: true }));
+      return { bytes: blob.size, w: cv.width, h: cv.height };
+    })()`, true);
+    const gotPicture = await cdp.waitFor(() => !!document.querySelector('.photoimg img'), 8000).catch(() => false);
+    const rig = await cdp.evaluate(`(function(){
+      const p = ${measureCard};
+      const opt = (sel) => [...p.querySelector(sel).options].map((o) => o.value);
+      return {
+        sheet: opt('[data-act="photo-sheet"]'), mode: opt('[data-act="photo-mode"]'),
+        hint: (p.querySelector('.photohint') || {}).textContent || '',
+      };
+    })()`);
+    ok('the measure panel names the sheet, asks how the piece stands, and takes a photograph',
+      gotPicture && !!fed && fed.w === 800 && rig.sheet.join('/') === 'a4/a3/a2'
+        && rig.mode.join('/') === 'flat/upright/face' && /0\/4/.test(rig.hint),
+      `${fed ? fed.bytes : 0} octets · ${rig.sheet.join('/')} · ${rig.mode.join('/')} · ${rig.hint.replace(/\s+/g, ' ').trim().slice(0, 24)}`);
+    const tap = (pt) => cdp.evaluate(`(function(){
+      const host = document.querySelector('.photoimg');
+      const b = host.querySelector('img').getBoundingClientRect();
+      host.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, clientX: b.left + ${pt[0]} * b.width, clientY: b.top + ${pt[1]} * b.height }));
+    })()`);
+    const readOut = async () => {
+      const raw = await cdp.evaluate(`(function(){
+        const p = ${measureCard};
+        const txt = (sel) => [...p.querySelectorAll(sel)].map((c) => c.textContent.replace(/\\s+/g, ' ').trim());
+        return {
+          hint: txt('.photohint')[0] || '',
+          chips: txt('.chip[style*="color"]'),
+          dots: [...p.querySelectorAll('.pdot')].map((s) => s.textContent).join(''),
+          flip: !!p.querySelector('[data-act="photo-flip"]'),
+          toStock: !!p.querySelector('[data-act="photo-add"]'),
+          toProject: !!p.querySelector('[data-act="photo-project"]'),
+        };
+      })()`);
+      const n = (raw.hint.match(/\d+,\d/g) || []).map((t) => Number(t.replace(',', '.')));
+      /* The lens chip is the green one naming the correction; every other coloured chip is a refusal or a
+       * warning, which is what a failing check has to print. */
+      const isLens = (c) => /^lentille/.test(c) || /تصحيح العدسة/.test(c);
+      const lens = raw.chips.filter(isLens).join(' / ');
+      const err = raw.chips.filter((c) => !isLens(c)).join(' / ');
+      return { hint: raw.hint, dots: raw.dots, lens, err, flip: raw.flip, toStock: raw.toStock, toProject: raw.toProject, w: n.length > 1 ? n[0] : -1, l: n.length > 1 ? n[1] : -1 };
+    };
+    for (const pt of SHEET.map(frac)) await tap(pt);
+    for (const pt of PIECE.map(frac)) await tap(pt);
+    await cdp.wait(300);
+    const blind = await readOut();
+    for (const pt of BOWMID.map(frac)) { await tap(pt); await cdp.wait(150); }
+    await cdp.wait(300);
+    const fixed = await readOut();
+    ok('eight taps on the picture come back in centimetres, and the corners are enough to start',
+      blind.w > 0 && blind.l > 0 && blind.flip && blind.toStock && !blind.toProject,
+      `sans correction : ${blind.hint.slice(0, 40)} · points ${blind.dots}`);
+    /* The picture was made from a 60 × 45 board, so that is the only answer worth printing. Four corners
+     * cannot find it — a homography through four points absorbs the bow — and here they miss by 15 cm. */
+    ok('tapping the bowed sheet edges finds the lens and lands the number on the truth',
+      Math.abs(fixed.w - 60) <= 2 && Math.abs(fixed.l - 45) <= 2 && Math.abs(blind.w - 60) > 8
+        && /lentille|تصحيح/.test(fixed.lens) && !fixed.err,
+      `corrigée ${fixed.w}×${fixed.l} contre ${blind.w}×${blind.l} · points ${fixed.dots} · ${fixed.lens.slice(0, 30)} · ${fixed.err.slice(0, 30)}`);
+    await cdp.evaluate(`click(document.querySelector('[data-act="photo-flip"]'))`);
+    await cdp.wait(250);
+    const swapped = await readOut();
+    await cdp.evaluate(`click(document.querySelector('[data-act="photo-flip"]'))`);
+    await cdp.wait(250);
+    await cdp.evaluate(`type(document.querySelector('[data-act="photo-sheet"]'), 'a3')`);
+    await cdp.wait(300);
+    const onA3 = await readOut();
+    await cdp.evaluate(`type(document.querySelector('[data-act="photo-sheet"]'), 'a4')`);
+    await cdp.wait(300);
+    const backA4 = await readOut();
+    ok('the two recovered edges can be swapped and another sheet can carry the scale',
+      swapped.w === fixed.l && swapped.l === fixed.w && Math.abs(onA3.w - fixed.w) > 10
+        && Math.abs(backA4.w - fixed.w) < 0.1 && Math.abs(backA4.l - fixed.l) < 0.1,
+      `⇄ ${swapped.w}×${swapped.l} · A3 ${onA3.w}×${onA3.l} · A4 ${backA4.w}×${backA4.l}`);
+    /* A façade photographed where it stands belongs to a project, not to the offcut shelf. */
+    await cdp.evaluate(`type(document.querySelector('[data-act="photo-mode"]'), 'face')`);
+    await cdp.wait(300);
+    const asFace = await readOut();
+    await cdp.evaluate(`click(document.querySelector('[data-act="tab"][data-v="editor"]'))`);
+    await cdp.waitFor(() => !!document.querySelector('[data-bind="global.L"]'));
+    const plan0 = await cdp.evaluate(`({
+      L: document.querySelector('[data-bind="global.L"]').value,
+      H: document.querySelector('[data-bind="global.H"]').value,
+    })`);
+    await cdp.evaluate(`click(document.querySelector('[data-act="tab"][data-v="prod"]'))`);
+    const canBuild = await cdp.waitFor(() => !!document.querySelector('[data-act="photo-project"]'), 4000).catch(() => false);
+    await cdp.evaluate(`click(document.querySelector('[data-act="photo-project"]'))`);
+    await cdp.wait(300);
+    await cdp.evaluate(`click(document.querySelector('[data-act="tab"][data-v="editor"]'))`);
+    await cdp.waitFor(() => !!document.querySelector('[data-bind="global.L"]'));
+    const born = await cdp.evaluate(`({
+      L: document.querySelector('[data-bind="global.L"]').value,
+      H: document.querySelector('[data-bind="global.H"]').value,
+      name: (document.querySelector('[data-bind="meta.name"]') || {}).value || '',
+      mods: document.querySelectorAll('[data-act="del-module"]').length,
+    })`);
+    await cdp.evaluate(`click(document.querySelector('[data-act="undo"]'))`);
+    await cdp.wait(500);
+    const undone = await cdp.evaluate(`({
+      L: document.querySelector('[data-bind="global.L"]').value,
+      H: document.querySelector('[data-bind="global.H"]').value,
+    })`);
+    ok('a measured façade becomes a project with those cotes, and undo gives the previous screen back',
+      canBuild && asFace.toProject && !asFace.toStock && Math.abs(Number(born.L) - asFace.w) <= 1
+        && Math.abs(Number(born.H) - asFace.l) <= 1 && /مقاس بالصورة|mesurée en photo/.test(born.name)
+        && born.mods === 1 && undone.L === plan0.L && undone.H === plan0.H,
+      `plan ${plan0.L}×${plan0.H} → photo ${born.L}×${born.H} «${born.name.slice(0, 22)}» → retour ${undone.L}×${undone.H}`);
+    await cdp.evaluate(`click(document.querySelector('[data-act="tab"][data-v="prod"]'))`);
+    await cdp.waitFor(() => !!document.querySelector('[data-act="photo-cancel"]')).catch(() => void 0);
+    await cdp.evaluate(`if (document.querySelector('[data-act="photo-cancel"]')) click(document.querySelector('[data-act="photo-cancel"]'))`);
+    await cdp.wait(250);
+
     /* ---------- paper, pictures, spreadsheets ---------- */
     await cdp.evaluate(`click(document.querySelector('[data-act="tab"][data-v="sheet"]'))`);
     await cdp.waitFor(() => !!document.querySelector('[data-act="paper"][data-v="a3"]'));

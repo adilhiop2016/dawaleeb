@@ -34,7 +34,7 @@ import { createRender } from './core/render-client.js';
 // the single-file offline build off-thread: a separate worker file would not survive a double-clicked
 // index.html, and Chrome only accepts classic blob workers from file://.
 import RenderWorker from './core/render.worker?worker&inline';
-import { A4, measureOffcut } from './core/photo.js';
+import { A4, MODES, SHEET_SIZES, fitK, measureOffcut } from './core/photo.js';
 
 let currentId = null;
 
@@ -288,7 +288,7 @@ const HINGE_OPTS = [
 ];
 const unitKey = (k) => UNIT_KEYS[k] || 'mad_m2';
 
-const MUTATING = new Set(['preset', 'reset', 'add-module', 'del-module', 'add-row', 'ins', 'del-row', 'up', 'down', 'flex', 'org', 'cut-add', 'cut-del', 'new', 'open', 'import-json', 'mat', 'quality', 'seed', 'open-all', 'close-all', 'animate', 'stock-add', 'stock-del', 'stock-clear', 'stock-harvest', 'photo-add', 'sheet-reset', 'auto-ref', 'pay-add', 'pay-del', 'save-client', 'use-client', 'del-client', 'scan-clear', 'scan-forget', 'scen-apply']);
+const MUTATING = new Set(['preset', 'reset', 'add-module', 'del-module', 'add-row', 'ins', 'del-row', 'up', 'down', 'flex', 'org', 'cut-add', 'cut-del', 'new', 'open', 'import-json', 'mat', 'quality', 'seed', 'open-all', 'close-all', 'animate', 'stock-add', 'stock-del', 'stock-clear', 'stock-harvest', 'photo-add', 'photo-project', 'sheet-reset', 'auto-ref', 'pay-add', 'pay-del', 'save-client', 'use-client', 'del-client', 'scan-clear', 'scan-forget', 'scen-apply']);
 
 /* ---------- sub-pixel ink ----------
  * A figure is drawn in centimetre units and stretched to whatever box CSS gives it, so the width its ink
@@ -1813,39 +1813,84 @@ const PHOTO_ERR = {
   tiny: ['المنطقة صغيرة بزاف ف الصورة', 'Zone trop petite dans l’image'],
   flat: ['النقاط كلها ف سطر واحد', 'Les points sont alignés'],
   shape: ['الشكل ما طلعش مستطيل — عاود النقاط', 'Le quadrilatère ne est pas rectangle — reprenez les coins'],
-  range: ['المقاس خارج المعقول (10 حتى 400 سم)', 'Hors plage réaliste (10 à 400 cm)'],
 };
+
+/* «المقاس خارج المعقول» has to say which «concret» it means: 300 cm is a board on the flat, a leaning door
+ * is refused at 320, and a wardrobe façade is refused below 40 because nobody builds a 40 cm armoire. */
+function photoError(r) {
+  const AR = lang === 'ar';
+  if (r.reason === 'range') {
+    const m = MODES[r.mode] || MODES.flat;
+    return AR ? `${m.a.ar} × ${m.b.ar}: ${m.min} حتى ${m.max} سم` : `${m.a.fr} × ${m.b.fr} : ${m.min} à ${m.max} cm`;
+  }
+  const t = PHOTO_ERR[r.reason] || [r.reason, r.reason];
+  return t[AR ? 0 : 1];
+}
 
 function photoHint(p) {
   const AR = lang === 'ar';
-  if (p.stage === 'ref') return AR ? `نقاط ورقة A4: ${p.ref.length}/4` : `coins de la feuille A4 : ${p.ref.length}/4`;
+  const sheet = SHEET_SIZES[p.sheet] || SHEET_SIZES.a4;
+  if (p.stage === 'ref') return AR ? `نقاط ${sheet.fr.split('·')[0].trim()}: ${p.ref.length}/4` : `coins de la feuille ${sheet.fr.split('·')[0].trim()} : ${p.ref.length}/4`;
   if (p.stage === 'cut') return AR ? `نقاط الرفضة: ${p.cut.length}/4` : `coins de la chute : ${p.cut.length}/4`;
-  return p.res && p.res.ok
-    ? (AR ? `القياس: ${V.fmt(p.w)} × ${V.fmt(p.l)} سم` : `mesure : ${V.fmt(p.w)} × ${V.fmt(p.l)} cm`)
-    : (AR ? 'النقاط ما كافيوش — مسح ونقّق من جديد' : 'coins insuffisants — effacez et reprenez');
+  if (p.res && p.res.ok) {
+    const m = MODES[p.res.mode] || MODES.flat;
+    const label = AR ? `${m.a.ar} ${V.fmt(p.w)} × ${m.b.ar} ${V.fmt(p.l)} سم` : `${m.a.fr} ${V.fmt(p.w)} × ${m.b.fr} ${V.fmt(p.l)} cm`;
+    return p.fit ? `${label} · ${AR ? `تصحيح العدسة ${p.fit.px} px` : `lentille ${p.fit.px} px`}` : label;
+  }
+  return AR ? 'النقاط ما كافيوش — مسح ونقّق من جديد' : 'coins insuffisants — effacez et reprenez';
 }
 
+/* The bow taps come last and are optional: a homography through four corners absorbs any quad, so the only
+ * way the shop can show a bent lens is a finger on the edge itself. Tapping it is worth ~1 cm on a phone
+ * wide-angle, and the chip says what the correction moved. */
 function photoPanel() {
   if (!photo) return '';
   const AR = lang === 'ar';
-  const dots = [...photo.ref.map((p, i) => [p, '#c8102e', i + 1]), ...photo.cut.map((p, i) => [p, '#1c7c4a', i + 1])];
+  const dots = [
+    ...photo.ref.map((p, i) => [p, '#c8102e', i + 1]),
+    ...photo.cut.map((p, i) => [p, '#1c7c4a', i + 1]),
+    ...photo.mids.map((p, i) => [p, '#2a5db0', '↷' + (i + 1)]),
+  ];
+  const mode = MODES[photo.mode] || MODES.flat;
+  const into = mode.into;
   return `<div class="photopanel noprint">
     <div class="matlbl">${AR
-      ? 'حطّ ورقة A4 حدا الرفضة وصوّرهم من فوق، ثم نقّط 4 زوايا الورقة و4 زوايا الرفضة.'
-      : 'Posez une feuille A4 contre la chute, photographiez d’en haut, puis marquez les 4 coins de la feuille et les 4 coins de la chute.'}</div>
+      ? `حطّ ورقة ${into === 'project' ? 'A4 حدا الواجهة' : 'حدا الرفضة'} وصوّرهم، ثم نقّط 4 زوايا الورقة و4 زوايا الرفضة.`
+      : `Posez une feuille ${into === 'project' ? 'A4 contre la façade' : 'A4 contre la chute'}, photographiez, puis marquez les 4 coins de la feuille et les 4 coins de la chute.`}</div>
+    <div class="row">
+      <label class="f">${AR ? 'الورقة' : 'Feuille'}<select data-act="photo-sheet">
+        ${Object.entries(SHEET_SIZES).map(([k, s]) => `<option value="${k}" ${k === photo.sheet ? 'selected' : ''}>${AR ? s.ar : s.fr}</option>`).join('')}
+      </select></label>
+      <label class="f">${AR ? 'الوضعية' : 'Position'}<select data-act="photo-mode">
+        ${Object.entries(MODES).map(([k, m]) => `<option value="${k}" ${k === photo.mode ? 'selected' : ''}>${AR ? m.ar : m.fr}</option>`).join('')}
+      </select></label>
+    </div>
     ${photo.src ? `<div class="photoimg" data-act="photo-pt"><img src="${photo.src}" alt="">
       ${dots.map(([p, c, i]) => `<span class="pdot" style="left:${p[0] * 100}%;top:${p[1] * 100}%;background:${c}">${i}</span>`).join('')}</div>
       <div class="chip photohint">${photoHint(photo)}</div>`
       : `<label class="f">${AR ? 'صورة من الكاميرا أو الملف' : 'Photo de la caméra ou du fichier'}<input type="file" accept="image/*" capture="environment" data-act="photo-file"></label>`}
+    ${photo.src && photo.stage === 'done' ? `<div class="mut">${AR
+      ? 'إلا بان ليك حاف ديال الورقة مقوّس ف الصورة، نقّط وسط الحاف — التصحيح كيعطي سنتيمترات.'
+      : 'Si un bord de la feuille paraît courbé, tapez son milieu : la correction vaut des centimètres.'}</div>` : ''}
     ${photo.err ? `<div class="chip" style="color:#a4562a">${esc(photo.err)}</div>` : ''}
+    ${photo.mids.length && !photo.fit ? `<div class="chip" style="color:#a4562a">${AR
+      ? 'النقطة ما بيناتش تشوّه واضح — حسبنا بلا تصحيح'
+      : 'Aucune courbure lisible sur cette pointe — mesure sans correction'}</div>` : ''}
+    ${photo.res && photo.res.ok && photo.res.bow ? `<div class="row">
+      <span class="chip" style="color:#1c7c54">${AR ? `تصحيح العدسة: ${photo.res.bow}/100 · ${photo.fit ? photo.fit.px : 0} px` : `lentille corrigée : ${photo.res.bow}/100 · ${photo.fit ? photo.fit.px : 0} px`}</span>
+      <button class="mini ${photo.fix ? 'on' : ''}" data-act="photo-fix">${AR ? photo.fix ? 'مصحّح' : 'بلا تصحيح' : photo.fix ? 'Corrigée' : 'Sans correction'}</button>
+    </div>` : ''}
     ${photo.res && photo.res.ok && photo.res.lowConf ? `<div class="chip" style="color:#a4562a">${AR
-      ? 'ورقة A4 صغيرة ف الصورة — القياس تقريبي، صحّح الأرقام يدويًا ولا قرّب الكاميرا.'
-      : 'Feuille A4 trop petite dans le cadre : mesure approximative — corrigez les chiffres ou rapprochez-vous.'}</div>` : ''}
+      ? `ورقة ${photo.sheet.toUpperCase()} صغيرة ف الصورة — القياس تقريبي، صحّح الأرقام يدويًا ولا قرّب الكاميرا.`
+      : `Feuille ${photo.sheet.toUpperCase()} trop petite dans le cadre : mesure approximative — corrigez les chiffres ou rapprochez-vous.`}</div>` : ''}
     ${photo.res && photo.res.ok ? `<div class="row" style="margin-top:6px">
-      <label class="f">${AR ? 'الطول' : 'Longueur'}<input type="number" style="width:70px" data-act="photo-dim" data-k="w" value="${photo.w}"></label>
-      <label class="f">${AR ? 'العرض' : 'Largeur'}<input type="number" style="width:70px" data-act="photo-dim" data-k="l" value="${photo.l}"></label>
+      <label class="f">${AR ? mode.a.ar : mode.a.fr}<input type="number" style="width:70px" data-act="photo-dim" data-k="w" value="${photo.w}"></label>
+      <label class="f">${AR ? mode.b.ar : mode.b.fr}<input type="number" style="width:70px" data-act="photo-dim" data-k="l" value="${photo.l}"></label>
+      <button class="mini" data-act="photo-flip" title="${AR ? 'بدّل الطول والعرض' : 'Permuter les deux bords'}">⇄</button>
       <label class="f">${AR ? 'المادة' : 'Matière'}<select data-act="photo-mat">${Object.entries(BOARDS).map(([k, b]) => `<option value="${k}" ${k === photo.mat ? 'selected' : ''}>${b.code}</option>`).join('')}</select></label>
-      <button class="btn red" data-act="photo-add">${AR ? '+ للمخزون' : '+ Au stock'}</button>
+      ${into === 'project'
+        ? `<button class="btn red" data-act="photo-project">${AR ? '↦ مشروع جديد' : '↦ Nouveau projet'}</button>`
+        : `<button class="btn red" data-act="photo-add">${AR ? '+ للمخزون' : '+ Au stock'}</button>`}
     </div>` : ''}
     <div class="row" style="margin-top:6px">
       ${photo.src ? `<button class="btn" data-act="photo-pts">${AR ? 'مسح النقاط' : 'Effacer les points'}</button>` : ''}
@@ -2114,10 +2159,41 @@ document.getElementById('app').addEventListener('click', async (e) => {
     kitGap(quote(state, margin), kit).filter((r) => r.gap > 0).forEach((r) => rows.push([r.key, r.fr, r.ar, r.unit, r.need, r.have, r.gap]));
     downloadCsv(rows, `manquants-${state.meta.ref || 'armoire'}.csv`);
   }
-  else if (act === 'photo-open') { photo = { src: '', stage: 'ref', cut: [], ref: [], res: null, err: '', w: 0, l: 0, mat: state.global.mat.body }; render(); }
+  else if (act === 'photo-open') { photo = { src: '', stage: 'ref', cut: [], ref: [], mids: [], fit: null, frame: null, res: null, err: '', w: 0, l: 0, sheet: 'a4', mode: 'flat', fix: true, flip: false, mat: state.global.mat.body }; render(); }
   else if (act === 'photo-cancel') { photo = null; render(); }
-  else if (act === 'photo-pts') { photo.ref = []; photo.cut = []; photo.stage = 'ref'; photo.res = null; photo.err = ''; render(); }
+  else if (act === 'photo-pts') { photo.ref = []; photo.cut = []; photo.mids = []; photo.fit = null; photo.stage = 'ref'; photo.res = null; photo.err = ''; render(); }
   else if (act === 'photo-pt') { tapPhoto(el, e); }
+  else if (act === 'photo-fix') { photo.fix = !photo.fix; photoMeasure(); render(); }
+  else if (act === 'photo-flip') { photo.flip = !photo.flip; photoMeasure(); render(); }
+  else if (act === 'photo-project') {
+    const r = photo.res;
+    if (!r || !r.ok) flash(bi('القياس ما وصلش — صحّح النقاط أولاً.', 'Mesure incomplète — reprenez les points.'));
+    else {
+      // A façade photographed on the wardrobe it stands in is the birth of a project, not a line on the
+      // offcut shelf: the shop starts from the cotes it just measured instead of the default armoire.
+      const w = Math.round(Number(photo.w) || 0);
+      const h = Math.round(Number(photo.l) || 0);
+      const next = defaultProject();
+      next.meta.name = lang === 'ar' ? `دولاب مقاس بالصورة ${w}×${h}` : `Armoire mesurée en photo ${w}×${h}`;
+      next.global.L = w;
+      next.global.H = h;
+      next.modules = [next.modules[0]];
+      const one = next.modules[0];
+      one.w = w;
+      one.doors = w > 70 ? 2 : 1;
+      const inner = Math.max(60, h - next.global.plinth);
+      const sum = one.rows.reduce((s, row) => s + row.h, 0) || 1;
+      one.rows = one.rows.map((row) => ({ ...row, h: Math.round((row.h * inner) / sum) }));
+      state = next;
+      currentId = null;
+      sel = { m: 0, r: 0 };
+      usePool();
+      photo = null;
+      render();
+      flash(bi(`بدأتْ مشروع ${w} × ${h} سم من الصورة — العمق والصفيحة مازال ديال الافتراضي، بدّلهم ف«القياسات».`,
+        `Projet ouvert sur la mesure ${w} × ${h} cm — profondeur et panneaux restent aux valeurs par défaut.`), 10000);
+    }
+  }
   else if (act === 'photo-add') {
     const w = Math.round(Number(photo.w) || 0);
     const l = Math.round(Number(photo.l) || 0);
@@ -2447,6 +2523,11 @@ document.getElementById('app').addEventListener('change', (e) => {
     if (text) takeScan(text, 'clavier');
   } else if (el.dataset.act === 'photo-mat') {
     photo.mat = el.value;
+  } else if (el.dataset.act === 'photo-sheet' || el.dataset.act === 'photo-mode') {
+    // Both change what the centimetres *are*, so the picture is read again rather than the number edited.
+    photo[el.dataset.act === 'photo-sheet' ? 'sheet' : 'mode'] = el.value;
+    photoMeasure();
+    render();
   } else if (el.dataset.act === 'sheet-preset') {
     const preset = SHEET_PRESETS[Number(el.value)];
     if (preset) set(`matSheets.${el.dataset.v}`, { W: preset.W, H: preset.H });
@@ -2492,6 +2573,9 @@ function readPhoto(file) {
     photo.src = cv.toDataURL('image/jpeg', 0.82);
     photo.ref = [];
     photo.cut = [];
+    photo.mids = [];
+    photo.fit = null;
+    photo.frame = [cv.width, cv.height];
     photo.res = null;
     photo.err = '';
     photo.stage = 'ref';
@@ -2504,8 +2588,29 @@ function readPhoto(file) {
   img.src = url;
 }
 
+/* One place turns taps into centimetres, so a chip and a finger cannot disagree: the sheet the shop chose,
+ * the way the piece is standing, the bow read off any edge taps, and whether the two recovered edges are
+ * swapped. `photo.fit` is what the lens correction found, null when nothing on the picture shows a bow. */
+function photoMeasure() {
+  if (!photo) return;
+  const [W, H] = photo.frame || [0, 0];
+  const px = (list) => list.map(([x, y]) => [x * W, y * H]);
+  const sheet = SHEET_SIZES[photo.sheet] || A4;
+  const ref = px(photo.ref);
+  const mids = px(photo.mids);
+  photo.fit = photo.fix && mids.length ? fitK(ref, mids, [W, H], sheet) : null;
+  photo.res = measureOffcut(ref, px(photo.cut), sheet, [W, H], {
+    k: photo.fit ? photo.fit.k : 0,
+    mode: photo.mode,
+    flip: photo.flip,
+  });
+  photo.w = photo.res.w || 0;
+  photo.l = photo.res.l || 0;
+  photo.err = photo.res.ok ? '' : photoError(photo.res);
+}
+
 // Taps are stored as fractions of the picture so a re-render or a rotated phone keeps the
-// same points; measureOffcut gets them back in the pixels the encoder used.
+// same points; the measure gets them back in the pixels the encoder used.
 function tapPhoto(host, ev) {
   if (!photo || !photo.src) return;
   const img = host.querySelector('img');
@@ -2515,25 +2620,23 @@ function tapPhoto(host, ev) {
   const fx = (ev.clientX - b.left) / b.width;
   const fy = (ev.clientY - b.top) / b.height;
   if (fx < 0 || fx > 1 || fy < 0 || fy > 1) return;
-  const need = photo.stage === 'ref' ? photo.ref : photo.cut;
+  const need = photo.stage === 'ref' ? photo.ref : photo.stage === 'cut' ? photo.cut : photo.mids;
   if (need.length >= 4) return;
   need.push([fx, fy]);
-  const cut = photo.stage === 'cut';
-  if (need.length === 4 && !cut) photo.stage = 'cut';
-  else if (need.length === 4) {
-    photo.stage = 'done';
-    photo.res = measureOffcut(
-      photo.ref.map(([x, y]) => [x * img.naturalWidth, y * img.naturalHeight]),
-      photo.cut.map(([x, y]) => [x * img.naturalWidth, y * img.naturalHeight]),
-      A4,
-      [img.naturalWidth, img.naturalHeight]
-    );
-    photo.w = photo.res.w || 0;
-    photo.l = photo.res.l || 0;
-    photo.err = photo.res.ok ? '' : (PHOTO_ERR[photo.res.reason] || [photo.res.reason, photo.res.reason])[lang === 'ar' ? 0 : 1];
+  if (photo.stage === 'done') {
+    // A tap after the four corners is a bow tap: rare, worth a full re-read of the panel.
+    photoMeasure();
     render();
     return;
   }
+  const cut = photo.stage === 'cut';
+  if (need.length === 4 && cut) {
+    photo.stage = 'done';
+    photoMeasure();
+    render();
+    return;
+  }
+  if (need.length === 4) photo.stage = 'cut';
   // Light update: a full render() would re-decode the picture on every finger tap.
   const dot = document.createElement('span');
   dot.className = 'pdot';

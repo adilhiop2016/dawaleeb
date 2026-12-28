@@ -10,8 +10,8 @@ Concepteur paramétrique d'armoires : modèle 3D, planche technique, débit, opt
 ```bash
 npm install
 npm run dev      # http://127.0.0.1:5178/
-npm test         # 309 tests du moteur
-npm run e2e      # 41 contrôles dans un vrai Chrome sur dist/ (voir CI, job `e2e`)
+npm test         # 318 tests du moteur
+npm run e2e      # 46 contrôles dans un vrai Chrome sur dist/ (voir CI, job `e2e`)
 npm run offline  # 7 contrôles sur dist-offline/index.html ouvert en file:// (le double-clic)
 npm run golden   # 10 captures de référence + géométrie papier, à ±1/255 près
 npm run golden:view 05-print-plancha   # les 6 fenêtres qui ont bougé, 3×, référence/capture
@@ -43,14 +43,18 @@ une release doit chasser un vieux snapshot, pas à chaque push.
 
 ### CI · ce que vérifie GitHub
 
-Le workflow `ci` a quatre jobs : **`test`** (les 309 tests du moteur sous `node --test`),
+Le workflow `ci` a quatre jobs : **`test`** (les 318 tests du moteur sous `node --test`),
 **`e2e`** (le smoke `.e2e/smoke.mjs` : `dist/` est servi par `.e2e/serve.mjs`, un vrai Chrome
 headless ouvre la page, change une cote, **trace une pièce à la souris** (les deux axes du coin
 suivent le curseur, pas la lettre-box du `viewBox`), enregistre un devis, imprime les quatre documents,
 **lit une photo d'étiquette** (un PNG bruité et tourné de 9° passe par le `<input type=file>` et le
 décodeur maison compte la pièce), **calcule et imprime les trois offres** (A/B/C sortent sur une feuille
 `page: scen` en portrait, l'atelier reste caché, et appliquer une offre change les panneaux achetés puis
-undo les rend), **survit à un `localStorage.clear()`** (la carte annonce la caisse IndexedDB, puis le
+undo les rend), **mesure une chute en photo** (un JPEG synthétique — mêmes coordonnées que
+`tests/photo.test.js` — entre par le `<input type=file>`, les douze taps vont de la fraction d'écran aux
+centimètres, le tap du bord bombé fait passer 76,5 × 53,5 à **59,5 × 44,5** pour une planche vraie de
+60 × 45, ⇄ permute les bords, une A3 change l'échelle, et la façade devient un projet annulable),
+**survit à un `localStorage.clear()`** (la carte annonce la caisse IndexedDB, puis le
 projet revient de la base après qu'on a vidé le slot et rechargé), exporte le PNG et le CSV, puis passe en 430 × 932),
 **`offline`** (`.e2e/offline.mjs` : la livraison
 réelle — `dist-offline/index.html` ouvert en `file://` sans serveur, où Chrome n'accepte qu'un worker
@@ -472,12 +476,14 @@ vantail à 45° dans l'image, avec son épaisseur réelle (`board(mat).t`).
   plan affiché (dédupliqués et comptés) ; `♻ X m² · N plateaux évités · −Y MAD` vient du même plan,
   calculé en rejouant le débit **sans** stock. Le chant PVC reste facturé sur la pièce reprise.
 - **Mesurer une chute avec un téléphone** (bouton « 📷 قياس بالصورة » de la carte مخزون الرفوض) : on pose
-  une feuille A4 contre la chute, on photographie, puis on tape les 4 coins de la feuille et les 4 coins
-  de la chute. `measureOffcut()` résout l'homographie image → centimètres (DLT 8×8) sur le quad A4,
-  ordonne les coins (plus long bord d'abord), rejette croix / points alignés / quadrilatère non
-  rectangulaire / valeur hors 10–400 cm, et arrondit au demi-cm. Les longueurs restent modifiables à la
-  main avant « + Au stock », et le quad A4 qui occupe moins de 2 % du cadre affiche un avertissement de
+  une feuille (A4, A3 ou A2) contre la chute, on photographie, puis on tape les 4 coins de la feuille et
+  les 4 coins de la chute. `measureOffcut()` résout l'homographie image → centimètres (DLT 8×8) sur le quad
+  de la feuille, ordonne les coins, rejette croix / points alignés / quadrilatère non rectangulaire /
+  valeur hors des bornes du mode, et arrondit au demi-cm. Les longueurs restent modifiables à la main
+  avant « + Au stock », et le quad qui occupe moins de 2 % du cadre affiche un avertissement de
   confiance. Les points sont gardés en fractions de l'image : pivoter le téléphone ne les décale pas.
+  **La suite — modes, correction de lentille, façade devenue projet — est détaillée plus bas
+  (Mesurer en photo).**
 - **La bibliothèque de chutes est celle de l'atelier, pas du projet** : `state.stock` est recopié à
   chaque rendu dans `localStorage['dawaleeb:pool']` (clé séparée). Nouveau projet, modèle type,
   réinitialisation ou ouverture d'un projet enregistré rechargent la bibliothèque ; un projet importé
@@ -597,6 +603,46 @@ donc le même plan, aux mêmes cotes, à trois grades d'équipement.
 - **Une feuille calculée puis modifiée s'affiche avec « الحساب قديم »** : `scenSig()` couvre les cotes,
   les panneaux (global et par module), les bandes, tous les prix, le stock, la largeur de feuille et la
   marge. Un papier signé avec des prix qui ne suivent plus le dessin est une dispute, pas un détail.
+
+## Mesurer en photo · القياس بالصورة
+
+Onglet **الإنتاج** → carte **قياس بالصورة (Mesurer en photo)**. Une chute qui traîne dans l'atelier, une
+façade déjà montée chez un client : l'atelier pose une **feuille de papier** à côté, photographiez avec
+le téléphone du comptoir, tapez les coins, et la pièce entre dans le stock ou dans un projet avec ses
+vraies cotes — sans pied à coulisse et sans installer quoi que ce soit (`src/core/photo.js`,
+`measureOffcut`).
+
+- **L'A4 est la règle, pas l'échelle du fichier.** Quatre coins de la feuille + quatre coins de la pièce
+  → homographie → les pixels deviennent des centimètres. La feuille est un **choix** — A4, A3 ou A2 — parce
+  qu'un atelier a ce qui tombe sous la main, et les trois portent l'échelle aussi bien (`SHEET_SIZES`,
+  vérifié sur les trois dans `tests/photo.test.js`).
+- **La position est dite, pas devinée.** Une homographie détache la feuille de la caméra mais ne connaît
+  pas la gravité : lequel des deux bords récupérés est la hauteur, seul l'atelier le sait. **مسطّح / واقف / واجهة مركّبة**
+  (`MODES`) change les mots sur le panneau (الطول·العرض / العلو·العرض / العرض·العلو), les bornes de
+  plausibilité (une chute de 40 cm est normale, une armoire de 40 cm non) et la **destination** du nombre :
+  l'étagère du stock, ou un projet. Le bouton **⇄** permute les deux bords récupérés si la photo les rend
+  à l'envers.
+- **Une façade mesurée sur place devient un projet** : « ↦ مشروع جديد » ouvre une armoire aux cotes
+  mesurées — `global.L`/`global.H`, une colonne, portes selon la largeur, rangées recalées sur la hauteur
+  intérieure — et **`Ctrl+Z` rend l'écran précédent**. Une chute, elle, va au stock avec sa matière.
+- **Le bombé de l'objectif se mesure, et c'est un point sur le bord qui le dit.** Un homographie à quatre
+  coins avale n'importe quel quadrilatère : **aucun nombre de taps de coins ne peut révéler une lentille**.
+  Ce qui la révèle, c'un point **sur** l'arête : le milieu d'un bord de feuille, tapez-le (↷1…↷4,
+  facultatif). `fitK` redresse l'image pour un k d'essai, recale une carte sur les coins redressés, et
+  chaque tap doit tomber là où cette carte met le milieu physique de son bord. **Un seul tap suffit** pour
+  retrouver k à 0,01 près (0,1 / 0,3 / 0,5 / −0,2 dans les tests), quatre le confirment.
+  Le débourrage n'est pas l'approximation `r/(1+kρ²)` — fausse de ~1,4 % sur un coin de téléphone — mais la
+  résolution Newton de `r_obs = r(1 + k·r²)`, donc `undistort` est l'inverse exact du bombé (à 1e-6 px).
+- **Ce qui est refusé plutôt qu'inventé** : moins de 4 points, points alignés, quadrilatère crochu, coin
+  tapé 25 cm à côté (le rectangle ne ferme plus → `shape`), feuille minuscule dans le cadre
+  (`lowConf`, chiffrée), et surtout **des taps qui ne racontent pas la même lentelle** : un objectif réel ne
+  met pas les quatre milieux à quatre endroits différents — `spread > max(2, 2·px)` → aucune correction
+  appliquée, la puce le dit, on mesure sans. Un fisheye (k = 4) tombe dans ce cas : le nombre est refusé.
+
+**Limite assumée :** un doigt vaut **un pixel de l'image affichée**. Sur une photo d'écran, le tap est
+quantifié, et le bombé à corriger ne vaut souvent qu'1 à 2 px — la correction retrouvée vaut donc ~1 cm sur
+60 cm (le smoke le mesure : 76,5 × 53,5 sans correction, **59,5 × 44,5** avec, planche vraie 60 × 45). Le
+panneau laisse les deux chiffres éditables : la mesure pose le ordre de grandeur, l'atelier signe le devis.
 
 ## La caisse · النسخ التلقائية
 
@@ -856,6 +902,12 @@ la paire de **50 cm** (les six autres longueurs viennent du catalogue).
   lisible par n'importe quel décompresseur, mais il n'est ni chiffré ni signé — il contient les
   téléphones des clients. Il n'y a pas de sauvegarde automatique ni de versioning : un restore remplace
   tout, sans fusion.
+- **La mesure en photo vaut ce que vaut un doigt** : le tap est quantifié au pixel de l'image *affichée*
+  (le smoke en fait l'épreuve : 59,5 × 44,5 pour une planche vraie de 60 × 45), la correction de lentille
+  ne joue que sur 1–2 px, et une chute posée **dans le même plan que la feuille** se lit bien mieux qu'une
+  pièce penchée ou relevée — le bombé de perspective d'une pièce couchée n'est pas la lentille, et le
+  mode `face` le dit sans le prouver. Aucun chiffre ne part au stock ou au projet sans que les deux cases
+  restent modifiables : la photo donne l'ordre de grandeur, l'atelier engage le devis.
 
 
 - Le guillotine cherche le meilleur plan sur **12 stratégies** (4 tris : surface / grand côté / petit
