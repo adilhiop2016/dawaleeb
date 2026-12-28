@@ -10,9 +10,9 @@ Concepteur paramétrique d'armoires : modèle 3D, planche technique, débit, opt
 ```bash
 npm install
 npm run dev      # http://127.0.0.1:5178/
-npm test         # 318 tests du moteur
-npm run e2e      # 46 contrôles dans un vrai Chrome sur dist/ (voir CI, job `e2e`)
-npm run offline  # 7 contrôles sur dist-offline/index.html ouvert en file:// (le double-clic)
+npm test         # 327 tests du moteur
+npm run e2e      # 51 contrôles dans un vrai Chrome sur dist/ (voir CI, job `e2e`)
+npm run offline  # 9 contrôles sur dist-offline/index.html ouvert en file:// (le double-clic)
 npm run golden   # 10 captures de référence + géométrie papier, à ±1/255 près
 npm run golden:view 05-print-plancha   # les 6 fenêtres qui ont bougé, 3×, référence/capture
 npm run build    # dist/ (site) + dist-offline/index.html (fichier unique)
@@ -43,7 +43,7 @@ une release doit chasser un vieux snapshot, pas à chaque push.
 
 ### CI · ce que vérifie GitHub
 
-Le workflow `ci` a quatre jobs : **`test`** (les 318 tests du moteur sous `node --test`),
+Le workflow `ci` a quatre jobs : **`test`** (les 327 tests du moteur sous `node --test`),
 **`e2e`** (le smoke `.e2e/smoke.mjs` : `dist/` est servi par `.e2e/serve.mjs`, un vrai Chrome
 headless ouvre la page, change une cote, **trace une pièce à la souris** (les deux axes du coin
 suivent le curseur, pas la lettre-box du `viewBox`), enregistre un devis, imprime les quatre documents,
@@ -55,11 +55,16 @@ undo les rend), **mesure une chute en photo** (un JPEG synthétique — mêmes c
 centimètres, le tap du bord bombé fait passer 76,5 × 53,5 à **59,5 × 44,5** pour une planche vraie de
 60 × 45, ⇄ permute les bords, une A3 change l'échelle, et la façade devient un projet annulable),
 **survit à un `localStorage.clear()`** (la carte annonce la caisse IndexedDB, puis le
-projet revient de la base après qu'on a vidé le slot et rechargé), exporte le PNG et le CSV, puis passe en 430 × 932),
+projet revient de la base après qu'on a vidé le slot et rechargé), **scelle un projet et le rouvre** (le
+`.dlws` téléchargé ne contient ni le nom ni le code, le lien `#e=` arrive comme une question — hash vidé,
+cote locale intacte — un mot faux est refusé comme tel, et le même mot tapé sur un clavier arabe l'ouvre
+avec Entrée), exporte le PNG et le CSV, puis passe en 430 × 932),
 **`offline`** (`.e2e/offline.mjs` : la livraison
 réelle — `dist-offline/index.html` ouvert en `file://` sans serveur, où Chrome n'accepte qu'un worker
-classique en blob URL, ce qui est exactement ce que `?worker&inline` produit, et dont la puce de caisse doit
-annoncer le magasin que le navigateur a vraiment accordé) et **`pages`**
+classique en blob URL, ce qui est exactement ce que `?worker&inline` produit, dont la puce de caisse doit
+annoncer le magasin que le navigateur a vraiment accordé, et où le paquet scellé part et revient par la
+même page : le bouton lien y est **absent** — `file://` n'a pas d'URL à donner — et le hash doit ressortir
+vide de la barre d'adresse) et **`pages`**
 (déploiement). Le job `e2e`
 tourne sur **node 22** : node 20 n'a pas de `WebSocket` global, et c'est par là que le pilote
 parle à Chrome. `pages` ne dépend que de `test` — une panne de Chrome dans le runner ne doit pas
@@ -114,6 +119,7 @@ C'est le contrôle à passer avant et après toute retouche matière, lumière o
 | `src/core/storage.js` | projets multiples (localStorage), import/export JSON |
 | `src/core/autosave.js` | **la caisse IndexedDB** : `createAutosave()` écrit `live` (l'état en cours) + une échelle de 8 copies datées, prunées à 14 jours, `tick()` débounced depuis chaque rendu, `flush()` à la fermeture de l'onglet, `recover()` qui décide slot/vaut, et repli **localStorage** (3 rangées) quand le poste refuse la base |
 | `src/core/share.js` | **lien de partage** : le projet compressé (gzip) voyage dans le fragment `#p=…` de l'URL — le navigateur n'envoie jamais le fragment, aucun serveur |
+| `src/core/seal.js` | **partage chiffré sans serveur** : `sealProject()` / `unsealProject()` — PBKDF2-SHA256 (210 000 tours, indexé sur un barème d'un octet) → AES-GCM 256, enveloppe `ver·iter·salt16·iv12·chiffré+tag`, préfixe `k1`, gzip marqué dans le clair ; `normCode` plie NFKC + chiffres arabes/urdu, `codeBits` ne compte que ce qu'un clavier de téléphone tape, `deriveMs` mesure un tour réel sur **ce** poste, `sealFile` / `tokenFromFile` pour la clé USB |
 | `src/core/qr.js` | **QR vectoriel sans dépendance** : encodeur octet, niveau L, versions 1–40, choix de masque par pénalité, sortie `<svg>` à un seul `<path>` |
 | `src/core/qrread.js` | **QR lu à l'envers, sans dépendance** : binarisation locale, motifs de repérage en signature 1:1:3:1:1, homographie reprise de `photo.js`, vote 5 points par module, Reed–Solomon GF(256) (Berlekamp–Massey + Chien + Forney), le bandeau de format servant d'oracle pour classer les coins |
 | `src/core/kit.js` | **stock de ferrures par appareil** (`dawaleeb:kit`) : besoin du devis vs ce que l'atelier possède, clé `slide:50` par longueur, déduction à la livraison |
@@ -644,6 +650,46 @@ quantifié, et le bombé à corriger ne vaut souvent qu'1 à 2 px — la correct
 60 cm (le smoke le mesure : 76,5 × 53,5 sans correction, **59,5 × 44,5** avec, planche vraie 60 × 45). Le
 panneau laisse les deux chiffres éditables : la mesure pose le ordre de grandeur, l'atelier signe le devis.
 
+## Partager scellé · المشاركة المقفّلة
+
+Onglet **التصيير** → carte **مشاركة مقفّرة (Partage scellé)**, ouverte par le bouton **🔒 مقفول** de la
+rangée des partages. Un lien de partage ordinaire (`#p=`) porte les cotes du client, la matière et les prix
+**en clair** aussi longtemps que le conversation WhatsApp existe. Ici, le projet part **chiffré** et le seul
+secret est le mot que l'atelier dit au téléphone.
+
+- **Pas de serveur, donc le chiffré EST le transport.** C'est une règle de l'application : rien ne monte
+  nulle part. Deux vecteurs, tous deux hors du serveur — le fragment `#e=…` d'une URL (le navigateur
+  n'envoie jamais le fragment) et un fichier texte **`.dlws`** pour la clé USB, l'e-mail joint, ou le poste
+  sans réseau. L'enveloppe : `ver · index_de_rond · sel(16) · iv(12) · AES-GCM + tag`, en base64url préfixé
+  `k1` — donc un paquet scellé se reconnaît au premier caractère d'un lien ordinaire (`z` / `r`).
+- **Le mot de passe n'est pas un mot de passe cloué.** PBKDF2-SHA256, **210 000 tours**, et ce chiffre est un
+  **index** dans un barème `[100 000 · 210 000 · 600 000]` tenu par un octet : monter le barème plus tard ne
+  orpheline aucun lien déjà envoyé (`reason: 'version'` le dirait au lieu d'ouvrir de travers).
+- **La force annoncée est mesurée sur CE poste.** `deriveMs()` chronomètre une vraie ronde une seule fois par
+  session, `codeBits()` ne compte que ce qu'un clavier de téléphone tape (chiffres, lettres, quelques
+  séparateurs), et la puce traduit les deux en temps de recherche exhaustive. Sur le poste de test,
+  « دار ٢٣٤ » vaut **36 bits ≈ 101 ans** ; « 1234 » se lit en minutes. Un téléphone n'est pas un laptop, et
+  le chiffre change avec la machine — c'est voulu, pas une promesse.
+- **Le mot plié, pas deviné.** NFKC **ne** plie **pas** les chiffres arabes : `normCode` écrit la table
+  U+0660–0669 et U+06F0–06F9, plus les espaces. « دار ٢٣٤ » ouvre ce que « دار 234 » a scellé, et l'espace
+  qu'un clavier tactile laisse derrière ne casse plus l'ouverture.
+- **AES-GCM, et c'est le tag qui répond.** Un mauvais mot et un lien rogné tombent sur le même refus
+  déchiré — on ne déchiffre jamais « pour voir ». Les motifs sont gardés distincts (`code`, `format`,
+  `version`, `crypto`, `zip`, `plain`) parce qu'au comptoir « الكلمة غالطة » et « الرابط مكسّر » n'envoient
+  pas l'appel au même endroit.
+- **Rien ne traîne.** Le hash est effacé à l'arrivée (`history.replaceState`, et en `file://` — origine
+  opaque, donc rejet — la retombée `location.hash = ''`), le mot n'est écrit ni dans le slot, ni dans la
+  caisse, ni dans le ZIP, `snapshot` / `undo` / `redo` / un nouveau projet jettent le dernier lien, et le
+  fichier `.dlws` **ne nomme personne** : en-tête bilingue, `v1`, ligne vide, le token. Pas « دولاب الصالون ».
+- **Ce que le lien ne peut pas promettre** : pas de révocation, pas d'expiration, pas d'accusé de réception.
+  Un mot faux laisse sur la table le projet en cours (vérifié : L 111 reste 111), et le mot fort reste le
+  seul mur — le sel et l'IV sont dans l'enveloppe, ils ne protègent pas d'un mot court.
+
+**Chiffres du smoke, pas des estimations :** un projet de test scelle en **1 824** caractères de token
+(2 028 pour le fichier entier, gzip avant le chiffrement), le lien fait **1 849** caractères et tient donc
+dans un QR (2 953 octets, version 40 niveau L) ; `tests/seal.test.js` vérifie aussi que deux scellés du même
+projet diffèrent (sel + IV neufs) et que ni l'un ni l'autre ne contient une chaîne du projet.
+
 ## La caisse · النسخ التلقائية
 
 Onglet **الإنتاج** → dernière carte **الحفظ التلقائي (Sauvegarde automatique)**. L'application tient
@@ -929,6 +975,12 @@ la paire de **50 cm** (les six autres longueurs viennent du catalogue).
 - Le QR est de niveau **L** (correction ~7 %) et en mode octet : un projet très lourd (beaucoup de
   colonnes, textes longs) peut dépasser 2 953 octets de lien et n'aura pas de QR (le lien reste
   copiable). Le lecteur du téléphone doit avoir l'écran assez net pour ce symbole dense.
+- **Un paquet scellé ne se rappelle pas** : il n'y a ni révocation, ni expiration, ni trace de lecture —
+  personne ne tient la liste de qui détient le lien, parce que personne ne le stocke. La seule défense après
+  l'envoi est le mot lui-même, et le fichier comme l'URL se copient : un `.dlws` joint à un e-mail est aussi
+  lisible dans dix ans qu'aujourd'hui, si le mot tombe. Le sel et l'IV sont **dans** l'enveloppe (ils doivent
+  y être pour que l'ouverture soit possible sans serveur) : ils empêchent deux liens identiques, pas une
+  attaque hors ligne sur un mot court.
 - Le plan de la semaine reste **un décompte de plateaux, pas un ordre de passage** : il ne regroupe pas
   les coupes identiques (une pièce = un passage de scie, comme au débit d'un seul devis), il ne partage
   **pas les chutes** entre devis, et il choisit le format du plateau à la **majorité par matériau** —

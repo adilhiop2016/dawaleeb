@@ -870,6 +870,117 @@ async function main() {
       !!vaultBack && afterWipe.L === keepBefore && afterWipe.name.length > 0 && afterWipe.slot,
       `L ${keepBefore} → ${afterWipe.L} · ${afterWipe.name} · ${afterWipe.status.slice(0, 52)}`);
 
+    /* ---------- §4.7 the share that is useless without the word ---------- */
+    // The vault check above reloaded the page, and a reload takes the harness helpers down with it.
+    await cdp.installHooks();
+    await cdp.evaluate(`click(document.querySelector('[data-act="seal-toggle"]'))`);
+    await cdp.waitFor(() => !!document.querySelector('[data-act="seal-code"]'));
+    const CODE = 'دار ٢٣٤';
+    const seeded = await cdp.evaluate(`(function(){
+      type(document.querySelector('[data-act="seal-code"]'), '${CODE}');
+      return {
+        L: document.querySelector('[data-bind="global.L"]').value,
+        name: document.querySelector('[data-bind="meta.name"]').value,
+      };
+    })()`);
+    await cdp.evaluate(`click(document.querySelector('[data-act="seal-file"]'))`);
+    const fileGot = await cdp.waitFor(() => (window.__dl || []).some((d) => /\.dlws$/.test(d.name)), 25000).catch(() => false);
+    const sealedFile = await cdp.evaluate(`(async function(){
+      const d = (window.__dl || []).filter(x => /\.dlws$/.test(x.name)).pop();
+      if (!d) return null;
+      const b = await window.__dlRead(d);
+      return b ? await b.text() : null;
+    })()`, true);
+    // The strength chip needs the page's own PBKDF2 cost, which is asked in the background the first time the
+    // panel opens — so wait for the "instantan" placeholder to be replaced by a real span.
+    await cdp.waitFor(() => {
+      const el = document.querySelector('[data-act="seal-code"]');
+      const card = el && el.closest('.card');
+      const chip = card && card.querySelector('.chip');
+      return !!(chip && !/لحظات|instantan/.test(chip.textContent));
+    }, 20000).catch(() => false);
+    const chipLine = await cdp.evaluate(`(function(){
+      const card = document.querySelector('[data-act="seal-code"]').closest('.card');
+      return [...card.querySelectorAll('.chip')].map((c) => c.textContent.replace(/\\s+/g, ' ').trim()).join(' | ');
+    })()`);
+    const token = String(sealedFile || '').split(/\r?\n/).map((l) => l.trim()).filter((l) => l.slice(0, 2) === 'k1').pop() || '';
+    ok('the sealed file is ciphertext that admits a code exists without saying which',
+      !!fileGot && token.length > 200 && /PROJET SCELL/.test(sealedFile)
+      && !/global|"modules"|L":/.test(sealedFile) && sealedFile.indexOf(CODE) < 0,
+      `${String(sealedFile || '').length} chars of text, ${token.length} of them token · ${chipLine.slice(0, 60)}`);
+
+    await cdp.evaluate(`click(document.querySelector('[data-act="seal-link"]'))`);
+    const linkOk = await cdp.waitFor(() => {
+      const inp = document.querySelector('.qrblock .qrurl');
+      return !!inp && /#e=k1/.test(inp.value);
+    }, 25000).catch(() => false);
+    const linkCard = await cdp.evaluate(`(function(){ const i = document.querySelector('.qrblock .qrurl'); return i ? i.value : ''; })()`);
+    const qrState = await cdp.evaluate(`(function(){
+      const card = document.querySelector('.qrblock');
+      return { svg: !!card.querySelector('.qrbox'), chips: [...card.querySelectorAll('.chip')].map((c) => c.textContent.replace(/\\s+/g, ' ').trim()) };
+    })()`);
+    ok('the sealed link is a fragment of ciphertext, and the QR answer is honest either way',
+      linkOk && linkCard.indexOf('http://127.0.0.1:') === 0 && /#e=k1[A-Za-z0-9_-]+$/.test(linkCard)
+      && linkCard.slice(4 + linkCard.indexOf('#e=')) !== token && (qrState.svg ? qrState.chips.join(' ').indexOf('2953') < 0 : /2953/.test(qrState.chips.join(' '))),
+      `${linkCard.length} chars · QR ${qrState.svg ? 'rendered' : 'refused'} · ${qrState.chips.join(' / ').slice(0, 62)}`);
+
+    // The other device: a fresh page carrying only the token, and a deliberately different job on the table.
+    await cdp.evaluate(`(function(){
+      type(document.querySelector('[data-bind="global.L"]'), '111');
+      type(document.querySelector('[data-bind="meta.name"]'), 'chambre locale');
+    })()`);
+    await cdp.wait(400);
+    await cdp.send('Page.navigate', { url: linkCard });
+    const gateReady = await cdp.waitFor(() => document.querySelectorAll('.tab').length === 3 && !!document.querySelector('[data-act="seal-open"]'), 25000).catch(() => false);
+    await cdp.installHooks();
+    const gate = await cdp.evaluate(`(function(){
+      const btn = document.querySelector('[data-act="seal-open"]');
+      const card = btn ? btn.closest('.card') : null;
+      return {
+        hash: location.hash,
+        L: (document.querySelector('[data-bind="global.L"]') || {}).value || '',
+        text: card ? card.textContent.replace(/\\s+/g, ' ').trim() : '',
+      };
+    })()`);
+    ok('a sealed link arrives as a question, not as a project',
+      gateReady && gate.hash === '' && gate.L === '111' && /كلمة|code/i.test(gate.text),
+      `hash «${gate.hash}» · screen still L ${gate.L} · ${gate.text.slice(0, 54)}`);
+
+    const gateField = `document.querySelector('[data-act="seal-open"]').closest('.photopanel').querySelector('[data-act="seal-code"]')`;
+    await cdp.evaluate(`type(${gateField}, 'khobzi 999')`);
+    await cdp.evaluate(`click(document.querySelector('[data-act="seal-open"]'))`);
+    const refused = await cdp.waitFor(() => {
+      const st = document.querySelector('.status');
+      return !!(st && /غالطة|faux/.test(st.textContent));
+    }, 25000).catch(() => false);
+    const afterWrong = await cdp.evaluate(`(function(){
+      const st = document.querySelector('.status');
+      return {
+        msg: st ? st.textContent.replace(/\\s+/g, ' ').trim() : '',
+        L: document.querySelector('[data-bind="global.L"]').value,
+        name: document.querySelector('[data-bind="meta.name"]').value,
+      };
+    })()`);
+    ok('a wrong word is refused as a wrong word, and the design on the table is untouched',
+      refused && afterWrong.L === '111' && afterWrong.name === 'chambre locale',
+      `${afterWrong.msg.slice(0, 52)} · L ${afterWrong.L}`);
+
+    /* The other keyboard's digits, and the button never pressed: the word has to survive being typed as
+     * «234» on a Latin layout, and Enter at the counter has to be enough to open it. */
+    await cdp.evaluate(`type(${gateField}, 'دار 234')`);
+    await cdp.evaluate(`${gateField}.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))`);
+    const cameBack = await cdp.waitFor(() => document.querySelector('[data-bind="global.L"]').value !== '111', 25000).catch(() => false);
+    const opened = await cdp.evaluate(`(function(){
+      return {
+        L: document.querySelector('[data-bind="global.L"]').value,
+        name: document.querySelector('[data-bind="meta.name"]').value,
+        hash: location.hash,
+        gone: !document.querySelector('[data-act="seal-open"]'),
+      };
+    })()`);
+    ok('the same word on the other keyboard opens it, and Enter is enough',
+      cameBack && opened.L === String(seeded.L) && opened.name === seeded.name && opened.hash === '' && opened.gone,
+      `sealed L ${seeded.L} / ${seeded.name} came back as ${opened.L} / ${opened.name} · gate closed ${opened.gone}`);
     ok('no console error through the whole run', cdp.errors.length === 0, cdp.errors.slice(0, 3).join(' | '));
   } finally {
     close();

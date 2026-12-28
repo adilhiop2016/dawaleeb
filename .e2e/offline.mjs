@@ -118,6 +118,68 @@ async function main() {
       copy.card && (/IndexedDB/.test(copy.mode) === !!idbReal) && !/undefined|NaN/.test(copy.rows),
       `${copy.mode} · ${copy.rungs} rung(s) · idb available: ${idbReal}`);
 
+    /* §4.7 over file:// — the shop that double-clicks index.html is the same shop whose colleague brings a
+     * sealed file on a USB stick, and "is this a secure context" is exactly what a file origin asks. Chrome
+     * treats file:// as potentially trustworthy, so WebCrypto has to answer; and the address bar must never
+     * be the thing that holds the design. */
+    await cdp.evaluate(`click(document.querySelector('[data-act="tab"][data-v="editor"]'))`);
+    await cdp.waitFor(() => !!document.querySelector('[data-act="seal-toggle"]'), 15000).catch(() => false);
+    await cdp.evaluate(`click(document.querySelector('[data-act="seal-toggle"]'))`);
+    await cdp.waitFor(() => !!document.querySelector('[data-act="seal-code"]'), 15000).catch(() => false);
+    const sealedShot = await cdp.evaluate(`(function(){
+      const el = document.querySelector('[data-act="seal-code"]');
+      const card = el && el.closest('.card');
+      window.__sealRef = { L: document.querySelector('[data-bind="global.L"]').value, name: document.querySelector('[data-bind="meta.name"]').value };
+      return {
+        card: !!card,
+        link: !!document.querySelector('[data-act="seal-link"]'),
+        file: !!document.querySelector('[data-act="seal-file"]'),
+        chips: card ? [...card.querySelectorAll('.chip')].map((c) => (c.textContent || '').replace(/\\s+/g, ' ').trim()) : [],
+      };
+    })()`);
+    await cdp.evaluate(`type(document.querySelector('[data-act="seal-code"]'), 'USB ٧٧')`);
+    await cdp.evaluate(`click(document.querySelector('[data-act="seal-file"]'))`).catch(() => void 0);
+    const sealedGot = await cdp.waitFor(() => (window.__dl || []).some((d) => /\.dlws$/.test(d.name)), 20000).catch(() => false);
+    const sealedToken = await cdp.evaluate(`(async function(){
+      const d = (window.__dl || []).filter(x => /\.dlws$/.test(x.name)).pop();
+      if (!d) return '';
+      const b = await window.__dlRead(d);
+      const txt = b ? await b.text() : '';
+      return txt.split(/\\r?\\n/).map((l) => l.trim()).filter((l) => l.slice(0, 2) === 'k1').pop() || '';
+    })()`, true);
+    ok('the double-clicked file seals a project and hands out a packet nobody can read',
+      sealedGot && sealedToken.length > 200 && sealedShot.file && !sealedShot.link
+      && !/undefined|NaN/.test(sealedShot.chips.join(' ')),
+      `${sealedToken.length} chars of ciphertext downloaded · link button ${sealedShot.link ? 'shown' : 'hidden on file://'} · ${sealedShot.chips.join(' / ').slice(0, 52)}`);
+
+    /* Same page, no server: the packet comes back through the address bar, the gate opens, and the cotes
+     * return. `location.hash` fires hashchange, which is the path a colleague's link really takes. */
+    await cdp.evaluate(`type(document.querySelector('[data-bind="global.L"]'), '111')`);
+    await cdp.wait(250);
+    /* file:// has an opaque origin, so replaceState throws and the app falls back to wiping the hash: the
+     * fallback is the point of this check, not an obstacle to it. */
+    await cdp.evaluate(`window.__sealedToken = ${JSON.stringify(sealedToken)}; location.hash = 'e=' + window.__sealedToken;`);
+    const gateShown = await cdp.waitFor(() => !!document.querySelector('[data-act="seal-open"]'), 20000).catch(() => false);
+    const gateBar = await cdp.evaluate(`location.hash`);
+    await cdp.evaluate(`type(document.querySelector('.photopanel [data-act="seal-code"]'), 'USB 77')`).catch(() => void 0);
+    await cdp.evaluate(`click(document.querySelector('[data-act="seal-open"]'))`).catch(() => void 0);
+    const openedBack = await cdp.waitFor(() => {
+      const el = document.querySelector('[data-act="seal-open"]');
+      return !el && document.querySelector('[data-bind="global.L"]').value === String(window.__sealRef.L);
+    }, 25000).catch(() => false);
+    const backOnFile = await cdp.evaluate(`(function(){
+      return {
+        L: document.querySelector('[data-bind="global.L"]').value,
+        name: document.querySelector('[data-bind="meta.name"]').value,
+        hash: location.hash,
+        ref: window.__sealRef,
+      };
+    })()`);
+    ok('and the same file opens that packet back, with the hash wiped from the address bar',
+      !!gateShown && gateBar === '' && !!openedBack
+      && backOnFile.L === String(backOnFile.ref.L) && backOnFile.name === backOnFile.ref.name && backOnFile.hash === '',
+      `gate ${gateShown} · bar «${gateBar}» → «${backOnFile.hash}» · L 111 → ${backOnFile.L} · ${backOnFile.name}`);
+
     const pageErrors = cdp.errors.filter((e) => !/ERR_FILE_NOT_FOUND|favicon/i.test(e));
     ok('nothing on the page failed while it rendered', pageErrors.length === 0, pageErrors.slice(0, 3).join(' | '));
   } finally {

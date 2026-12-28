@@ -13,13 +13,11 @@ import {
 } from './core/clients.js';
 import { collectBackup, readBackup, applyBackup, downloadBackup, pickBackup } from './core/backup.js';
 import { createAutosave } from './core/autosave.js';
-import {
-  listProjects, saveProject, loadProject, duplicateProject, deleteProject,
-  downloadJson, downloadText, pickJson,
-} from './core/storage.js';
+import { listProjects, saveProject, loadProject, duplicateProject, deleteProject, downloadJson, downloadText, pickJson, pickText } from './core/storage.js';
 import { cncModel, toXml, toPointsCsv } from './core/cnc.js';
 import { sheetsDxf, partsDxf } from './core/dxf.js';
 import { packProject, unpackProject } from './core/share.js';
+import { sealProject, unsealProject, sealFile, tokenFromFile, normCode, codeBits, crackSeconds, deriveMs, haveCrypto, MIN_CODE, SECOND_Y } from './core/seal.js';
 import { POOL_KEY, readPool, writePool, mergeStock } from './core/pool.js';
 import { qrSvg } from './core/qr.js';
 import { weekPlan, weekCsv, weekSheets } from './core/week.js';
@@ -49,6 +47,16 @@ let paper = 'a4';
 let note = '';
 let noteTimer = null;
 let shareQr = null;
+/* The sealed share. `sealCode` is the workshop's word, kept in memory only: it is never written to
+ * localStorage, never put in the link, and never left in the field after a reload — the shop says it out loud
+ * or sends it on another channel. `sealQr` is the last link this session produced, `sealAsk` the token that
+ * arrived in the address bar waiting to be opened, and `sealCost` the one millisecond figure the strength
+ * chip needs (measured once here, because a phone and a laptop are not the same attacker's budget). */
+let sealCode = '';
+let sealQr = null;
+let sealAsk = null;
+let sealCost = 0;
+let sealPanel = false;
 let photo = null;
 /* The sticker scanner. The camera session cannot live in the HTML — every render() rebuilds #app, and a
  * `<video>` thrown away mid-stream keeps the hardware busy — so the node is created once and moved back into
@@ -221,6 +229,7 @@ let mark = { key: null, at: 0 };
 
 function snapshot(key = '') {
   shareQr = null;
+  sealQr = null;
   const now = Date.now();
   if (key && mark.key === key && now - mark.at < 800 && past.length) {
     mark.at = now;
@@ -242,9 +251,26 @@ function flash(text, ms = 7000) {
   render();
 }
 
+/* A project arriving from outside — a plain link, a sealed packet, a file off a USB stick — takes the whole
+ * table over: drawing, offcut shelf, and the undo history, which belongs to the visitor and must not let the
+ * shop "undo" back into its own previous job by accident. Saved links/QR are dropped for the same reason: a
+ * code on the screen has to describe the design on the screen. */
+function adoptProject(data) {
+  state = hydrate(data);
+  usePool(state.stock);
+  currentId = null;
+  sel = { m: 0, r: 0 };
+  past = [];
+  future = [];
+  shareQr = null;
+  sealQr = null;
+  mark = { key: null, at: 0 };
+}
+
 function undo() {
   if (!past.length) return;
   shareQr = null;
+  sealQr = null;
   future.unshift(JSON.stringify(state));
   state = JSON.parse(past.pop());
   mark = { key: null, at: 0 };
@@ -254,6 +280,7 @@ function undo() {
 function redo() {
   if (!future.length) return;
   shareQr = null;
+  sealQr = null;
   past.push(JSON.stringify(state));
   state = JSON.parse(future.shift());
   mark = { key: null, at: 0 };
@@ -482,6 +509,101 @@ function vaultCard() {
   </div>`;
 }
 
+/* Why a seal refused, in the two languages the shop reads. The distinction matters at the counter: «الكلمة
+ * غالطة» sends the caller back to the word, «الرابط مكسّر» sends them back to the chat, and «نسخة أحدث»
+ * means the app itself is behind. Merging them into one error is how a workshop loses an afternoon. */
+function sealWhy(reason) {
+  const AR = lang === 'ar';
+  const map = {
+    code: ['الكلمة غالطة ولا قصيرة — المشروع بقى مقفر.', 'Code faux ou trop court — le projet reste scellé.'],
+    format: ['الرابط ولا الملف ناقص: نقطة من النص تبدلات.', 'Lien ou fichier incomplet : un caractère a été perdu.'],
+    version: ['هذا مقفّر بنسخة أحدث من اللي عندك — حدّث التطبيق.', 'Paquet scellé par une version plus récente — mettez l’app à jour.'],
+    crypto: ['هاد السياق مانع التشفير — حلّ التطبيق على https.', 'Contexte sans chiffrement — ouvrez l’app en https.'],
+    zip: ['المتصفح مانع فك الضغط — جرّب جهازاً آخر.', 'Décompression refusée par ce navigateur — essayez un autre poste.'],
+    plain: ['كان رابطاً عادياً، ماشي مقفراً.', 'C’était un lien ordinaire, pas un lien scellé.'],
+  };
+  const m = map[reason] || ['ما قدرناش نحلّو هذا المقفّل.', 'Ouverture impossible de ce paquet scellé.'];
+  return bi(m[0], m[1]);
+}
+
+/* How long a full search of the code takes at the machine's own speed. The unit steps are the shop's units:
+ * a number nobody can read at the counter is a number nobody believes. */
+function sealSpan(seconds) {
+  const AR = lang === 'ar';
+  if (!(seconds > 0)) return AR ? 'لحظات' : 'instantané';
+  if (seconds < 60) return AR ? `${Math.round(seconds)} ثانية` : `${Math.round(seconds)} s`;
+  if (seconds < 3600) return AR ? `${Math.round(seconds / 60)} دقيقة` : `${Math.round(seconds / 60)} min`;
+  if (seconds < 86400) return AR ? `${Math.round(seconds / 3600)} ساعة` : `${Math.round(seconds / 3600)} h`;
+  const Y = SECOND_Y;
+  if (seconds < 90 * Y) return AR ? `${Math.round(seconds / 86400)} يوم` : `${Math.round(seconds / 86400)} jours`;
+  if (seconds < 1e4 * Y) return AR ? `${Math.round(seconds / Y)} سنة` : `${Math.round(seconds / Y)} ans`;
+  if (seconds < 1e13 * Y) return AR ? `${Math.round(seconds / (100 * Y))} قرن` : `${Math.round(seconds / (100 * Y))} siècles`;
+  return AR ? 'أطول من عمر الورشة' : 'plus vieux que l’atelier';
+}
+
+/* §4.7 — the share that does not have to trust the road it travelled on. The link carries ciphertext and the
+ * workshop carries the word; neither is useful alone, which is what lets the same design go over WhatsApp,
+ * by email, or on a USB stick to the bander. */
+function sealCard() {
+  const AR = lang === 'ar';
+  const http = location.protocol.startsWith('http');
+  const c = normCode(sealCode);
+  const bits = codeBits(c);
+  const cryptoOk = haveCrypto();
+  // crackSeconds answers in seconds already; dividing again would sell a 4-digit word as doomed.
+  const guess = sealCost ? crackSeconds(bits, sealCost) : 0;
+  const strength = !cryptoOk
+    ? `<span class="chip" style="color:#b00220">${AR ? 'التشفير مرفوض فهاد السياق — حلّ التطبيق على https' : 'Chiffrement refusé ici — ouvrez l’app en https'}</span>`
+    : bits <= 0
+      ? `<span class="chip">${AR ? `كتب كلمة السر ( ${MIN_CODE} خروف على الأقل)` : `Saisissez le code ( ${MIN_CODE} caractères min.)`}</span>`
+      : `<span class="chip" style="color:${bits < 40 ? '#b00220' : bits < 60 ? '#a4562a' : '#1c7c54'}">${
+        AR
+          ? `قوة الكلمة: ${bits} بت · آلة كتكمّل كلشي فـ${sealSpan(guess)}`
+          : `Force : ${bits} bits · recherche exhaustive en ${sealSpan(guess)}`}</span>`;
+  return `<div class="card noprint">
+    <h3>${AR ? 'مشاركة مقفّرة' : 'Partage scellé'}</h3>
+    <p class="mut" style="margin:2px 0 6px">${AR
+      ? 'الرابط ولا الملف كيمشيو بحال هما، ولكن مافيهمش شي حاجة تقرا: لا القياسات، لا الأثمنة، لا هووية الزبون. اللي عندو الكلمة وحدها كيقدر يفتح.'
+      : 'Le lien et le fichier voyagent comme ils sont — sans rien révéler : ni cotes, ni prix, ni client. Seul le mot de l’atelier ouvre la copie.'}</p>
+    <div class="row" style="align-items:flex-end">
+      <label class="f" style="flex:1">${AR ? 'كلمة الورشة' : 'Code de l’atelier'}
+        <input type="password" data-act="seal-code" value="${esc(sealCode)}" dir="auto" autocomplete="off" spellcheck="false" placeholder="${AR ? 'مثال: دار الزراري ٧' : 'ex. atelier-2026'}">
+      </label>
+      ${http ? `<button class="btn" data-act="seal-link" ${cryptoOk && bits > 0 ? '' : 'disabled'}>🔒 ${AR ? 'رابط مشفّر' : 'Lien scellé'}</button>` : ''}
+      <button class="btn" data-act="seal-file" ${cryptoOk && bits > 0 ? '' : 'disabled'} title="${AR ? 'ملف تقدر تصيفطو ولا تحلّو فالجهاز الآخر' : 'Fichier à envoyer ou à ouvrir sur l’autre poste'}">${AR ? 'ملف ↓' : 'Fichier ↓'}</button>
+      <button class="btn" data-act="seal-pick" title="${AR ? 'حلّ ملف مقفّر جاك' : 'Ouvrir un fichier scellé reçu'}">${AR ? '📂' : '📂'}</button>
+    </div>
+    <div class="row" style="margin-top:6px">${strength}</div>
+    ${sealQr ? `<div class="qrblock" style="margin-top:8px">
+      ${sealQr.svg
+        ? `<div class="qrbox">${sealQr.svg}</div>`
+        : `<div class="chip" style="color:#a4562a">${AR
+          ? `الرابط المقفر أطول من رمز QR (${sealQr.chars} > 2953) — صيفطو كنص`
+          : `Lien scellé plus long qu’un QR (${sealQr.chars} > 2953) — envoyez-le en texte`}</div>`}
+      <input type="text" readonly dir="ltr" class="qrurl" value="${esc(sealQr.url)}" onclick="this.select()">
+      <div class="row">
+        <span class="chip n">${sealQr.chars} car.</span>
+        <span class="chip" style="color:#1c7c54">${AR ? 'الكلمة ما داخلاتش فهاد الرابط' : 'Le code n’est pas dans ce lien'}</span>
+      </div>
+    </div>` : ''}
+    ${sealAsk ? `<div class="photopanel" style="margin-top:8px">
+      <div class="row">
+        <strong>${AR ? 'مشروع وصل مقفّر' : 'Projet reçu scellé'}</strong>
+        <span class="chip n">${sealAsk.token.length} car.</span>
+      </div>
+      <p class="mut" style="margin:0">${AR
+        ? 'هذا الرابط/الملف ما كيقول والي وحدو. دخل الكلمة اللي عطاتك الورشة.'
+        : 'Ce lien ne dit rien seul : entrez le code que l’atelier vous a donné.'}</p>
+      <div class="row">
+        <input type="password" data-act="seal-code" value="${esc(sealCode)}" dir="auto" autocomplete="off" spellcheck="false" style="flex:1" placeholder="${AR ? 'كلمة الورشة' : 'Code de l’atelier'}">
+        <button class="btn red" data-act="seal-open" ${cryptoOk && bits >= MIN_CODE ? '' : 'disabled'}>${AR ? 'فتح' : 'Ouvrir'}</button>
+        <button class="btn" data-act="seal-forget">${AR ? 'خليه' : 'Annuler'}</button>
+      </div>
+      ${!cryptoOk ? `<span class="chip" style="color:#b00220">${AR ? 'بلا تشفير ما كيناش حلّ' : 'Sans WebCrypto, rien à ouvrir ici'}</span>` : ''}
+    </div>` : ''}
+  </div>`;
+}
+
 function projectsCard() {
   const list = listProjects();
   const AR = lang === 'ar';
@@ -497,6 +619,7 @@ function projectsCard() {
     <div class="row" style="margin-top:8px">
       <button class="btn" data-act="backup-zip" title="${AR ? 'نسخة ZIP فيها المشاريع + الشوّالة + العتاد + الدفتر + الإعدادات' : 'ZIP unique : projets, chutes, ferrures, carnet, réglages'}">${AR ? 'نسخة احتياطية ZIP ↓' : 'Sauvegarde ZIP ↓'}</button>
       <button class="btn" data-act="restore-zip">${AR ? 'استرجاع من ZIP' : 'Restaurer un ZIP'}</button>
+      <button class="btn" data-act="seal-toggle" aria-selected="${sealPanel || !!sealAsk}">🔒 ${AR ? 'مقفول' : 'Scellé'}</button>
     </div>
     ${location.protocol.startsWith('http') ? `<div class="row" style="margin-top:8px">
       <button class="btn" data-act="share-link">${AR ? 'نسخ رابط المشاركة' : 'Copier le lien de partage'}</button>
@@ -556,6 +679,7 @@ function aside() {
   const g = state.global;
   return `<aside>
     ${projectsCard()}
+    ${sealPanel || sealAsk ? sealCard() : ''}
     <div class="card">
       <h3>${lang === 'ar' ? 'القياسات العامة (سم)' : 'Dimensions (cm)'}</h3>
       <div class="row">
@@ -2334,6 +2458,65 @@ document.getElementById('app').addEventListener('click', async (e) => {
   } else if (act === 'import-json') {
     const d = await pickJson();
     if (d && d.modules) { const h = hydrate(d); usePool(h.stock); state = h; currentId = null; render(); }
+  } else if (act === 'seal-toggle') {
+    sealPanel = !sealPanel;
+    // The strength chip needs the machine's own PBKDF2 cost, and that is a 200 ms question — asked once, in
+    // the background, the first time the shop shows an interest. Nothing blocks on it.
+    if (sealPanel && !sealCost && haveCrypto()) deriveMs().then((ms) => { sealCost = ms; render(); }).catch(() => {});
+    render();
+  } else if (act === 'seal-link') {
+    const r = await sealProject(state, sealCode);
+    if (!r.ok) flash(sealWhy(r.reason));
+    else {
+      const url = `${location.origin + location.pathname}#e=${r.token}`;
+      sealQr = { url, svg: qrSvg(url), chars: url.length };
+      flash(bi(
+        `رابط مقفّر منسوخ (${r.bytes} أوكت مشفّرة، ${url.length} حرفًا)${sealQr.svg ? ' — ولا QR' : ' — طويل على QR، صيفطو كنص'}`,
+        `Lien scellé copié (${r.bytes} octets chiffrés, ${url.length} car.)${sealQr.svg ? ' — QR inclus' : ' — trop long pour un QR'}`,
+      ));
+    }
+  } else if (act === 'seal-file') {
+    const r = await sealProject(state, sealCode);
+    if (!r.ok) flash(sealWhy(r.reason));
+    else {
+      const name = `${state.meta.ref || state.meta.name || 'dawaleeb'}.dlws`;
+      downloadText(sealFile(r.token), name, 'text/plain;charset=utf-8;');
+      flash(bi(`ملف مقفّر ${r.bytes} أوكت: ${name} — الكلمة كتقولها نتا، ما كتبداوش فالملف`,
+        `Fichier scellé de ${r.bytes} octets : ${name} — le code se dit, jamais dans le fichier`));
+    }
+  } else if (act === 'seal-pick') {
+    const txt = await pickText();
+    const token = tokenFromFile(txt || '');
+    if (!token) {
+      if (txt !== null) flash(bi('ما لقيناش ملف مقفّر فهاد النص', 'Aucun paquet scellé dans ce fichier'), 9000);
+    } else {
+      sealAsk = { token };
+      sealPanel = true;
+      if (tab === 'prod') tab = 'editor';
+      render();
+      flash(bi('مشروع مقفّر — دخل كلمة الورشة باش تحلّو', 'Paquet scellé — saisissez le code de l’atelier'));
+    }
+  } else if (act === 'seal-open') {
+    if (!sealAsk) render();
+    else {
+      const r = await unsealProject(sealAsk.token, sealCode);
+      if (r.reason === 'plain') {
+        const d = await unpackProject(sealAsk.token);
+        if (d) { adoptProject(d); sealAsk = null; flash(bi('كان رابطاً عاديًا، حلتو', 'C’était un lien ordinaire — ouvert')); }
+        else flash(bi('الرابط مكسّر', 'Lien illisible'), 9000);
+      } else if (!r.ok) {
+        flash(sealWhy(r.reason), 12000);
+      } else {
+        adoptProject(r.project);
+        sealAsk = null;
+        sealPanel = false;
+        flash(bi('تحلّ المشروع المقفّر — ضغط «حفظ» باش يبقى عندك', 'Projet scellé ouvert — « Enregistrer » pour le garder'), 12000);
+      }
+      render();
+    }
+  } else if (act === 'seal-forget') {
+    sealAsk = null;
+    render();
   } else if (act === 'cnc-xml') {
     const m = cncModel(state, { dense });
     downloadText(toXml(m), `cnc-${state.meta.ref || 'armoire'}.xml`, 'application/xml');
@@ -2382,6 +2565,27 @@ document.getElementById('app').addEventListener('input', (e) => {
     dense = el.checked;
     writeSettings();
     render();
+  } else if (el.dataset.act === 'seal-code') {
+    // Never a full render while the shop is typing a secret: the field would be rebuilt under the finger and
+    // the strength chip is the only thing that needs to move.
+    sealCode = el.value;
+    const chip = el.closest('.card').querySelector('.chip');
+    const c = normCode(sealCode);
+    const bits = codeBits(c);
+    if (chip) {
+      chip.textContent = !haveCrypto()
+        ? (lang === 'ar' ? 'التشفير مرفوض فهاد السياق — حلّ على https' : 'Chiffrement refusé ici — ouvrez l’app en https')
+        : bits <= 0
+          ? (lang === 'ar' ? `كتب كلمة السر (${MIN_CODE} خروف على الأقل)` : `Saisissez le code (${MIN_CODE} caractères min.)`)
+          : lang === 'ar'
+            ? `قوة الكلمة: ${bits} بت · آلة كتكمّل كلشي فـ${sealSpan(sealCost ? crackSeconds(bits, sealCost) : 0)}`
+            : `Force : ${bits} bits · recherche exhaustive en ${sealSpan(sealCost ? crackSeconds(bits, sealCost) : 0)}`;
+      chip.style.color = bits < 40 ? '#b00220' : bits < 60 ? '#a4562a' : '#1c7c54';
+    }
+    for (const b of el.closest('.row').querySelectorAll('button[data-act="seal-link"],button[data-act="seal-file"]')) {
+      b.disabled = !(haveCrypto() && bits > 0);
+    }
+    for (const b of document.querySelectorAll('button[data-act="seal-open"]')) b.disabled = !(haveCrypto() && bits >= MIN_CODE);
   } else if (el.dataset.act === 'photo-dim') {
     photo[el.dataset.k] = Number(el.value) || 0;
   } else if (el.dataset.act === 'rd-az' || el.dataset.act === 'rd-el') {
@@ -2494,6 +2698,21 @@ document.addEventListener('keydown', (e) => {
   if (!d) return;
   e.preventDefault();
   roomNudge(h, d, axis);
+});
+
+/* Enter is how a code word gets typed at a counter, and a seal field that swallows Enter and makes the shop
+ * hunt for a button is a field nobody uses. Which button depends on where the person is standing: opening an
+ * arrived packet, or sealing what is on the screen. */
+document.addEventListener('keydown', (e) => {
+  if (e.key !== 'Enter') return;
+  const el = e.target.closest && e.target.closest('[data-act="seal-code"]');
+  if (!el) return;
+  e.preventDefault();
+  const card = el.closest('.card');
+  const target = sealAsk && card && card.querySelector('button[data-act="seal-open"]')
+    || (card && card.querySelector('button[data-act="seal-link"]'))
+    || (card && card.querySelector('button[data-act="seal-file"]'));
+  if (target && !target.disabled) target.click();
 });
 
 document.addEventListener('keydown', (e) => {
@@ -2719,6 +2938,25 @@ try {
 } catch (e) { void e; }
 
 async function adoptLink() {
+  // A sealed arrival (#e=) cannot be opened here: the code that unlocks it is not in the address bar and never
+  // will be. The token is held in memory, the bar is cleaned so a shoulder-surfer and the browser history get
+  // nothing, and the card asks for the word.
+  const sealed = /^#e=(.+)$/.exec(location.hash);
+  if (sealed) {
+    sealAsk = { token: sealed[1] };
+    sealPanel = true;
+    tab = 'editor';
+    try {
+      history.replaceState(null, '', location.pathname + location.search);
+    } catch (e) {
+      void e;
+      location.hash = '';
+    }
+    if (!haveCrypto()) flash(bi('الرابط مقفر ولكن هاد السياق مانع التشفير', 'Lien scellé, mais ce contexte refuse le chiffrement'), 14000);
+    else flash(bi('وصل مشروع مقفّر — دخل كلمة الورشة', 'Projet scellé reçu — saisissez le code de l’atelier'), 14000);
+    render();
+    return;
+  }
   const m = /^#p=(.+)$/.exec(location.hash);
   if (!m) return;
   const data = await unpackProject(m[1]);
@@ -2732,12 +2970,7 @@ async function adoptLink() {
     flash(bi('رابط المشاركة غير صالح', 'Lien de partage invalide'));
     return;
   }
-  state = hydrate(data);
-  usePool(state.stock);
-  currentId = null;
-  sel = { m: 0, r: 0 };
-  past = [];
-  future = [];
+  adoptProject(data);
   flash(bi('فُتح المشروع من الرابط — اضغط «حفظ» ليَبقى في مشاريعك', 'Projet ouvert depuis le lien — « Enregistrer » pour le garder'));
 }
 window.addEventListener('hashchange', adoptLink);

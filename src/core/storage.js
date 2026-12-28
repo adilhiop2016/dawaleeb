@@ -92,3 +92,22 @@ export function pickJson() {
     i.click();
   });
 }
+
+/* A sealed project file is text, not JSON: reading it as JSON would throw away the one thing that makes it
+ * safe to hand over. The caller picks the token out of whatever the file contains. */
+export function pickText(accept) {
+  return new Promise((resolve) => {
+    const i = document.createElement('input');
+    i.type = 'file';
+    i.accept = accept || 'text/plain,.txt,.dlws';
+    i.onchange = () => {
+      const f = i.files?.[0];
+      if (!f) return resolve(null);
+      const r = new FileReader();
+      r.onload = () => resolve(String(r.result || ''));
+      r.onerror = () => resolve(null);
+      r.readAsText(f);
+    };
+    i.click();
+  });
+}
