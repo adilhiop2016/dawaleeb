@@ -10,8 +10,9 @@ Concepteur paramétrique d'armoires : modèle 3D, planche technique, débit, opt
 ```bash
 npm install
 npm run dev      # http://127.0.0.1:5178/
-npm test         # 249 tests du moteur
-npm run e2e      # 28 contrôles dans un vrai Chrome sur dist/ (voir CI, job `e2e`)
+npm test         # 257 tests du moteur
+npm run e2e      # 31 contrôles dans un vrai Chrome sur dist/ (voir CI, job `e2e`)
+npm run offline  # 5 contrôles sur dist-offline/index.html ouvert en file:// (le double-clic)
 npm run golden   # 10 captures de référence + géométrie papier, à ±1/255 près
 npm run golden:view 05-print-plancha   # les 6 fenêtres qui ont bougé, 3×, référence/capture
 npm run build    # dist/ (site) + dist-offline/index.html (fichier unique)
@@ -42,11 +43,14 @@ une release doit chasser un vieux snapshot, pas à chaque push.
 
 ### CI · ce que vérifie GitHub
 
-Le workflow `ci` a trois jobs : **`test`** (les 249 tests du moteur sous `node --test`),
+Le workflow `ci` a quatre jobs : **`test`** (les 257 tests du moteur sous `node --test`),
 **`e2e`** (le smoke `.e2e/smoke.mjs` : `dist/` est servi par `.e2e/serve.mjs`, un vrai Chrome
 headless ouvre la page, change une cote, **trace une pièce à la souris** (les deux axes du coin
 suivent le curseur, pas la lettre-box du `viewBox`), enregistre un devis, imprime les quatre documents,
-exporte le PNG et le CSV, puis passe en 430 × 932) et **`pages`** (déploiement). Le job `e2e`
+exporte le PNG et le CSV, puis passe en 430 × 932), **`offline`** (`.e2e/offline.mjs` : la livraison
+réelle — `dist-offline/index.html` ouvert en `file://` sans serveur, où Chrome n'accepte qu'un worker
+classique en blob URL, ce qui est exactement ce que `?worker&inline` produit) et **`pages`**
+(déploiement). Le job `e2e`
 tourne sur **node 22** : node 20 n'a pas de `WebSocket` global, et c'est par là que le pilote
 parle à Chrome. `pages` ne dépend que de `test` — une panne de Chrome dans le runner ne doit pas
 bloquer le site.
@@ -89,6 +93,8 @@ C'est le contrôle à passer avant et après toute retouche matière, lumière o
 | `src/core/scene.js` | **scène du tracer** : chaque pièce du layout devient un OBB yawé (épaisseur réelle du matériau, porte ouverte = vantail pivoté), + sol/murs/plafond de la **pièce tracée** (`roomOf`), `LAMPS` et la rig lumière visée |
 | `src/core/trace.js` | **path tracer maison** : BVH sur tableaux plats, aires lumineuses rectangulaires, rebonds diffus cosinus, tonemap filmique, `sampleBand` / `paintAccum` |
 | `src/core/render3d.js` | **pilote progressif** : un échantillon par bande, `MessageChannel` (pas `setTimeout`), PNG exporté du canvas, `renderStill()` pour l'impression |
+| `src/core/render.worker.js` | **le même tracer hors du fil principal** : `createRender3d` sur un `OffscreenCanvas`, l'état miroité vers la page, les images en `ImageBitmap` transférées, le PNG en `Blob`, et les redemandes de repaint repliées sur 50 ms |
+| `src/core/render-client.js` | **façade de ce worker** : mêmes champs plats que `createRender3d` (`running` / `sample` / `accum` …), commandes envoyées en messages, et repli dans **ce** fil si `Worker` est absent ou meurt — la carte rend donc aussi sous Safari vieux et en `file://` restrictif |
 | `src/core/rules.js` | moteur d'avis (tiroir > 90 cm, plateau > 80 cm, porte > 240 cm, profondeur de tiroir, **pièces contre le fil / hors-format du plateau retenu**) |
 | `src/core/nest.js` | placement guillotine **par matériau** (format du plateau venant du projet), **sens du fil**, **12 stratégies tri×insertion**, **stock de chutes**, remplissage et perte |
 | `src/core/cnc.js` | perçages 32 mm et fraisages ⌀35, export XML + points |
@@ -199,8 +205,10 @@ vantail à 45° dans l'image, avec son épaisseur réelle (`board(mat).t`).
   **360 → 665**, retour à **83** à la flèche Maj, la cote du plan suit, et éteinte la planche redevient l'ancienne.
 - **Quatre tailles** (`RENDER_SIZES`) : **مسودة** 420 × 280 · 8 éch./px, **معاينة** 640 × 430 · 20,
   **صورة نهائية** 960 × 640 · 48, **4K نهائية** 3840 × 2160 · 12. Le noyau coûte ~5 µs par
-  pixel-échantillon mesurés sur le portable de l'atelier : la مسودة sort en ~5 s, la معاينة ≈ 30 s,
+  pixel-échantillon mesurés sous `node` sur le portable de l'atelier : la مسودة sort en ~5 s, la معاينة ≈ 30 s,
   l'image finale ≈ 3–4 min **en tâche de fond**, et le 4K ≈ 65 s par balayage, donc **12–14 min**.
+  Chrome tient ~1,5 µs (le tracé part du même code, dans le worker) : la même مسودة y sort en **1,9 s**,
+  mesurée par le smoke.
   Le 4K n'achète **pas** cent échantillons de plus : à 8,3 Mpx, dix suffisent et le reste du grain est
   nettoyé par l'anti-bruit — même image, des secondes au lieu d'une heure. Rebonds : 2 en مسودة,
   3 ailleurs (`prepare()`).
@@ -290,6 +298,47 @@ vantail à 45° dans l'image, avec son épaisseur réelle (`board(mat).t`).
   linge dedans) et non plus en laine, la boîte de réserve fermée a sa **fente de couvercle** et son
   **étiquette** de papier, la pile de linge plié se termine par une **couronne** retournée, et une
   chaussure a une **semelle** de caoutchouc plus sombre que son tige de cuir.
+- **Le tracer court dans un worker, la page reste l'atelier** : `createRender()`
+  (`src/core/render-client.js`) envoie `build` / `run` / `stop` / `png` à
+  `src/core/render.worker.js`, qui tient **le même** `createRender3d` sur un `OffscreenCanvas`. Pas un
+  second moteur, donc pas une seconde image : après la bascule, les dix captures de référence sont
+  revenues à **0 px d'écart** (10/10). Ce que ça achète est mesuré dans le smoke, pas affirmé : une
+  مسودة de **1,9 s** ne coûte plus que **0,01 s** de script au fil principal (**0 %**) — le curseur,
+  les cotes et la menuiserie répondent pendant que la douche tombe. Le prix est payé une seule fois :
+  le tracer est **dupliqué** dans le bundle (le worker en veut une copie, le repli en veut une autre),
+  d'où 254,6 → **322 ko** de JS et **339 ko** pour le fichier unique.
+- **Pas de WASM, et c'est écrit tel quel** : la clause du plan dit « OffscreenCanvas/WASM », et c'est la
+  moitié *OffscreenCanvas* qui est tenue. Le tracer est déjà du JS à tableaux plats que `vite` emballe
+  sans outil externe ; le passer en WASM ajouterait une chaîne de compilation — donc un pas de build que
+  personne n'a sur le poste de l'atelier — pour un gain non mesuré, alors que ce qui coûtait vraiment
+  était le fil principal bloqué, et que le worker le paie déjà.
+- **Un worker classique en blob URL, et c'est tout** : Vite avec `?worker&inline` produit la seule forme
+  que Chrome accepte en `file://` — un *module* worker en blob y est refusé, et la livraison
+  double-cliquée sur clé USB n'est pas un repli. `.e2e/offline.mjs` (`npm run offline`, **5 contrôles**,
+  job `offline` du CI) ouvre `dist-offline/index.html` **sans serveur** et vérifie que c'est bien le
+  worker qui trace (0 % de script page) avant de rendre un PNG.
+- **Une frame est un `ImageBitmap` transféré, pas un encode** : `transferToImageBitmap()` rend la surface
+  et laisse l'accumulateur sur place; sinon chaque repaint 4K fait traverser le bord de fils **33 Mo** de
+  pixels. Le PNG part en `Blob` parce que `toDataURL` appartient à un canvas que la page ne voit plus.
+  Piège figé par test : un objet transféré doit **aussi** être une propriété du message — la liste de
+  transfert seule livre `undefined`, et la carte reste un rectangle noir de 300 × 150.
+- **Taper une cote coupe le rendu en cours** : `rdSig()` — cotes globales, pièce, modules, matières,
+  **jamais** la caméra, la lampe ni le cadre — est comparé dans `render()` ; différent pendant un run,
+  `rd3.stop()`, et la puce garde «التصميم تبدّل — أعد التصيير». Un 4K de plusieurs minutes ne se cuit
+  donc plus pour un plan jeté, tandis qu'un changement d'onglet ou de langue ne coupe rien. Le dernier
+  état arrivé **après** l'annulation n'écrase pas la puce : un pourcentage y publiciterait un travail qui
+  n'a plus lieu.
+- **Caché ≠ arrêté** : «إيقاف عند إخفاء التبويب» est lu comme *ne rien dessiner que personne ne voit*.
+  Le worker **continue de tracer** (c'est précisément ce qu'un worker achète : une مسودة lancée avant un
+  onglet oublié finit quand même), mais **aucune frame** ne part tant que la page est masquée et **une**
+  est forcée au retour. Les redemandes de repaint — la carte reconstruit son canvas à chaque frappe — se
+  replient sur un seul timer de **50 ms**.
+- **Sans worker, la carte rend quand même** : constructeur absent ou qui lance ⇒ le moteur tourne dans ce
+  fil ; `onerror` ⇒ `terminate()` puis reprise dans ce fil au `build()` suivant. Une page qui ne peut pas
+  donner un worker doit pouvoir presser تصيير. `tests/renderworker.test.js` (8 tests) tient les deux
+  chemins, le repli après un worker qui meurt **en cours de rendu**, et le `png` demandé **avant** tout
+  `build`, qui doit répondre un refus — sinon la page garde son slot d'ancrage ouvert et le second clic
+  ne fait plus rien.
 - **La pompe n'est pas un timer.** Chrome réduit `setTimeout` à ~1 appel/s dès que l'onglet passe en
   arrière-plan : une مسودة y mettait **142 s**. Un `MessageChannel` n'est pas clampé → **6,5 s**, avec
   une tranche de 16 ms quand la page est visible et 140 ms quand elle est cachée.

@@ -30,6 +30,21 @@ jobs:
       - run: npm run e2e
         env: { CHROME_PATH: /usr/bin/google-chrome }
 
+  # the delivery the atelier actually double-clicks: one HTML file, opened straight from the filesystem,
+  # where Chrome only accepts a classic blob worker — which is what the inlined tracer is.
+  offline:
+    needs: test
+    permissions: { contents: read }
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm }
+      - run: npm ci && npm run build
+      - run: npm run offline
+        env: { CHROME_PATH: /usr/bin/google-chrome }
+
   pages:
     needs: test
     if: github.ref == 'refs/heads/main'

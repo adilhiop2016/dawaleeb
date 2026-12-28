@@ -76,8 +76,9 @@ export function connect(wsUrl) {
         return this.evaluate(`(async function(){
           const out = [];
           for (const d of (window.__dl || [])) {
-            let text = '';
-            try { text = await (await fetch(d.url)).text(); } catch (e) { text = '(gone)'; }
+            let text = '(gone)';
+            const b = await window.__dlRead(d);
+            if (b) text = await b.text();
             out.push({ name: d.name, text });
           }
           return out;
@@ -86,9 +87,12 @@ export function connect(wsUrl) {
       async pngFile() {
         return this.evaluate(`(async function(){
           const d = (window.__dl || []).filter(x => /\\.png$/.test(x.name)).pop();
-          if (!d) return null;
-          const buf = new Uint8Array(await (await fetch(d.url)).arrayBuffer());
-          const img = await new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = rej; i.src = d.url; });
+          const blob = await window.__dlRead(d);
+          if (!blob) return null;
+          const buf = new Uint8Array(await blob.arrayBuffer());
+          // decoded from a URL of the harness's own making: the page's download URL may already be gone
+          const url = URL.createObjectURL(blob);
+          const img = await new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = rej; i.src = url; });
           const c = document.createElement('canvas'); c.width = img.naturalWidth; c.height = img.naturalHeight;
           const g = c.getContext('2d'); g.drawImage(img, 0, 0);
           const px = g.getImageData(0, 0, c.width, c.height).data;
@@ -96,20 +100,36 @@ export function connect(wsUrl) {
           for (let i = 0; i < px.length; i += 4 * 37) {
             if (Math.abs(px[i] - 255) > 12 || Math.abs(px[i + 1] - 255) > 12 || Math.abs(px[i + 2] - 255) > 12) ink++;
           }
+          URL.revokeObjectURL(url);
           return { name: d.name, w: img.naturalWidth, h: img.naturalHeight, ink,
                    magic: [...buf.slice(0, 4)].map((b) => b.toString(16).padStart(2, '0')).join('') };
         })()`, true);
       },
       async installHooks() {
         await this.evaluate(`(async function(){
-          if (navigator.serviceWorker) for (const r of await navigator.serviceWorker.getRegistrations()) await r.unregister();
-          if (window.caches) for (const k of await caches.keys()) await caches.delete(k);
+          // a file:// origin has no service worker and no cache to clear, and asking for either throws
+          try {
+            if (navigator.serviceWorker) for (const r of await navigator.serviceWorker.getRegistrations()) await r.unregister();
+            if (window.caches) for (const k of await caches.keys()) await caches.delete(k);
+          } catch (e) { void e; }
         })()`, true);
         await this.evaluate(`(function(){
           window.__dl = [];
+          /* The app releases its object URLs four seconds after a download — that is the point of the
+           * release, a 4K PNG parked in RAM is not. Asking Chrome for a URL that is already gone logs a
+           * network error the page never made, so the harness reads by age and reports gone instead of
+           * fetching a corpse. */
+          window.__dlRead = async function (d) {
+            if (!d) return null;
+            if (String(d.url).indexOf('blob:') === 0 && Date.now() - (d.t || 0) > 3500) return null;
+            try {
+              const r = await fetch(d.url);
+              return r.ok ? await r.blob() : null;
+            } catch (e) { return null; }
+          };
           const orig = HTMLAnchorElement.prototype.click;
           HTMLAnchorElement.prototype.click = function () {
-            if (this.download) window.__dl.push({ name: this.download, url: this.href });
+            if (this.download) window.__dl.push({ name: this.download, url: this.href, t: Date.now() });
             return orig.apply(this, arguments);
           };
           window.type = function (el, value) {

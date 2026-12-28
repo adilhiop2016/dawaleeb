@@ -214,8 +214,19 @@ async function main() {
       return c ? c.textContent : '';
     })()`);
     await cdp.evaluate(`click(document.querySelector('[data-act="rd-size"][data-v="draft"]'))`);
+    // ScriptDuration is page-level, so it is the honest witness of which thread traced the light.
+    await cdp.send('Performance.enable');
+    const scriptMs = async () => {
+      const m = await cdp.send('Performance.getMetrics');
+      const f = (n) => (m.metrics.find((x) => x.name === n) || { value: 0 }).value;
+      return f('ScriptDuration') * 1000;
+    };
+    const s0 = await scriptMs();
+    const t0 = Date.now();
     await cdp.evaluate(`click(document.querySelector('[data-act="rd-run"]'))`);
     await cdp.waitFor(() => /كمّل|Terminé/.test((document.querySelector('#rdStat') || {}).textContent || ''), 180000);
+    const wall = Date.now() - t0;
+    const script = await scriptMs() - s0;
     const quick = await cdp.evaluate(`({
       refine: !document.querySelector('[data-act="rd-refine"]').disabled,
       stat: (document.querySelector('#rdStat') || {}).textContent,
@@ -229,6 +240,70 @@ async function main() {
     ok('«تعزيز الدقة» belongs to the poster tier alone',
       !quick.refine && !posterBtn && /3840×2160/.test(posterChip) && /420×280/.test(draftChip),
       `مسودة chip «${draftChip}» · 4K chip «${posterChip}» · enabled after a quick frame ${quick.refine} · with no frame ${posterBtn}`);
+
+    /* The tracer runs in a worker now, and the promise that buys is a number: the page stays cheap while a
+     * frame cooks, and the pane still receives the pixels. A مسودة traced on this thread would show its
+     * whole wall time inside ScriptDuration; off-thread the page only pays for the card's DOM. The bound is
+     * a ratio rather than a constant so that a slower laptop fails for the right reason. */
+    await cdp.wait(400);
+    const pane = await cdp.evaluate(`(function(){
+      const c = document.getElementById('rdCanvas');
+      const d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data;
+      let lit = 0;
+      let sum = 0;
+      for (let i = 0; i < d.length; i += 4) {
+        const l = (d[i] + d[i + 1] + d[i + 2]) / 3;
+        sum += l;
+        if (l > 12) lit++;
+      }
+      return { w: c.width, h: c.height, lit: lit / (d.length / 4), mean: +(sum / (d.length / 4)).toFixed(1) };
+    })()`);
+    ok('the render runs off the main thread and still fills the pane',
+      wall > 800 && script * 8 < wall && pane.w === 420 && pane.h === 280 && pane.lit > 0.5,
+      `${(wall / 1000).toFixed(1)} s traced · ${(script / 1000).toFixed(2)} s of page script (${Math.round((100 * script) / wall)}%) · ${pane.w}×${pane.h} canvas ${(pane.lit * 100).toFixed(0)}% lit, mean ${pane.mean}`);
+
+    /* The file is encoded by the thread that holds the pixels and downloaded by the page that holds the
+     * document, so both halves are checked here: a worker that never answers would leave the button dead,
+     * and a blob the page never revokes parks a 4K image in RAM for the rest of the session. */
+    await cdp.evaluate(`click(document.querySelector('[data-act="rd-png"]'))`);
+    const rdGone = await cdp.waitFor(() => (window.__dl || []).some((d) => /^dawaleeb-.*\.png$/.test(d.name)), 15000).catch(() => false);
+    const rdPng = rdGone ? await cdp.pngFile() : null;
+    ok('the worker hands its frame back as a PNG the page downloads',
+      !!rdPng && rdPng.magic === '89504e47' && rdPng.w === 420 && rdPng.h === 280 && rdPng.ink > 200,
+      rdPng ? `${rdPng.name} ${rdPng.w}×${rdPng.h} px · ${rdPng.ink} samples off white`
+        : `no render PNG (dl=${(await cdp.evaluate(`(window.__dl||[]).map(d=>d.name)`)).join(',')})`);
+
+    /* «إلغاء قابل عند تغيير المشهد»: a poster costs minutes, so the run is cut the moment a cote moves
+     * instead of finishing a picture of a wardrobe nobody ordered. Two halves have to hold — the thread
+     * stops sending frames, and the chip keeps saying the plan changed rather than letting the trailing
+     * state message write a percentage back over it. */
+    await cdp.evaluate(`click(document.querySelector('[data-act="rd-size"][data-v="preview"]'))`);
+    await cdp.evaluate(`click(document.querySelector('[data-act="rd-run"]'))`);
+    await cdp.waitFor(() => /تصيير…|Calcul…/.test((document.querySelector('#rdStat') || {}).textContent || ''), 20000);
+    const frameHash = () => cdp.evaluate(`(function(){
+      const c = document.getElementById('rdCanvas');
+      const d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data;
+      let h = 0;
+      for (let i = 0; i < d.length; i += 997) h = ((h * 31) + d[i]) | 0;
+      return h;
+    })()`);
+    const live0 = await frameHash();
+    await cdp.wait(700);
+    const moving = (await frameHash()) !== live0;
+    await cdp.evaluate(`type(document.querySelector('[data-bind="global.L"]'), '250')`);
+    await cdp.wait(900);
+    const cut = await cdp.evaluate(`({
+      stat: (document.querySelector('#rdStat') || {}).textContent,
+      stopped: !!document.querySelector('[data-act="rd-stop"]').disabled,
+    })`);
+    const after0 = await frameHash();
+    await cdp.wait(900);
+    const frozen = (await frameHash()) === after0;
+    await cdp.evaluate(`type(document.querySelector('[data-bind="global.L"]'), '280')`);
+    await cdp.wait(200);
+    ok('a cote change cancels the render in flight and says so',
+      moving && cut.stopped && /تبدّل|modifié/.test(cut.stat) && frozen,
+      `frames moving before ${moving} · stop released ${cut.stopped} · chip «${cut.stat}» · frames frozen after ${frozen}`);
 
     /* ---------- the order book ---------- */
     await cdp.evaluate(`click(document.querySelector('[data-act="save"]'))`);

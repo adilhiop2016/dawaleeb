@@ -1,0 +1,91 @@
+/* The delivery the atelier actually double-clicks: `dist-offline/index.html`, one file, no server, no
+ * internet. That is also the harshest place for the render worker — Chrome refuses module workers from
+ * `file://` and only accepts a classic blob worker, which is exactly the form Vite's `?worker&inline`
+ * emits. A regression here is invisible on the http build, so it gets its own gate.
+ *
+ * Run: `npm run offline` (after `npm run build`, which writes dist-offline/).
+ */
+import { rmSync } from 'node:fs';
+import { join, resolve } from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { openBrowser } from './browser.mjs';
+
+const HERE = resolve(fileURLToPath(new URL('.', import.meta.url)));
+const FILE = process.env.E2E_OFFLINE || join(HERE, '..', 'dist-offline', 'index.html');
+const CDP = Number(process.env.E2E_CDP || 9233);
+
+const results = [];
+const ok = (name, pass, info = '') => {
+  results.push({ name, pass });
+  console.log(`${pass ? 'PASS' : 'FAIL'}  ${name}${info ? `  — ${info}` : ''}`);
+};
+
+async function main() {
+  const url = pathToFileURL(FILE).href;
+  const { cdp, close, profile } = await openBrowser({ cdp: CDP, url, width: 1440, height: 900 });
+  try {
+    await cdp.waitFor(() => document.querySelectorAll('.tab').length === 3 && document.querySelectorAll('svg path').length > 20);
+    await cdp.installHooks();
+    const boot = await cdp.evaluate(`({
+      tabs: document.querySelectorAll('.tab').length,
+      shapes: document.querySelectorAll('svg path, svg rect').length,
+      worker: typeof Worker,
+      offscreen: typeof OffscreenCanvas,
+      secure: window.isSecureContext,
+    })`);
+    ok('the single file boots from file:// with no server', boot.tabs === 3 && boot.shapes > 40,
+      `${boot.tabs} tabs · ${boot.shapes} shapes · Worker=${boot.worker} · OffscreenCanvas=${boot.offscreen} · secure=${boot.secure}`);
+
+    // which thread traced it: the inline worker is the whole reason the single file still ships
+    const targets = await cdp.send('Target.getTargets').catch(() => ({ targetInfos: [] }));
+    const threads = targets.targetInfos.filter((t) => /worker/i.test(t.type)).length;
+    await cdp.send('Performance.enable');
+    const scriptMs = async () => {
+      const m = await cdp.send('Performance.getMetrics');
+      const f = (n) => (m.metrics.find((x) => x.name === n) || { value: 0 }).value;
+      return f('ScriptDuration') * 1000;
+    };
+    await cdp.evaluate(`click(document.querySelector('[data-act="rd-size"][data-v="draft"]'))`);
+    const s0 = await scriptMs();
+    const t0 = Date.now();
+    await cdp.evaluate(`click(document.querySelector('[data-act="rd-run"]'))`);
+    const finished = await cdp.waitFor(() => /كمّل|Terminé/.test((document.querySelector('#rdStat') || {}).textContent || ''), 180000).catch(() => false);
+    const wall = Date.now() - t0;
+    const script = await scriptMs() - s0;
+    const pane = await cdp.evaluate(`(function(){
+      const c = document.getElementById('rdCanvas');
+      if (!c) return null;
+      const d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data;
+      let lit = 0;
+      for (let i = 0; i < d.length; i += 4) if ((d[i] + d[i + 1] + d[i + 2]) / 3 > 12) lit++;
+      return { w: c.width, h: c.height, lit: lit / (d.length / 4) };
+    })()`);
+    ok('the single file renders a frame from file://', !!finished && !!pane && pane.w === 420 && pane.lit > 0.5,
+      pane ? `${pane.w}×${pane.h} · ${(pane.lit * 100).toFixed(0)}% lit · ${(wall / 1000).toFixed(1)} s traced` : 'no canvas');
+    /* Reported, not demanded: a page that cannot give the app a worker must still render, and that is the
+     * promise. What the atelier would like to know is which half it got, so the numbers go on the line. */
+    ok('the worker is the thread doing the work on the double-clicked file',
+      wall > 800 && script * 8 < wall,
+      `${(script / 1000).toFixed(2)} s of page script for ${(wall / 1000).toFixed(1)} s of tracing (${Math.round((100 * script) / wall)}%) · ${threads} worker target(s) visible to CDP`);
+
+    await cdp.evaluate(`click(document.querySelector('[data-act="rd-png"]'))`);
+    const dl = await cdp.waitFor(() => (window.__dl || []).some((d) => /^dawaleeb-.*\.png$/.test(d.name)), 15000).catch(() => false);
+    const png = dl ? await cdp.pngFile() : null;
+    ok('the single file hands the frame back as a PNG', !!png && png.magic === '89504e47' && png.ink > 200,
+      png ? `${png.name} ${png.w}×${png.h} px · ${png.ink} samples off white` : 'no PNG downloaded');
+
+    const pageErrors = cdp.errors.filter((e) => !/ERR_FILE_NOT_FOUND|favicon/i.test(e));
+    ok('nothing on the page failed while it rendered', pageErrors.length === 0, pageErrors.slice(0, 3).join(' | '));
+  } finally {
+    close();
+    try { rmSync(profile, { recursive: true, force: true }); } catch (e) { void e; }
+  }
+  const failed = results.filter((r) => !r.pass);
+  console.log(`\n${results.length - failed.length}/${results.length} offline checks passed  (${FILE})`);
+  if (failed.length) process.exitCode = 1;
+}
+
+main().catch((e) => {
+  console.error('OFFLINE ERROR:', e.message);
+  process.exitCode = 2;
+});

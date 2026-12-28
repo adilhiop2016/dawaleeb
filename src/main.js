@@ -24,7 +24,12 @@ import { qrSvg } from './core/qr.js';
 import { weekPlan, weekCsv, weekSheets } from './core/week.js';
 import { labelRows, labelsCsv, labelSheetHtml, labelPages, LABELS_PER_PAGE } from './core/labels.js';
 import { pngFromSvg, prepareSvg, saveBlob } from './core/png.js';
-import { createRender3d, RENDER_SIZES } from './core/render3d.js';
+import { RENDER_SIZES } from './core/render3d.js';
+import { createRender } from './core/render-client.js';
+// Vite bundles the tracer's worker into the page itself (?worker&inline → a blob URL), which is what keeps
+// the single-file offline build off-thread: a separate worker file would not survive a double-clicked
+// index.html, and Chrome only accepts classic blob workers from file://.
+import RenderWorker from './core/render.worker?worker&inline';
 import { A4, measureOffcut } from './core/photo.js';
 
 let currentId = null;
@@ -292,6 +297,12 @@ addEventListener('resize', () => {
 
 function render() {
   persist();
+  /* A frame is only worth tracing while it shows the design that is on the table. A 4K costs minutes, so
+   * the run is cut the moment a cote moves rather than finished and then thrown away: the shop keeps the
+   * last honest picture with «التصميم تبدّل» beside it, and the laptop stops working for a wardrobe nobody
+   * ordered. The signature is the same one the chip reads, so a tab switch or a language change — which
+   * move no board — never cancels anything. */
+  if (rd3 && rd3.running && rd3.sig && rd3.sig !== rdSig()) rd3.stop();
   const a = document.activeElement;
   const keep = a && a.dataset ? a.dataset.bind || a.dataset.act : null;
   const caret = a && typeof a.selectionStart === 'number' ? a.selectionStart : null;
@@ -644,7 +655,12 @@ function attachRender() {
 
 function rdProgress(frac) {
   const el = document.getElementById('rdStat');
-  if (el) el.textContent = rdRunText(frac);
+  if (!el) return;
+  /* A run cancelled by a scene change still sends its last state, and that message arrives after the card
+   * has said «التصميم تبدّل». Overwriting it with a percentage would advertise work that is no longer
+   * happening, so the staleness the cancel was based on is kept in the chip too. */
+  const stale = rd3 && rd3.sig && rd3.sig !== rdSig();
+  el.textContent = stale ? rdStatText(Math.round(frac * 100), false, true) : rdRunText(frac);
 }
 
 /* A 4K frame runs in minutes, so the chip carries the time left as well as the percentage — the
@@ -659,10 +675,17 @@ function rdRunText(frac) {
   return AR ? `تصيير… ${pct}% · باقي ${time}` : `Calcul… ${pct}% · reste ${time}`;
 }
 
+/* The worker keeps tracing while the tab is in the background — that is what it is for — but it stops
+ * shipping frames to a page nobody is looking at, and paints one the moment the page is back. */
+document.addEventListener('visibilitychange', () => {
+  if (rd3) rd3.visible(!document.hidden);
+});
+
 function rdRun() {
   const size = RENDER_SIZES[rd.size] || RENDER_SIZES.preview;
   if (!rd3) {
-    rd3 = createRender3d({
+    rd3 = createRender({
+      WorkerCtor: RenderWorker,
       seed: 7,
       onProgress: rdProgress,
       onDone: () => { const b = document.querySelector('[data-act="rd-stop"]'); if (b) b.disabled = true; render(); },
