@@ -449,6 +449,68 @@ async function main() {
       ok('the count can be reset without touching the plan', false, 'skipped');
     }
 
+    /* ---------- the three-offer quote (A/B/C) ---------- */
+    // The card computes on request, so the check asks the same button the shop presses and reads the table back.
+    await cdp.evaluate(`click(document.querySelector('[data-act="scen-run"]'))`);
+    await cdp.waitFor(() => document.querySelectorAll('table.scen tbody tr').length === 3, 8000);
+    const tiers = await cdp.evaluate(`(function(){
+      const card = [...document.querySelectorAll('.card')].find(c => /فرضات|Trois offres/.test(c.querySelector('h3').textContent));
+      const rows = [...card.querySelectorAll('table.scen tbody tr')].map((tr) => [...tr.children].map((td) => td.textContent.trim()));
+      const money = (t) => Number(String(t).replace(/[^\\d]/g, '')) || 0;
+      return {
+        keys: rows.map((r) => r[0].slice(0, 1)),
+        prices: rows.map((r) => money(r[6])),
+        deltas: rows.map((r) => r[7]),
+        stale: /قديم|périmé/.test(card.textContent),
+        text: card.textContent.replace(/\\s+/g, ' ').slice(0, 90),
+      };
+    })()`);
+    ok('one plan prices three offers, cheapest to dearest, without a placeholder',
+      tiers.keys.join('') === 'ABC' && tiers.prices[0] < tiers.prices[1] && tiers.prices[2] > tiers.prices[1]
+        && !/undefined|NaN/.test(tiers.text) && /%/.test(tiers.deltas[2]),
+      `${tiers.prices.join(' / ')} MAD · ${tiers.deltas[0]} … ${tiers.deltas[2]}`);
+
+    await cdp.evaluate(`click(document.querySelector('[data-act="scen-print"]'))`);
+    await cdp.waitFor(() => !!document.querySelector('#printScen .scendoc table'));
+    await cdp.send('Emulation.setEmulatedMedia', { media: 'print' });
+    const sheet = await cdp.evaluate(`(function(){
+      const doc = document.querySelector('#printScen .scendoc');
+      const head = [...doc.querySelectorAll('thead th')].map((th) => th.textContent.trim());
+      const last = [...doc.querySelectorAll('tr.tot td')].map((td) => td.textContent.trim());
+      return {
+        cols: head.length, names: head.join(' | '), total: last.join(' | '),
+        page: getComputedStyle(doc).page, appHidden: getComputedStyle(document.getElementById('app')).display,
+      };
+    })()`);
+    await cdp.send('Emulation.setEmulatedMedia', { media: 'screen' });
+    await cleanPrint();
+    ok('the client gets a portrait A4 sheet of the three offers and nothing else',
+      sheet.cols === 4 && sheet.page === 'scen' && sheet.appHidden === 'none'
+        && !/undefined|NaN/.test(sheet.total) && /MAD/.test(sheet.total),
+      `${sheet.cols} colonnes · page ${sheet.page} · ${sheet.names.replace(/\s+/g, ' ')} · ${sheet.total.replace(/\s+/g, ' ').slice(0, 56)}`);
+
+    // The bought boards are the honest proof: the cut list names the panel of every piece, and undo
+    // has to give the shop's own selection back.
+    const scCodes = () => cdp.evaluate(`(function(){
+      const card = [...document.querySelectorAll('.card')].find(c => /لائحة القص|Débit/.test(c.querySelector('h3').textContent));
+      return card ? [...card.querySelectorAll('tbody tr')].map((tr) => (tr.children[2] || {}).textContent.trim()) : [];
+    })()`);
+    const scBefore = await scCodes();
+    await cdp.evaluate(`click(document.querySelector('[data-act="scen-apply"][data-v="A"]'))`);
+    await cdp.waitFor(() => !!document.querySelector('[data-act="scen-run"]'));
+    const scAfter = await scCodes();
+    const scGone = await cdp.evaluate(`(function(){
+      const card = [...document.querySelectorAll('.card')].find(c => /فرضات|Trois offres/.test(c.querySelector('h3').textContent));
+      return { recalc: /احسب الفرضات|Calculer les trois/.test(card.textContent), stale: /قديم|périmé/.test(card.textContent) };
+    })()`);
+    await cdp.evaluate(`click(document.querySelector('[data-act="undo"]'))`);
+    await cdp.wait(400);
+    const scBack = await scCodes();
+    ok('applying an offer changes the panels bought, clears the stale sheet, and undo gives them back',
+      scAfter.includes('AGG-18') && !scBefore.includes('AGG-18') && scGone.recalc && !scGone.stale
+        && scBack.join('|') === scBefore.join('|'),
+      `${scBefore.filter((c, i, a) => a.indexOf(c) === i).join(' ')} → ${scAfter.filter((c, i, a) => a.indexOf(c) === i).join(' ')} → ${scBack.filter((c, i, a) => a.indexOf(c) === i).join(' ')}`);
+
     /* ---------- paper, pictures, spreadsheets ---------- */
     await cdp.evaluate(`click(document.querySelector('[data-act="tab"][data-v="sheet"]'))`);
     await cdp.waitFor(() => !!document.querySelector('[data-act="paper"][data-v="a3"]'));

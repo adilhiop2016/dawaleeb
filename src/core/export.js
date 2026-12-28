@@ -45,3 +45,8 @@ export function printLabels() {
 export function printWeek(opts = {}) {
   withBodyClass('print-week', () => printPage(opts));
 }
+
+// The A/B/C sheet is given to the client, not nailed to the wall: portrait, one page, no workshop.
+export function printScenario() {
+  withBodyClass('print-scen', () => window.print());
+}

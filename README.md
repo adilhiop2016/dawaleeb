@@ -10,8 +10,8 @@ Concepteur paramétrique d'armoires : modèle 3D, planche technique, débit, opt
 ```bash
 npm install
 npm run dev      # http://127.0.0.1:5178/
-npm test         # 278 tests du moteur
-npm run e2e      # 36 contrôles dans un vrai Chrome sur dist/ (voir CI, job `e2e`)
+npm test         # 293 tests du moteur
+npm run e2e      # 39 contrôles dans un vrai Chrome sur dist/ (voir CI, job `e2e`)
 npm run offline  # 6 contrôles sur dist-offline/index.html ouvert en file:// (le double-clic)
 npm run golden   # 10 captures de référence + géométrie papier, à ±1/255 près
 npm run golden:view 05-print-plancha   # les 6 fenêtres qui ont bougé, 3×, référence/capture
@@ -43,12 +43,14 @@ une release doit chasser un vieux snapshot, pas à chaque push.
 
 ### CI · ce que vérifie GitHub
 
-Le workflow `ci` a quatre jobs : **`test`** (les 278 tests du moteur sous `node --test`),
+Le workflow `ci` a quatre jobs : **`test`** (les 293 tests du moteur sous `node --test`),
 **`e2e`** (le smoke `.e2e/smoke.mjs` : `dist/` est servi par `.e2e/serve.mjs`, un vrai Chrome
 headless ouvre la page, change une cote, **trace une pièce à la souris** (les deux axes du coin
 suivent le curseur, pas la lettre-box du `viewBox`), enregistre un devis, imprime les quatre documents,
 **lit une photo d'étiquette** (un PNG bruité et tourné de 9° passe par le `<input type=file>` et le
-décodeur maison compte la pièce), exporte le PNG et le CSV, puis passe en 430 × 932),
+décodeur maison compte la pièce), **calcule et imprime les trois offres** (A/B/C sortent sur une feuille
+`page: scen` en portrait, l'atelier reste caché, et appliquer une offre change les panneaux achetés puis
+undo les rend), exporte le PNG et le CSV, puis passe en 430 × 932),
 **`offline`** (`.e2e/offline.mjs` : la livraison
 réelle — `dist-offline/index.html` ouvert en `file://` sans serveur, où Chrome n'accepte qu'un worker
 classique en blob URL, ce qui est exactement ce que `?worker&inline` produit) et **`pages`**
@@ -102,6 +104,7 @@ C'est le contrôle à passer avant et après toute retouche matière, lumière o
 | `src/core/cnc.js` | perçages 32 mm et fraisages ⌀35, export XML + points |
 | `src/core/dxf.js` | **DXF R12 ASCII sans dépendance** : `sheetsDxf()` (plateaux + pièces placés + flèche du fil + couches par matière) et `partsDxf()` (pièces à leur origine + un cercle par perçage, couche par outil) |
 | `src/core/price.js` | coût matière **en feuilles débitées** (ou surface nette), **plateaux évités par le stock**, marge, prix client |
+| `src/core/scenario.js` | **les trois offres d'un même plan** : `scenarioPlan()` substitue un panneau **de même épaisseur** (rôles carcasse / porte / tiroir / fond), pose les bandes PVC et la charnière du niveau, décale la marge de 5 points ; `applyScenario()` ne touche **aucune cote**, `compareScenarios()` rend trois prix par le `quote()` du devis lui-même, `scenarioCsv()` / `scenarioHtml()` la feuille du client |
 | `src/core/storage.js` | projets multiples (localStorage), import/export JSON |
 | `src/core/share.js` | **lien de partage** : le projet compressé (gzip) voyage dans le fragment `#p=…` de l'URL — le navigateur n'envoie jamais le fragment, aucun serveur |
 | `src/core/qr.js` | **QR vectoriel sans dépendance** : encodeur octet, niveau L, versions 1–40, choix de masque par pénalité, sortie `<svg>` à un seul `<path>` |
@@ -557,6 +560,41 @@ vantail à 45° dans l'image, avec son épaisseur réelle (`board(mat).t`).
   cartes sont des **petits-enfants** de `<section>` (l'onglet renvoie un `<div>` intermédiaire), donc
   le sélecteur est descendant — un `section > .card` ne matchait rien et la planche entière sortait.
 
+## Les trois offres · ثلاث فرضات للثمن
+
+Onglet **الإنتاج** → carte **ثلاث فرضات للثمن (A/B/C)** (« Trois offres de prix »). Le client qui entend
+un seul chiffre négocie ce chiffre ; le client qui en entend trois choisit un **niveau**. La carte donne
+donc le même plan, aux mêmes cotes, à trois grades d'équipement.
+
+- **Ce qui bouge, et seulement ça** : le panneau de chaque rôle (carcasse, portes, caisses de tiroir,
+  fond), le **sens du qualificatif** reste le même — 18 mm reste 18 mm ; les bandes PVC par nature de
+  pièce ; la **charnière** (standard en A, fermeture douce en C) ; et la **marge** de l'atelier, de
+  −5 à +5 points. Aucune cote, aucune porte, aucun rang ne bouge : `tests/scenario.test.js` compare la
+  nomenclature des trois tiers ligne à ligne et refuse un tiers qui aurait épaissi la caisse.
+- **A = le panneau le moins cher du catalogue à cette épaisseur, C = le plus cher, B = ce que la
+  menuiserie a configuré.** Les paliers sont lus sur **les prix de la machine** (`matPrice`, donc la
+  carte الأسعار modifiée), pas sur des dirhams gravés dans le code : si l'ammeloqué devient plus cher
+  que le mélaminé blanc chez ce fournisseur, il cesse d'être l'offre économique. La carcasse ne prend
+  jamais un laqué ni du pin massif (ce sont des finitions de porte), le fond reste dans les 3 mm.
+- **Quand il n'y a pas de palier, la carte le dit.** Un 15 mm dont le blanc 15 est déjà le moins cher
+  reste en blanc 15 et sort dans la ligne « بلا تبديل : الألواح 15mm » — plutôt que de gonfler le devis
+  en changeant d'épaisseur. Le test de ce cas est écrit exprès (`a 15 mm carcass still gets a tier`).
+- **Le prix vient du devis, pas d'une seconde calculette.** Chaque tier passe par le même
+  `quote()` — feuilles débitées, chutes du stock, chants par bande, ferrures par longueur de glisse —
+  donc la colonne B est **identique au dirham près** au devis imprimé (test dédié). Coût 23 ms pour les
+  trois planches de nesting sur le projet par défaut, d'où le bouton plutôt qu'un calcul à chaque rendu.
+- **Feuille client** : « طباعة للزبون » monte `#printScen` (document autonome, comme l'étiquette et la
+  semaine), `@page scen { size: A4 portrait; margin: 12mm }`, un tableau à trois colonnes — panneaux,
+  chants, ferrures, main-d'œuvre, pièces/plateaux, **prix client** avec l'écart en MAD et en %, et un
+  pied qui rappelle la validité et l'exclusion de la pose. `CSV ↓` donne la même table pour le bureau.
+- **Appliquer une offre est un acte ordinaire du projet** : « اعتمد » réécrit les panneaux (global **et**
+  les modules qui portent leur propre choix), la charnière et les bandes, marque la feuille comme
+  périmée, et **undo** rend la sélection d'origine — vérifié dans Chrome par le smoke, qui lit la
+  colonne matière de la nomenclature avant, après l'application, et après le retour en arrière.
+- **Une feuille calculée puis modifiée s'affiche avec « الحساب قديم »** : `scenSig()` couvre les cotes,
+  les panneaux (global et par module), les bandes, tous les prix, le stock, la largeur de feuille et la
+  marge. Un papier signé avec des prix qui ne suivent plus le dessin est une dispute, pas un détail.
+
 ## Sorties
 
 - `CSV` — nomenclature complète (L × l × épaisseur × **matière / code** × quantité × m² × ml × perçages).
@@ -755,6 +793,12 @@ la paire de **50 cm** (les six autres longueurs viennent du catalogue).
   l'atelier de refuser la feuille ou de changer de format.
 - Le choix du chant est **par nature de pièce** (`edgeTypes.door`, `edgeTypes.shelf`, …) : la table ne
   distingue pas le chant long du chant court d'un même plateau, ni un chant assorti sur une seule façade.
+- **Les trois offres montent et descendent d'un seul cran par épaisseur** : A/C donnent le panneau le
+  moins cher et le plus cher **à la cote d'épaisseur déjà choisie**, jamais une gamme voisine (un 18 mm
+  ne devient pas 15 mm pour faire baisser le devis). Le classement est fait sur le **prix**, donc une
+  offre « économique » peut changer de **couleur** — c'est au magasinier de valider l'aspect avant de
+  donner la feuille au client, et « اعتمد » écrit ce panneau dans le projet pour que l'onglet التصيير
+  le montre avant l'impression.
 - Le stock de ferrures vit dans `localStorage['dawaleeb:kit']`, **par navigateur** : il ne voyage ni dans
   le JSON du projet ni dans le lien de partage (ce sont des articles d'atelier, pas une donnée de devis),
   et il n'y a ni historique d'achat ni multi-dépôt.

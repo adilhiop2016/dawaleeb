@@ -237,7 +237,10 @@ tfoot td { font-weight: 700; }
 @page a3sheet { size: A3 landscape; margin: 10mm; }
 /* Stickers are cut across the short way of the paper: 3 columns of 62 mm fit A4 portrait exactly. */
 @page labels { size: A4 portrait; margin: 8mm; }
+/* The A/B/C sheet is read by a client sitting across the counter: portrait, with room for a signature. */
+@page scen { size: A4 portrait; margin: 12mm; }
 .labelsdoc { page: labels; }
+.scendoc { page: scen; }
 .devis { page: devis; }
 body.print-a3 .sheet, body.print-a3 .wkdoc { page: a3sheet; }
 @media print {
@@ -262,10 +265,17 @@ body.print-a3 .sheet, body.print-a3 .wkdoc { page: a3sheet; }
   .pagebreak { break-before: page; }
   /* The weekly plan and the sticker sheet are bench documents mounted beside #app. While their own
      body class is on, the workshop disappears and only that page goes to the printer. */
-  body.print-labels #app, body.print-week #app { display: none !important; }
-  body.print-labels #printLabels, body.print-week #printWeek { display: block !important; }
+  body.print-labels #app, body.print-week #app, body.print-scen #app { display: none !important; }
+  body.print-labels #printLabels, body.print-week #printWeek, body.print-scen #printScen { display: block !important; }
   body.print-labels .dochead { display: none; }
   .wkdoc .bs { break-inside: avoid; }
+  /* The client's three-offer sheet is read across a counter: one page, one table, no column split. */
+  .scendoc table { width: 100%; border-collapse: collapse; font-size: 10pt; }
+  .scendoc th, .scendoc td { border: 0.25mm solid #999; padding: 1.6mm 2mm; text-align: start; vertical-align: top; }
+  .scendoc th { background: #f0eee9; }
+  .scendoc tr.tot td { font-weight: 700; }
+  .scendoc .mut { font-weight: 400; font-size: 8.5pt; }
+  .scendoc .foot { font-size: 8.5pt; color: #444; margin-top: 3mm; }
 }
 
 /* Matériaux, rendu et portes */
@@ -305,7 +315,7 @@ label.f.price span { font-size: 10px; color: var(--mut); }
 /* Coupe de la semaine · قص الأسبوع */
 /* A minus sign and a "×" are bidi-neutral: on an RTL page "−4" paints as "4-" and a DEV reference
    lands at the end of the line. Numbers and bench slips keep their own base direction. */
-.wkb b, table.week .n, .wkdoc .n, .wkpu, .wkdoc .bpi { direction: ltr; unicode-bidi: isolate; }
+.wkb b, table.week .n, .wkdoc .n, table.scen .n, .wkpu, .wkdoc .bpi { direction: ltr; unicode-bidi: isolate; }
 .wklist { display: flex; flex-direction: column; gap: 3px; margin-top: 6px; }
 .wkjob { display: flex; align-items: center; gap: 7px; padding: 4px 6px; border: 1px solid var(--line); border-radius: 8px; cursor: pointer; background: #fff; }
 .wkjob.on { border-color: var(--ink); }
@@ -323,6 +333,10 @@ table.week td.good, td.good { color: var(--ok); font-weight: 700; }
 table.week td.bad { color: var(--red); font-weight: 700; }
 table.week, table.lbltab { font-size: 12px; }
 table.lbltab td, table.lbltab th { padding: 3px 5px; }
+/* Three offers side by side need their own width — the card scrolls rather than crushing the panel column. */
+table.scen { font-size: 12px; min-width: 660px; border-collapse: collapse; }
+table.scen td, table.scen th { padding: 3px 5px; vertical-align: top; border-bottom: 1px solid var(--line); }
+table.scen .total { font-weight: 700; }
 .wkwarn { color: #a4562a; border-color: #e3c8ae; background: #fdf6ef; }
 .wkoold { color: #a4562a; }
 .wkboards { display: flex; flex-direction: column; gap: 6px; margin-top: 10px; }

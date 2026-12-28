@@ -5,7 +5,7 @@ import { nestFor, nestSummary, harvestOffcuts, stockArea } from './core/nest.js'
 import { quote, invoice, hardwareRows } from './core/price.js';
 import * as V from './core/views.js';
 import { t } from './core/i18n.js';
-import { downloadCsv, printPage, printDevis, printLabels, printWeek } from './core/export.js';
+import { downloadCsv, printPage, printDevis, printLabels, printWeek, printScenario } from './core/export.js';
 import { BOARDS, board, matPrice, resolveMat, SHEET_PRESETS, sheetOf, isGrained } from './core/materials.js';
 import { KIT_KEY, readKit, writeKit, kitGap, kitDeduct } from './core/kit.js';
 import {
@@ -25,6 +25,7 @@ import { weekPlan, weekCsv, weekSheets } from './core/week.js';
 import { labelRows, labelsCsv, labelSheetHtml, labelPages, LABELS_PER_PAGE } from './core/labels.js';
 import { scanProgress, resolveScan, nextUnscanned, forgetScan, scanCsv, ledger, parseLabel } from './core/scan.js';
 import { createScanner, scannerSupport } from './core/scanner.js';
+import { SCENARIO_KEYS, compareScenarios, scenarioCsv, scenarioHtml, applyScenario } from './core/scenario.js';
 import { pngFromSvg, prepareSvg, saveBlob } from './core/png.js';
 import { RENDER_SIZES } from './core/render3d.js';
 import { createRender } from './core/render-client.js';
@@ -63,6 +64,10 @@ let labelRowsNow = [];
 // the print describe exactly the table the shop is looking at.
 let weekIds = null;
 let weekOut = null;
+// The A/B/C sheet is a client document: it is computed when the shop asks, and the numbers stay on
+// screen with a «stale» mark until they are recomputed — a tier silently drifting away from the cotes
+// currently on the table is how a good quote becomes an argument.
+let scenOut = null;
 let kit = readKit();
 let clients = readClients();
 
@@ -259,7 +264,7 @@ const HINGE_OPTS = [
 ];
 const unitKey = (k) => UNIT_KEYS[k] || 'mad_m2';
 
-const MUTATING = new Set(['preset', 'reset', 'add-module', 'del-module', 'add-row', 'ins', 'del-row', 'up', 'down', 'flex', 'org', 'cut-add', 'cut-del', 'new', 'open', 'import-json', 'mat', 'quality', 'seed', 'open-all', 'close-all', 'animate', 'stock-add', 'stock-del', 'stock-clear', 'stock-harvest', 'photo-add', 'sheet-reset', 'auto-ref', 'pay-add', 'pay-del', 'save-client', 'use-client', 'del-client', 'scan-clear', 'scan-forget']);
+const MUTATING = new Set(['preset', 'reset', 'add-module', 'del-module', 'add-row', 'ins', 'del-row', 'up', 'down', 'flex', 'org', 'cut-add', 'cut-del', 'new', 'open', 'import-json', 'mat', 'quality', 'seed', 'open-all', 'close-all', 'animate', 'stock-add', 'stock-del', 'stock-clear', 'stock-harvest', 'photo-add', 'sheet-reset', 'auto-ref', 'pay-add', 'pay-del', 'save-client', 'use-client', 'del-client', 'scan-clear', 'scan-forget', 'scen-apply']);
 
 /* ---------- sub-pixel ink ----------
  * A figure is drawn in centimetre units and stretched to whatever box CSS gives it, so the width its ink
@@ -1372,6 +1377,84 @@ function labelsPrint() {
   printLabels();
 }
 
+/* The three offers price the same drawing: only the grade of what is bought moves. The signature is the
+ * whole shape of the money question — cotes, panels, bands, prices, margin — so a tier left on screen
+ * after the shop widened the wardrobe by 40 cm is labelled stale instead of quietly staying right. */
+function scenSig() {
+  const g = state.global;
+  return [rdSig(), state.meta.ref || '', state.meta.name || '', g.buySheets !== false, g.hingeType,
+    JSON.stringify(g.mat), JSON.stringify(state.edgeTypes || {}), JSON.stringify(state.matPrices || {}),
+    JSON.stringify(state.materials || {}), JSON.stringify(state.stock || []), margin].join('#');
+}
+
+function scenRun(n) {
+  const t0 = Date.now();
+  scenOut = { sig: scenSig(), rows: compareScenarios(state, margin, { plan: n }), ms: Date.now() - t0 };
+  return scenOut;
+}
+
+function scenPrint() {
+  const out = scenOut && scenOut.sig === scenSig() ? scenOut : scenRun(currentPlan());
+  const rows = out.rows;
+  const ref = state.meta.ref || state.meta.name;
+  printDoc('printScen', `<div class="scendoc">
+    <div class="dochead"><div><h4>${esc(ref)} · ${esc(state.meta.client || '')}</h4>
+      <div class="docmeta">${rows.map((r) => `${r.key} · ${bi(r.ar, r.fr)}`).join(' — ')}</div></div>
+      <div class="docmeta" style="text-align:end">${state.meta.date || ''}<br>${bi('نفس التصميم، ثلاث فرضات', 'Même plan, trois niveaux')}</div></div>
+    ${scenarioHtml(rows, {
+      lang,
+      foot: bi('الثمن ماشي عليه غير مدة الصلاحية اللي فوق، وما كيشملش التركيب فالدّار إلا تنقال. كل فرضة هي نفس التصميم بنفس القياس: اللي كيتبدّل هو اللوح، الحاف، والمفصلة.',
+        `Prix valable ${Number(state.meta.validity) || 15} jours, pose non comprise sauf mention. Chaque niveau reprend le même plan aux mêmes cotes : seul le matériel change — panneau, chant et charnière.`),
+    })}
+  </div>`);
+  printScenario();
+}
+
+const SLOT_AR = { body: 'الجناب والألواح', door: 'الأبواب', drawer: 'الدراريج', back: 'الظهر' };
+
+function scenCard(n) {
+  const A = bi;
+  const have = !!scenOut;
+  const stale = have && scenOut.sig !== scenSig();
+  const rows = have ? scenOut.rows : null;
+  const band = (r) => (r.band ? `${EDGE_LABELS[r.band.door].short} / ${EDGE_LABELS[r.band.panel].short}` : '—');
+  const hinge = { std: A('مفصلة عادية', 'charnière standard'), soft: A('غلق هادئ', 'fermeture douce'), wide: A('زاوية 165°', 'angle 165°') };
+  return `<div class="card">
+    <h3>${A('ثلاث فرضات للثمن (A/B/C)', 'Trois offres de prix (A/B/C)')}
+      ${rows ? `<span class="chip">${Math.min(...rows.map((r) => r.price))} – ${Math.max(...rows.map((r) => r.price))} MAD</span>` : ''}
+      ${stale ? `<span class="chip wkwarn">${A('الحساب قديم', 'calcul périmé')}</span>` : ''}</h3>
+    <div class="mut" style="margin-bottom:8px">${A(
+      'نفس التصميم، نفس القياس: كتنقّل غير درجة اللوح، سُمك الحاف، المفصلة، والهامش. B هي لي فرضتيه، A أرخص لوح فكل سماكة، C أغلاه — والألواح لي ما كاينش ما يبدّل ف سماكتها كيبقاو بحالهم.',
+      'Le même plan, aux mêmes cotes : seul le grade bouge — panneau, chant, charnière et marge. B est votre configuration, A prend le panneau le moins cher à chaque épaisseur, C le plus cher ; un panneau sans équivalent dans son épaisseur reste tel quel.'
+    )}</div>
+    <div class="row" style="margin-bottom:6px">
+      <button class="btn ${have ? '' : 'red'}" data-act="scen-run">${have ? A('أعد الحساب', 'Recalculer') : A('احسب الفرضات', 'Calculer les trois offres')}</button>
+      ${rows ? `<button class="btn" data-act="scen-print">${A('طباعة للزبون', 'Imprimer pour le client')}</button>
+        <button class="btn" data-act="scen-csv">CSV ↓</button>` : ''}
+      ${have ? `<span class="chip">${scenOut.ms} ms · ${rows.length} × ${A('تقدير', 'devis')}</span>` : ''}
+    </div>
+    ${rows ? `<div class="scroll"><table class="scen">
+      <thead><tr><th>${A('الفرضة', 'Offre')}</th><th>${A('الألواح', 'Panneaux')}</th><th class="n">${A('الحاف', 'Chant')}</th>
+        <th>${A('المفصلة', 'Charnière')}</th><th class="n">MAD</th><th class="n">${A('هامش', 'Marge')}</th>
+        <th class="n">${A('الثمن', 'Prix client')}</th><th class="n">${A('الفرق', 'Écart')}</th><th class="n">MAD/m²</th><th></th></tr></thead>
+      <tbody>${rows.map((r) => `<tr>
+        <td><b>${r.key}</b> ${A(r.ar, r.fr)}<div class="mut" style="font-size:10px">${A(r.hint.ar, r.hint.fr)}</div></td>
+        <td>${r.boards.map((b) => `${A(b.ar, b.fr)} <span class="mut">×${b.sheets}</span>`).join('<br>')}</td>
+        <td class="n">${band(r)}</td>
+        <td>${hinge[r.hinge] || r.hinge}</td>
+        <td class="n">${r.cost}</td>
+        <td class="n">${r.margin}%</td>
+        <td class="n total">${r.price}</td>
+        <td class="n" style="color:${r.delta < 0 ? '#1c7c4a' : r.delta > 0 ? '#a4562a' : 'inherit'}">${r.delta ? `${r.delta > 0 ? '+' : '−'}${Math.abs(r.delta)} (${r.pct > 0 ? '+' : ''}${r.pct}%)` : '—'}</td>
+        <td class="n">${r.perM2}</td>
+        <td><button class="mini" data-act="scen-apply" data-v="${r.key}" ${r.key === 'B' ? 'disabled' : ''} title="${A('بدّل ألواح وقطع التصميم بهاد الفرضة', 'Appliquer ce niveau au projet')}">${A('اعتمد', 'Appliquer')}</button></td>
+      </tr>`).join('')}</tbody>
+    </table></div>` : ''}
+    ${rows && rows.some((r) => r.kept.length) ? `<div class="mut" style="margin-top:6px">${A('بلا تبديل: ', 'Sans substitut : ')}${rows.filter((r) => r.key !== 'B').map((r) => `${r.key} ${r.kept.map((k) => `${A(SLOT_AR[k.slot], k.slot)} ${k.t}mm`).join(', ')}`).join(' · ')}</div>` : ''}
+    ${rows && stale ? `<div class="chip wkwarn" style="margin-top:6px">${A('بدّلتِ التصميم ولا الأسعار بعد الحساب — نقر «أعد الحساب» قبل ما تعطي هاد الورقة.', 'Le projet ou les prix ont bougé après ce calcul — recalculez avant de remettre cette feuille.')}</div>` : ''}
+  </div>`;
+}
+
 function prodTab() {
   const { panels } = cutList(state);
   const n = nestFor(state, panels, { stock: state.stock });
@@ -1468,6 +1551,7 @@ function prodTab() {
         <span class="chip">${q.hardware.reduce((s, h) => s + h.qty, 0)} ${lang === 'ar' ? 'قطعة عتاد' : 'articles'} · ${q.hardware.reduce((s, h) => s + h.total, 0) + q.edge.total + q.labor.total} MAD</span>
       </div>
     </div>
+    ${scenCard(n)}
     ${kitCard(q)}
     ${devisCard()}
     ${clientsCard()}
@@ -1812,6 +1896,35 @@ document.getElementById('app').addEventListener('click', async (e) => {
   else if (act === 'csv-scan') {
     const rows = labelRowsNow.length ? labelRowsNow : labelRows(state.meta, currentPlan(), { lang });
     downloadCsv(scanCsv(state.meta, rows), `pointage-${slug(state.meta.ref || state.meta.name, 'pieces')}.csv`);
+  }
+  else if (act === 'scen-run') {
+    const out = scenRun(currentPlan());
+    const r = out.rows;
+    flash(bi(`الفرضات: ${r[0].price} / ${r[1].price} / ${r[2].price} MAD (${out.ms} ms)`,
+      `Offres : ${r[0].price} / ${r[1].price} / ${r[2].price} MAD (${out.ms} ms)`), 9000);
+    render();
+  }
+  else if (act === 'scen-print') scenPrint();
+  else if (act === 'scen-csv') {
+    const out = scenOut && scenOut.sig === scenSig() ? scenOut : scenRun(currentPlan());
+    downloadCsv(scenarioCsv(out.rows), `offres-${slug(state.meta.ref || state.meta.name, 'armoire')}.csv`);
+    render();
+  }
+  else if (act === 'scen-apply') {
+    /* Applying a tier is an ordinary edit of the same project — undo brings the old panels back — but the
+     * computed sheet described the project before it, so it goes with it. */
+    const before = JSON.stringify(state.global.mat);
+    state = hydrate(applyScenario(state, v));
+    scenOut = null;
+    if (JSON.stringify(state.global.mat) === before) {
+      flash(bi(`فرضة ${v} ما عندهاش شي تبديل على هاد السماكات — التصميم بقى كيفما هو.`, `L'offre ${v} n'a aucun substitut à ces épaisseurs — projet inchangé.`));
+    } else {
+      const g = state.global;
+      flash(bi(`طبّقتْ فرضة ${v}: ${board(g.mat.body).code} · ${board(g.mat.door).code} · حاف ${Object.values(state.edgeTypes)[0] / 10 || '—'}mm — تحقق من الثمن قبل الطباعة.`,
+        `Offre ${v} appliquée : ${board(g.mat.body).code} · ${board(g.mat.door).code} — vérifiez le prix avant d'imprimer.`), 9000);
+    }
+    persist();
+    render();
   }
   else if (act === 'csv') exportCsv();
   else if (act === 'csv-hw') downloadCsv(hardwareRows(state), `ferrures-${state.meta.ref || 'armoire'}.csv`);
