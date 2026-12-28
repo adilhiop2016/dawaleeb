@@ -653,6 +653,62 @@ async function main() {
     })()`);
     ok('the order book survives a reload', back.jobs >= 1 && back.cur === NAME, JSON.stringify(back));
 
+    /* ---------- the IndexedDB vault outlives localStorage ---------- */
+    // A reload takes the harness helpers with it, and the checks below need `click`.
+    await cdp.installHooks();
+    await cdp.evaluate(`click(document.querySelector('[data-act="tab"][data-v="prod"]'))`);
+    await cdp.waitFor(() => [...document.querySelectorAll('.card h3')].some((h) => /الحفظ التلقائي|Sauvegarde automatique/.test(h.textContent)));
+    await cdp.evaluate(`click(document.querySelector('[data-act="vault-keep"]'))`);
+    const rungShown = await cdp.waitFor(() => {
+      const card = [...document.querySelectorAll('.card')].find((c) => /الحفظ التلقائي|Sauvegarde automatique/.test((c.querySelector('h3') || {}).textContent || ''));
+      return card && card.querySelectorAll('ul.rows li').length >= 1;
+    }, 15000);
+    const vaultDb = await cdp.evaluate(`(async function(){
+      const card = [...document.querySelectorAll('.card')].find((c) => /الحفظ التلقائي|Sauvegarde automatique/.test((c.querySelector('h3') || {}).textContent || ''));
+      const chip = (card.querySelector('.chip') || {}).textContent || '';
+      const rows = [...card.querySelectorAll('ul.rows li')].map((li) => li.textContent.replace(/\\s+/g, ' ').trim());
+      const idb = await new Promise((res) => {
+        const r = indexedDB.open('dawaleeb', 1);
+        r.onsuccess = () => res(r.result);
+        r.onerror = () => res(null);
+      });
+      if (!idb) return { chip, rows, store: 'NO DATABASE' };
+      const got = await new Promise((res) => {
+        const q = idb.transaction('autosave', 'readonly').objectStore('autosave').getAll();
+        q.onsuccess = () => res(q.result || []);
+        q.onerror = () => res([]);
+      });
+      const live = got.find((x) => x.key === 'live');
+      return { chip, rows, store: 'dawaleeb/autosave', keys: got.map((x) => x.key).length, live: live ? JSON.parse(live.json).global.L : null };
+    })()`, true);
+    ok('the card says the vault is the real IndexedDB and shows a rung',
+      /IndexedDB/.test(vaultDb.chip) && !!rungShown && vaultDb.store === 'dawaleeb/autosave' && vaultDb.keys >= 2,
+      `${vaultDb.chip.slice(0, 34)} · ${vaultDb.keys} row(s) · ${vaultDb.rows.length} rung(s) on the card`);
+
+    await cdp.evaluate(`click(document.querySelector('[data-act="tab"][data-v="editor"]'))`);
+    await cdp.waitFor(() => !!document.querySelector('[data-bind="global.L"]'));
+    const keepBefore = await cdp.evaluate(`document.querySelector('[data-bind="global.L"]').value`);
+    await cdp.evaluate(`localStorage.clear()`);
+    await cdp.send('Page.reload', { ignoreCache: true });
+    const vaultBack = await cdp.waitFor(() => {
+      const inp = document.querySelector('[data-bind="global.L"]');
+      const st = document.querySelector('.status');
+      return inp && st && /الخزينة|caisse/.test(st.textContent);
+    }, 15000);
+    const afterWipe = await cdp.evaluate(`(function(){
+      const inp = document.querySelector('[data-bind="global.L"]');
+      const st = document.querySelector('.status');
+      return {
+        L: inp ? inp.value : '',
+        name: (document.querySelector('[data-bind="meta.name"]') || {}).value || '',
+        status: st ? st.textContent.replace(/\\s+/g, ' ').trim() : '',
+        slot: !!localStorage.getItem('dawaleeb:v1'),
+      };
+    })()`);
+    ok('wiping localStorage and reopening brings the design back from the vault',
+      !!vaultBack && afterWipe.L === keepBefore && afterWipe.name.length > 0 && afterWipe.slot,
+      `L ${keepBefore} → ${afterWipe.L} · ${afterWipe.name} · ${afterWipe.status.slice(0, 52)}`);
+
     ok('no console error through the whole run', cdp.errors.length === 0, cdp.errors.slice(0, 3).join(' | '));
   } finally {
     close();

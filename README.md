@@ -10,9 +10,9 @@ Concepteur paramétrique d'armoires : modèle 3D, planche technique, débit, opt
 ```bash
 npm install
 npm run dev      # http://127.0.0.1:5178/
-npm test         # 293 tests du moteur
-npm run e2e      # 39 contrôles dans un vrai Chrome sur dist/ (voir CI, job `e2e`)
-npm run offline  # 6 contrôles sur dist-offline/index.html ouvert en file:// (le double-clic)
+npm test         # 309 tests du moteur
+npm run e2e      # 41 contrôles dans un vrai Chrome sur dist/ (voir CI, job `e2e`)
+npm run offline  # 7 contrôles sur dist-offline/index.html ouvert en file:// (le double-clic)
 npm run golden   # 10 captures de référence + géométrie papier, à ±1/255 près
 npm run golden:view 05-print-plancha   # les 6 fenêtres qui ont bougé, 3×, référence/capture
 npm run build    # dist/ (site) + dist-offline/index.html (fichier unique)
@@ -43,17 +43,19 @@ une release doit chasser un vieux snapshot, pas à chaque push.
 
 ### CI · ce que vérifie GitHub
 
-Le workflow `ci` a quatre jobs : **`test`** (les 293 tests du moteur sous `node --test`),
+Le workflow `ci` a quatre jobs : **`test`** (les 309 tests du moteur sous `node --test`),
 **`e2e`** (le smoke `.e2e/smoke.mjs` : `dist/` est servi par `.e2e/serve.mjs`, un vrai Chrome
 headless ouvre la page, change une cote, **trace une pièce à la souris** (les deux axes du coin
 suivent le curseur, pas la lettre-box du `viewBox`), enregistre un devis, imprime les quatre documents,
 **lit une photo d'étiquette** (un PNG bruité et tourné de 9° passe par le `<input type=file>` et le
 décodeur maison compte la pièce), **calcule et imprime les trois offres** (A/B/C sortent sur une feuille
 `page: scen` en portrait, l'atelier reste caché, et appliquer une offre change les panneaux achetés puis
-undo les rend), exporte le PNG et le CSV, puis passe en 430 × 932),
+undo les rend), **survit à un `localStorage.clear()`** (la carte annonce la caisse IndexedDB, puis le
+projet revient de la base après qu'on a vidé le slot et rechargé), exporte le PNG et le CSV, puis passe en 430 × 932),
 **`offline`** (`.e2e/offline.mjs` : la livraison
 réelle — `dist-offline/index.html` ouvert en `file://` sans serveur, où Chrome n'accepte qu'un worker
-classique en blob URL, ce qui est exactement ce que `?worker&inline` produit) et **`pages`**
+classique en blob URL, ce qui est exactement ce que `?worker&inline` produit, et dont la puce de caisse doit
+annoncer le magasin que le navigateur a vraiment accordé) et **`pages`**
 (déploiement). Le job `e2e`
 tourne sur **node 22** : node 20 n'a pas de `WebSocket` global, et c'est par là que le pilote
 parle à Chrome. `pages` ne dépend que de `test` — une panne de Chrome dans le runner ne doit pas
@@ -106,6 +108,7 @@ C'est le contrôle à passer avant et après toute retouche matière, lumière o
 | `src/core/price.js` | coût matière **en feuilles débitées** (ou surface nette), **plateaux évités par le stock**, marge, prix client |
 | `src/core/scenario.js` | **les trois offres d'un même plan** : `scenarioPlan()` substitue un panneau **de même épaisseur** (rôles carcasse / porte / tiroir / fond), pose les bandes PVC et la charnière du niveau, décale la marge de 5 points ; `applyScenario()` ne touche **aucune cote**, `compareScenarios()` rend trois prix par le `quote()` du devis lui-même, `scenarioCsv()` / `scenarioHtml()` la feuille du client |
 | `src/core/storage.js` | projets multiples (localStorage), import/export JSON |
+| `src/core/autosave.js` | **la caisse IndexedDB** : `createAutosave()` écrit `live` (l'état en cours) + une échelle de 8 copies datées, prunées à 14 jours, `tick()` débounced depuis chaque rendu, `flush()` à la fermeture de l'onglet, `recover()` qui décide slot/vaut, et repli **localStorage** (3 rangées) quand le poste refuse la base |
 | `src/core/share.js` | **lien de partage** : le projet compressé (gzip) voyage dans le fragment `#p=…` de l'URL — le navigateur n'envoie jamais le fragment, aucun serveur |
 | `src/core/qr.js` | **QR vectoriel sans dépendance** : encodeur octet, niveau L, versions 1–40, choix de masque par pénalité, sortie `<svg>` à un seul `<path>` |
 | `src/core/qrread.js` | **QR lu à l'envers, sans dépendance** : binarisation locale, motifs de repérage en signature 1:1:3:1:1, homographie reprise de `photo.js`, vote 5 points par module, Reed–Solomon GF(256) (Berlekamp–Massey + Chien + Forney), le bandeau de format servant d'oracle pour classer les coins |
@@ -322,7 +325,7 @@ vantail à 45° dans l'image, avec son épaisseur réelle (`board(mat).t`).
   était le fil principal bloqué, et que le worker le paie déjà.
 - **Un worker classique en blob URL, et c'est tout** : Vite avec `?worker&inline` produit la seule forme
   que Chrome accepte en `file://` — un *module* worker en blob y est refusé, et la livraison
-  double-cliquée sur clé USB n'est pas un repli. `.e2e/offline.mjs` (`npm run offline`, **6 contrôles**,
+  double-cliquée sur clé USB n'est pas un repli. `.e2e/offline.mjs` (`npm run offline`, **7 contrôles**,
   job `offline` du CI) ouvre `dist-offline/index.html` **sans serveur** et vérifie que c'est bien le
   worker qui trace (0 % de script page) avant de rendre un PNG — et qu'une étiquette tapée dans le
   champ de comptage y reçoit encore une réponse, le décodeur n'ayant besoin d'aucune origine.
@@ -595,6 +598,41 @@ donc le même plan, aux mêmes cotes, à trois grades d'équipement.
   les panneaux (global et par module), les bandes, tous les prix, le stock, la largeur de feuille et la
   marge. Un papier signé avec des prix qui ne suivent plus le dessin est une dispute, pas un détail.
 
+## La caisse · النسخ التلقائية
+
+Onglet **الإنتاج** → dernière carte **الحفظ التلقائي (Sauvegarde automatique)**. L'application tient
+**deux copies du même projet**, parce qu'elles ne servent pas à la même chose.
+
+- **Le slot** `localStorage['dawaleeb:v1']` est écrit à chaque rendu : c'est lui qui peint l'écran avant le
+  premier `await`, et c'est la seule chose qu'une vieille `file://` garantit. Il est **limité à une seule
+  version** — un enregistrement raté écrase le bon — et c'est le premier stockage qu'un téléphone reprend.
+- **La caisse** `indexedDB: dawaleeb/autosave` (`autosave.js`) porte la clé `live` (l'état en cours) et une
+  **échelle de 8 copies datées**, chacune avec `ref`, `nom`, `cotes`, `colonnes`, `octets` et le `sig` du
+  dessin. Écriture débouncée à **4 s** derrière le rendu (une cote qu'on traîne repeint cinquante fois par
+  seconde, aucune ne mérite un accès disque), une **rangée nouvelle seulement si le dessin a bougé**
+  (`designSig()`), espacée de 90 s, et les copies de plus de **14 jours** tombent.
+- **`pagehide` et `visibilitychange` forcent une rangée** : c'est exactement la seconde où le dernier
+  quart-d'heure de travail n'était pas encore écrit. Enregistrer un devis en fait autant — une commande
+  finie mérite sa marche.
+- **Trois réponses au démarrage** (`recover()`), et pas une seule règle :
+  le slot est **vide** (disque repris, fenêtre privée, cache vidé) → la caisse reprend la main **sans rien
+  demander**, et le message dit de quand date la version ; la caisse est **plus récente** que le slot (le
+  slot a été refusé, quota) → la copie est **proposée** avec un bouton, parce que l'écran tient peut-être
+  la version voulue ; sinon le slot gagne et la carte reste muette.
+- **Le `file://` a bien la caisse** — c'est mesuré, pas supposé : `.e2e/offline.mjs` ouvre le fichier
+  double-cliqué, lit la puce de la carte et la compare à `indexedDB.open()` dans la même page, et Chrome
+  répond **« الخزينة: IndexedDB »**. La copie sur clé USB n'est donc pas un simple débrouillard. Un poste
+  qui refuse la base (mode privé Safari) affiche **« الخزينة مرفوضة — كنستعمل localStorage »** et l'échelle
+  retombe sur 3 rangées dans `localStorage['dawaleeb:cp']`, projet tronqué si dépassement.
+- **Éviction** : la carte montre `navigator.storage.estimate()` (octets pris / quota) et l'état de
+  `persisted()`. Tant que ce n'est pas protégé, un bouton **امنعه من الحذف** appelle `persist()` — accordé
+  sans dialogue dès que l'application est installée, refusé poliment sinon, et le message le dit.
+- **`localStorage` saturé ne jette plus le projet** : `persist()` est entouré, l'échec pose un avertissement
+  sur la carte (pas un `flash` — `persist()` tourne *dans* `render()`), et le vault continue d'écrire.
+- **Ouvrir une copie est une édition annulable** : `Ctrl+Z` rend l'écran d'après. La carte a aussi
+  « خلي نسخة دابا » (rangée forcée), un « × » par marche, et **مسخ السُلّم** qui ne touche **pas** aux
+  devis enregistrés — l'échelle et le carnet de commandes sont deux choses distinctes.
+
 ## Sorties
 
 - `CSV` — nomenclature complète (L × l × épaisseur × **matière / code** × quantité × m² × ml × perçages).
@@ -799,6 +837,11 @@ la paire de **50 cm** (les six autres longueurs viennent du catalogue).
   offre « économique » peut changer de **couleur** — c'est au magasinier de valider l'aspect avant de
   donner la feuille au client, et « اعتمد » écrit ce panneau dans le projet pour que l'onglet التصيير
   le montre avant l'impression.
+- **La caisse n'est pas une sauvegarde** : IndexedDB est **un magasin d'origine et d'appareil**. Vider les
+  données de navigation, changer de PC ou passer du poste de l'atelier à la tablette remet l'échelle à zéro
+  — seul le **ZIP** (`نسخة احتياطية ZIP ↓`) traverse les machines. Huit rangées sur quatorze jours ne sont
+  pas un historique : un devis supprimé de la liste ne revient que par le ZIP. La caisse ne porte pas non
+  plus les ferrures, le carnet ni les chutes — `live` est **le projet ouvert**, pas l'atelier.
 - Le stock de ferrures vit dans `localStorage['dawaleeb:kit']`, **par navigateur** : il ne voyage ni dans
   le JSON du projet ni dans le lien de partage (ce sont des articles d'atelier, pas une donnée de devis),
   et il n'y a ni historique d'achat ni multi-dépôt.

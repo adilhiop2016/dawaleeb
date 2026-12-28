@@ -12,6 +12,7 @@ import {
   readClients, writeClients, upsertClient, clientStats, nextRef,
 } from './core/clients.js';
 import { collectBackup, readBackup, applyBackup, downloadBackup, pickBackup } from './core/backup.js';
+import { createAutosave } from './core/autosave.js';
 import {
   listProjects, saveProject, loadProject, duplicateProject, deleteProject,
   downloadJson, downloadText, pickJson,
@@ -68,6 +69,17 @@ let weekOut = null;
 // screen with a «stale» mark until they are recomputed — a tier silently drifting away from the cotes
 // currently on the table is how a good quote becomes an argument.
 let scenOut = null;
+/* The vault is the copy that outlives the browser. `dawaleeb:v1` paints the app before the first frame, but
+ * it is one slot and it is the first thing a phone throws away when the disk fills, so the live design and a
+ * short ladder of checkpoints also go to IndexedDB. The rows are read asynchronously, so the card draws
+ * whatever was last fetched instead of waiting on the disk in the middle of a render. */
+const vault = createAutosave();
+let vaultRows = [];
+let vaultInfo = null;
+let vaultOffer = null;
+let vaultWarned = false;
+let bootedV1 = null;
+let bootedStamp = '';
 let kit = readKit();
 let clients = readClients();
 
@@ -140,14 +152,26 @@ let state = restore();
 
 function restore() {
   try {
-    const raw = localStorage.getItem(KEY);
-    if (raw) return hydrate(JSON.parse(raw));
+    // The two boot values are what the vault is weighed against later: the slot content and the moment it
+    // was last written. Both have to be read before the first `persist()` overwrites the stamp.
+    bootedStamp = vault.stamp();
+    bootedV1 = localStorage.getItem(KEY);
+    if (bootedV1) return hydrate(JSON.parse(bootedV1));
   } catch (e) { void e; }
   return defaultProject();
 }
 function persist() {
-  localStorage.setItem(KEY, JSON.stringify(state));
+  let slot = true;
+  try {
+    localStorage.setItem(KEY, JSON.stringify(state));
+  } catch (e) {
+    // A full slot is not a reason to lose a design: the vault keeps taking it from here. The card reads
+    // this flag instead of flashing — `persist()` runs inside `render()`, and a flash would re-enter it.
+    slot = false;
+    vaultWarned = true;
+  }
   writePool(state.stock);
+  vault.tick(state, { checkpoint: !slot });
 }
 // The offcut pool is the shop's, not the project's: switching or starting a project
 // brings the pool along; an imported project adds its own offcuts to it.
@@ -368,6 +392,94 @@ function header() {
     <button class="btn" data-act="csv">CSV</button>
     <button class="btn red" data-act="print">${L('print')}</button>
   </header>`;
+}
+
+/* The vault is only worth having if the app asks it a question at boot. Two answers matter: the localStorage
+ * slot is empty (a phone reclaimed the disk, a private window, a cleared browser) and the vault still holds
+ * the design — then it is taken without ceremony; or the vault was written after the slot, which means the
+ * slot could not be written — then the copy is offered, because the screen may be holding a deliberate
+ * change the shop would rather keep. */
+async function vaultBoot() {
+  try {
+    const [res, info, rows] = await Promise.all([
+      vault.recover(bootedV1, bootedStamp), vault.storage(), vault.checkpoints(),
+    ]);
+    vaultInfo = info;
+    vaultRows = rows;
+    const proj = res.found ? vault.read(res.rec) : null;
+    if (res.found && res.take && proj) {
+      state = hydrate(proj);
+      currentId = null;
+      render();
+      flash(bi(`رجّعنا من الخزينة نسخة ${String(res.rec.at).slice(0, 10)} على ${res.rec.dims}`,
+        `Version reprise de la caisse le ${String(res.rec.at).slice(0, 10)} · ${res.rec.dims}`), 14000);
+    } else if (res.found && res.offer && proj) {
+      vaultOffer = res.rec;
+      render();
+    } else {
+      render();
+    }
+  } catch (e) { void e; }
+}
+
+async function vaultRefresh() {
+  try {
+    const [info, rows] = await Promise.all([vault.storage(), vault.checkpoints()]);
+    vaultInfo = info;
+    vaultRows = rows;
+  } catch (e) { void e; }
+  render();
+}
+
+function vaultStamp(iso) {
+  const s = String(iso || '');
+  return s.length > 16 ? `${s.slice(5, 10)} ${s.slice(11, 16)}` : s;
+}
+
+function vaultCard() {
+  const AR = lang === 'ar';
+  const info = vaultInfo;
+  const mode = info ? info.mode : 'idb';
+  const kb = (n) => (n >= 1048576 ? `${(n / 1048576).toFixed(1)} Mo` : `${Math.round((n || 0) / 1024)} ko`);
+  const modeChip = mode === 'idb'
+    ? bi('الخزينة: IndexedDB', 'Caisse : IndexedDB')
+    : mode === 'local'
+      ? bi('الخزينة مرفوضة — كنستعمل localStorage بوحده', 'Caisse refusée — localStorage seul')
+      : bi('لا خزينة — المتصفح مانع التخزين', 'Aucune caisse — stockage refusé');
+  const modeColor = mode === 'idb' ? '#1c7c54' : mode === 'local' ? '#a4562a' : '#b00020';
+  return `<div class="card">
+    <h3>${AR ? 'الحفظ التلقائي فالخزينة' : 'Sauvegarde automatique'}</h3>
+    <div class="row" style="margin-top:4px">
+      <span class="chip" style="color:${modeColor}">${modeChip}</span>
+      <span class="chip">${AR ? `آخر حفظ ${vaultStamp(vault.stamp()) || '—'}` : `Dernière écriture ${vaultStamp(vault.stamp()) || '—'}`}</span>
+      ${info && info.used != null ? `<span class="chip n">${kb(info.used)}${info.quota ? ` / ${kb(info.quota)}` : ''}</span>` : ''}
+      ${info && info.persisted != null ? `<span class="chip" style="color:${info.persisted ? '#1c7c54' : '#a4562a'}">${info.persisted ? (AR ? 'محمية من الحذف' : 'Protégée de l’éviction') : (AR ? 'المتصفح يقدر يمسحها' : 'Le navigateur peut l’évincer')}</span>` : ''}
+    </div>
+    ${vaultWarned ? `<div class="wkwarn" style="margin-top:6px">${AR ? 'مشكل فـlocalStorage: النسخة كتمشي للخزينة وحدها.' : 'localStorage saturé : la caisse seule reçoit les copies.'}</div>` : ''}
+    <p class="mut" style="margin:6px 0 0">${AR
+      ? 'المتصفح كيمسح localStorage ملي كتعلا البلاصة ولا من بعد أيام بلا فتح التطبيق. الخزينة (IndexedDB) كتبقى، وكتحمل آخر نسخة حية + سُلّم نسخات قدام.'
+      : 'localStorage peut être repris par le téléphone après quelques jours sans ouverture. La caisse IndexedDB garde la version en cours et les dernières copies.'}</p>
+    ${vaultOffer ? `<div class="wkwarn" style="margin-top:8px">
+      ${AR ? `الخزينة فيها نسخة أجدد (${vaultStamp(vaultOffer.at)} · ${vaultOffer.dims}) من اللي فالشاشة.` : `La caisse tient une version plus récente (${vaultStamp(vaultOffer.at)} · ${vaultOffer.dims}).`}
+      <button class="mini" data-act="vault-load" data-v="${vault.LIVE_KEY}">${AR ? 'افتحها' : 'Ouvrir'}</button>
+      <button class="mini" data-act="vault-ignore">${AR ? 'خليها' : 'Garder l’écran'}</button>
+    </div>` : ''}
+    <div class="row" style="margin-top:8px">
+      <button class="btn" data-act="vault-keep">${AR ? 'خلي نسخة دابا فالسُلّم' : 'Copier l’état actuel'}</button>
+      ${info && info.persisted === false ? `<button class="btn" data-act="vault-persist">${AR ? 'امنعه من الحذف' : 'Protéger de l’éviction'}</button>` : ''}
+      <button class="btn" data-act="vault-clear">${AR ? 'مسخ السُلّم' : 'Vider la caisse'}</button>
+    </div>
+    ${vaultRows.length ? `<ul class="rows" style="margin-top:8px">
+      ${vaultRows.map((r) => `<li>
+        <button class="btn" data-act="vault-load" data-v="${r.key}" style="text-align:start"
+          ${r.json ? '' : 'disabled'}>${vaultStamp(r.at)} · ${esc(r.name || '—')}<div class="chip">${esc(r.ref || '—')} · ${r.dims} · ${r.modules} ${AR ? 'عمود' : 'col.'}</div></button>
+        <div class="row" style="gap:4px">
+          <span class="chip n">${kb(r.bytes)}</span>
+          <button class="mini" data-act="vault-forget" data-v="${r.key}">×</button>
+        </div>
+      </li>`).join('')}</ul>`
+      : `<div class="chip" style="margin-top:8px">${AR ? 'السُلّم خاوي دابا.' : 'Aucune copie sur l’échelle.'}</div>`}
+  </div>`;
 }
 
 function projectsCard() {
@@ -1558,6 +1670,7 @@ function prodTab() {
     ${weekCard()}
     ${labelsCard(lrows)}
     ${scanCard(lrows)}
+    ${vaultCard()}
   </div>`;
 }
 
@@ -1927,6 +2040,45 @@ document.getElementById('app').addEventListener('click', async (e) => {
     render();
   }
   else if (act === 'csv') exportCsv();
+  else if (act === 'vault-keep') {
+    const r = await vault.flush(state, { checkpoint: true });
+    await vaultRefresh();
+    flash(r.checkpoint
+      ? bi('نسخة دابا فالسُلّم.', 'Copie ajoutée à l’échelle.')
+      : bi('التصميم ما تبدّلش من آخر نسخة — ما كاين داعي لنسخة أخرى.', 'Rien n’a bougé depuis la dernière copie.'));
+  }
+  else if (act === 'vault-load') {
+    const all = await vault.rows();
+    const rec = all.find((x) => x.key === v);
+    const proj = rec ? vault.read(rec) : null;
+    if (!proj) flash(bi('هاد النسخة مقروحةش — متخزّنة ناقصة.', 'Copie illisible ou incomplète.'));
+    else {
+      snapshot('vault');
+      state = hydrate(proj);
+      currentId = null;
+      vaultOffer = null;
+      sel = { m: Math.min(sel.m, state.modules.length - 1), r: 0 };
+      persist();
+      render();
+      flash(bi(`فتحتْ نسخة ${vaultStamp(rec.at)} على ${rec.dims} — رجّع «تراجع» باش ترجع للشاشة اللي قبلها.`,
+        `Version du ${vaultStamp(rec.at)} ouverte — Ctrl+Z pour revenir à l’écran précédent.`), 12000);
+    }
+  }
+  else if (act === 'vault-forget') { await vault.forget(v); await vaultRefresh(); }
+  else if (act === 'vault-ignore') { vaultOffer = null; render(); }
+  else if (act === 'vault-persist') {
+    const ok = await vault.askPersist();
+    await vaultRefresh();
+    flash(ok
+      ? bi('الخزينة صارت محمية من الحذف.', 'Stockage protégé de l’éviction.')
+      : bi('المتصفح رفض الحماية — غادي يبقى مسموح إلا بعد ما تسدّ التطبيق.', 'Le navigateur refuse la protection pour l’instant.'));
+  }
+  else if (act === 'vault-clear') {
+    const n = await vault.clearAll();
+    vaultOffer = null;
+    await vaultRefresh();
+    flash(bi(`مسحتْ ${n} نسخة من الخزينة — النسخ المحفوظة فـ«مشاريعك» ما تلّتاش.`, `${n} copie(s) effacée(s) de la caisse — vos projets enregistrés sont intacts.`));
+  }
   else if (act === 'csv-hw') downloadCsv(hardwareRows(state), `ferrures-${state.meta.ref || 'armoire'}.csv`);
   else if (act === 'preset') { state = PRESETS[v].build(); sel = { m: 0, r: 0 }; usePool(); render(); }
   else if (act === 'reset') { state = defaultProject(); usePool(); render(); }
@@ -2014,6 +2166,8 @@ document.getElementById('app').addEventListener('click', async (e) => {
     currentId = saveProject(currentId, state);
     const res = upsertClient(state.meta, clients);
     if (res.client) clients = writeClients(res.list);
+    // An explicit save is a finished thought: it earns a rung on the ladder even if the last one is recent.
+    vault.flush(state, { checkpoint: true }).then((r) => { if (r.checkpoint) vaultRefresh(); });
     render();
   }
   else if (act === 'new') { state = defaultProject(); currentId = null; sel = { m: 0, r: 0 }; usePool(); render(); }
@@ -2439,6 +2593,15 @@ function exportCsv() {
 }
 
 render();
+
+/* Closing the tab is exactly when the copy matters and the debounced write has not run: `pagehide` (and a
+ * phone putting the page to sleep) flushes the vault and forces a rung onto the ladder, so the next opening
+ * has a version older than this session. */
+addEventListener('pagehide', () => { try { vault.flush(state, { checkpoint: true }); } catch (e) { void e; } });
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'hidden') { try { vault.flush(state, { checkpoint: true }); } catch (e) { void e; } }
+});
+vaultBoot();
 
 // A restore rewrites the stores under the running app, so the reload carries the message for itself.
 try {

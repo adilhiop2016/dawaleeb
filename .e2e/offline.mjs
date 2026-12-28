@@ -94,6 +94,30 @@ async function main() {
       /تأكّدت|confirmée|inconnue|étrang|تدفّق|ديالنا/.test(booked) && !/undefined|NaN|NO CARD|NO VERDICT/.test(booked),
       booked.slice(0, 90));
 
+    /* The copy card is the one place the single file has to be truthful: a `file://` origin is refused
+     * IndexedDB by Chrome, so the vault must name the store it actually got instead of promising a caisse. */
+    await cdp.evaluate(`click(document.querySelector('[data-act="vault-keep"]'))`).catch(() => void 0);
+    await cdp.wait(400);
+    const copy = await cdp.evaluate(`(function(){
+      const card = [...document.querySelectorAll('.card')].find((c) => /الحفظ التلقائي|Sauvegarde automatique/.test((c.querySelector('h3') || {}).textContent || ''));
+      if (!card) return { card: false };
+      const chips = [...card.querySelectorAll('.chip')].map((c) => (c.textContent || '').replace(/\\s+/g, ' ').trim());
+      return {
+        card: true,
+        mode: chips[0] || '',
+        rungs: card.querySelectorAll('ul.rows li').length,
+        rows: chips.slice(0, 4).join(' / '),
+      };
+    })()`);
+    const idbReal = await cdp.evaluate(`(async function(){
+      try {
+        return !!(await new Promise((res) => { const r = indexedDB.open('dawaleeb-probe', 1); r.onsuccess = () => res(true); r.onerror = () => res(false); }));
+      } catch (e) { return false; }
+    })()`, true);
+    ok('the copy card names the store a double-clicked file really got',
+      copy.card && (/IndexedDB/.test(copy.mode) === !!idbReal) && !/undefined|NaN/.test(copy.rows),
+      `${copy.mode} · ${copy.rungs} rung(s) · idb available: ${idbReal}`);
+
     const pageErrors = cdp.errors.filter((e) => !/ERR_FILE_NOT_FOUND|favicon/i.test(e));
     ok('nothing on the page failed while it rendered', pageErrors.length === 0, pageErrors.slice(0, 3).join(' | '));
   } finally {
