@@ -10,9 +10,9 @@ Concepteur paramétrique d'armoires : modèle 3D, planche technique, débit, opt
 ```bash
 npm install
 npm run dev      # http://127.0.0.1:5178/
-npm test         # 257 tests du moteur
-npm run e2e      # 31 contrôles dans un vrai Chrome sur dist/ (voir CI, job `e2e`)
-npm run offline  # 5 contrôles sur dist-offline/index.html ouvert en file:// (le double-clic)
+npm test         # 278 tests du moteur
+npm run e2e      # 36 contrôles dans un vrai Chrome sur dist/ (voir CI, job `e2e`)
+npm run offline  # 6 contrôles sur dist-offline/index.html ouvert en file:// (le double-clic)
 npm run golden   # 10 captures de référence + géométrie papier, à ±1/255 près
 npm run golden:view 05-print-plancha   # les 6 fenêtres qui ont bougé, 3×, référence/capture
 npm run build    # dist/ (site) + dist-offline/index.html (fichier unique)
@@ -43,11 +43,13 @@ une release doit chasser un vieux snapshot, pas à chaque push.
 
 ### CI · ce que vérifie GitHub
 
-Le workflow `ci` a quatre jobs : **`test`** (les 257 tests du moteur sous `node --test`),
+Le workflow `ci` a quatre jobs : **`test`** (les 278 tests du moteur sous `node --test`),
 **`e2e`** (le smoke `.e2e/smoke.mjs` : `dist/` est servi par `.e2e/serve.mjs`, un vrai Chrome
 headless ouvre la page, change une cote, **trace une pièce à la souris** (les deux axes du coin
 suivent le curseur, pas la lettre-box du `viewBox`), enregistre un devis, imprime les quatre documents,
-exporte le PNG et le CSV, puis passe en 430 × 932), **`offline`** (`.e2e/offline.mjs` : la livraison
+**lit une photo d'étiquette** (un PNG bruité et tourné de 9° passe par le `<input type=file>` et le
+décodeur maison compte la pièce), exporte le PNG et le CSV, puis passe en 430 × 932),
+**`offline`** (`.e2e/offline.mjs` : la livraison
 réelle — `dist-offline/index.html` ouvert en `file://` sans serveur, où Chrome n'accepte qu'un worker
 classique en blob URL, ce qui est exactement ce que `?worker&inline` produit) et **`pages`**
 (déploiement). Le job `e2e`
@@ -103,9 +105,12 @@ C'est le contrôle à passer avant et après toute retouche matière, lumière o
 | `src/core/storage.js` | projets multiples (localStorage), import/export JSON |
 | `src/core/share.js` | **lien de partage** : le projet compressé (gzip) voyage dans le fragment `#p=…` de l'URL — le navigateur n'envoie jamais le fragment, aucun serveur |
 | `src/core/qr.js` | **QR vectoriel sans dépendance** : encodeur octet, niveau L, versions 1–40, choix de masque par pénalité, sortie `<svg>` à un seul `<path>` |
+| `src/core/qrread.js` | **QR lu à l'envers, sans dépendance** : binarisation locale, motifs de repérage en signature 1:1:3:1:1, homographie reprise de `photo.js`, vote 5 points par module, Reed–Solomon GF(256) (Berlekamp–Massey + Chien + Forney), le bandeau de format servant d'oracle pour classer les coins |
 | `src/core/kit.js` | **stock de ferrures par appareil** (`dawaleeb:kit`) : besoin du devis vs ce que l'atelier possède, clé `slide:50` par longueur, déduction à la livraison |
 | `src/core/pool.js` | **bibliothèque de chutes partagée** (`dawaleeb:pool`) : lecture/écriture nettoyées, fusion `mergeStock()` des chutes de même matière et dimensions |
 | `src/core/photo.js` | **mesure d'une chute en photo** : homographie DLT sur les 4 coins d'une feuille A4, les 4 coins de la chute donnent longueur × largeur en cm (arrondi au demi-cm) |
+| `src/core/scan.js` | **journal de comptage, pur et sans DOM** : `parseLabel()` (payload ASCII `DLW1|…`, `SX` = hors-plan), `ledger()` / `recordScan()` / `forgetScan()` sur `meta.scans` clé par clé, `scanProgress()` et `nextUnscanned()` pour la carte, `resolveScan()` qui rend le verdict (ok / again / seen / foreign / other-job / unknown), `scanCsv()` |
+| `src/core/scanner.js` | **la caméra de ce comptage** : `BarcodeDetector` quand le poste l'a, sinon `qrread.js` sur l'image réduite du canvas ; passe bon marché par frame + passe fin une frame sur douze, dédup 4 s, `fromFile()` pour la photo, repli `capture="environment"` |
 | `src/core/clients.js` | **carnet clients** (`dawaleeb:clients`) : identité par **nom normalisé**, jamais par téléphone, stats `jobs` / `lastRef` lues sur les devis enregistrés, `nextRef()` pour `DEV-AAAA-NNN` |
 | `src/core/export.js` | **sorties papier** : `downloadCsv` (point-virgule + BOM), et un document par impression — `printPage` / `printDevis` / `printWeek` / `printLabels` posent une classe `print-*` sur `<body>` pour que seule la fiche visée sorte |
 | `src/core/week.js` | **plan de coupe de la semaine** : `weekPlan()` met en commun les pièces de plusieurs devis **par matériau**, `weekSheets()` donne les plateaux à poser sur la table, `weekCsv()` l'ordre d'achat |
@@ -314,9 +319,10 @@ vantail à 45° dans l'image, avec son épaisseur réelle (`board(mat).t`).
   était le fil principal bloqué, et que le worker le paie déjà.
 - **Un worker classique en blob URL, et c'est tout** : Vite avec `?worker&inline` produit la seule forme
   que Chrome accepte en `file://` — un *module* worker en blob y est refusé, et la livraison
-  double-cliquée sur clé USB n'est pas un repli. `.e2e/offline.mjs` (`npm run offline`, **5 contrôles**,
+  double-cliquée sur clé USB n'est pas un repli. `.e2e/offline.mjs` (`npm run offline`, **6 contrôles**,
   job `offline` du CI) ouvre `dist-offline/index.html` **sans serveur** et vérifie que c'est bien le
-  worker qui trace (0 % de script page) avant de rendre un PNG.
+  worker qui trace (0 % de script page) avant de rendre un PNG — et qu'une étiquette tapée dans le
+  champ de comptage y reçoit encore une réponse, le décodeur n'ayant besoin d'aucune origine.
 - **Une frame est un `ImageBitmap` transféré, pas un encode** : `transferToImageBitmap()` rend la surface
   et laisse l'accumulateur sur place; sinon chaque repaint 4K fait traverser le bord de fils **33 Mo** de
   pixels. Le PNG part en `Blob` parce que `toDataURL` appartient à un canvas que la page ne voit plus.
@@ -678,6 +684,57 @@ enregistrés de la semaine et `weekPlan()` recale les mêmes matériaux **tous d
 
 
 
+## Compter les pièces par l'étiquette · مسح الأستيك
+
+Onglet **الإنتاج** → carte **مسح أستيك القطع (Scanner les étiquettes)**. L'objectif est le plus bête du
+monde : à la bandeuse et au monteur, « شحال راها معّدات ؟ » doit se répondre sans retourner au bureau.
+La planche d'étiquettes est déjà imprimée, chaque pièce porte donc son QR — il ne restait qu'à le lire.
+
+- **Trois chemins, même journal.** La **caméra** (bouton reddish, `getUserMedia` en facing arrière),
+  la **photo** (`<input type=file capture="environment">` — la même porte que la mesure de chute), et le
+  **champ de code**, qui accepte la boudette : une douchette sans fil est un clavier, elle tape le payload
+  et termine par Entrée. Un sticker déchiré, une imprimante qui a mangé une ligne ou un téléphone dont une
+  autre app tient la caméra finissent tous dans la même case.
+- **Deux lecteurs, une promesse.** Si le moteur connaît `BarcodeDetector` (Chrome mobile et bureau), c'est
+  lui qui lit : meilleure correction d'erreurs, symboles plus denses, coût nul pour le fil principal. Sinon
+  — Safari, Firefox, la WebView d'un téléphone de caisse — c'est **`src/core/qrread.js`**, écrit ici :
+  binarisation par moyenne locale sur image intégrale, motifs de repérage cherchés en signature de runs
+  `1:1:3:1:1` confirmée à la verticale, tri des trois coins par angle droit et produit vectoriel, homographie
+  DLT **repris de `photo.js`**, vote de 5 points par module, puis Reed–Solomon sur GF(256)
+  (Berlekamp–Massey + Chien + Forney). La pastille de la carte dit lequel des deux a lu.
+- **Le bandeau de format sert d'oracle.** Les 15 bits du format ne forment que 32 mots valides : la distance
+  de Hamming au mot le plus proche se calcule sur une grille hypothétique **sans la décoder**, donc elle sert
+  deux fois — une porte d'entrée bon marché sur 10 versions, et la fonction à faire descendre quand il faut
+  chercher le quatrième coin (descente grossière → fine, une passe par coin). Les versions sont classées par
+  cette distance et seules les **trois meilleures** ont droit à la recherche de coins ; un symbole mal
+  éclairé tombe sur la bonne grille avant d'user le budget. La porte accepte jusqu'à **5 bits faux** :
+  c'est Reed–Solomon qui juge vraiment, une mauvaise lecture ne peut pas aligner 26 syndromes nuls.
+- **Des budgets, pas d'espoir.** 140 ms par frame en direct (une passe bon marché sans recherche de coins,
+  la passe fine une frame sur douze), 1 400 ms pour une photo. Mesuré : **2 à 17 ms** sur une étiquette nette,
+  **≤ 70 ms** avec rotation, 1,2 s au pire des cas improbables — une frame de bruit ne peut pas rester
+  accrochée pendant que l'atelier attend. Le sol de résolution est à **~3 px par module** en voisinage
+  immédiat : en dessous, deux modules fusionnent et la signature disparaît.
+- **Le journal, c'est `meta.scans`.** La clé est canonique —
+  `schema|devis|nature|L|l|épaisseur|code panneau|n/total|plateau` — donc un même code lu trois fois reste
+  **une** pièce : le compteur affiche `n` et garde la **première** heure, mais ne marque jamais deux points
+  (deux portes identiques ont `3/10` et `4/10`, pas la même ligne). Un refus (`foreign`, payload tronqué,
+  `S` absent) **n'écrit rien** : on ne peut pas faire baisser le comptage en photographiant le sticker du
+  voisin. Un code qui se lit mais n'appartient pas à ce devis est compté à part et signalé `⚠` dans la pastille.
+  `meta` voyageant avec le projet, le comptage survit à l'enregistrement, à l'export JSON et au lien `#p=`.
+- **Et le reste de la carte** : barre de progression `done/total`, pastille **القطعة الجاية** (la prochaine
+  pièce du plan, avec son plateau) pour scanner dans l'ordre de passage, bouton **+ يدوي** pour la pièce dont
+  l'étiquette est illisible, ligne des 5 derniers scans avec **suppression** unitaire,
+  **صفّر العدّاد** pour recommencer, et **CSV ↓** (`scanCsv()` : même table, plus `Scanne / Par / Heure /
+  Etat` = `OK` / `MANQUE` / `CODE ETRANGER`, point-virgule + BOM comme les autres sorties).
+
+Ce que la lecture ne tient pas, et c'est écrit dans le code : une **forte perspective** (l'étiquette vue à
+plat, penchée de 40°) ne donne plus assez de signatures `1:1:3:1:1` — c'est le travail du lecteur natif, et
+`scanner.js` commence toujours par le lecteur natif quand le moteur en propose un. Un flou lourd (< 3 px/module) et une étiquette **tournée dans sa
+propre marge** — la rotation recoupe les motifs de repérage — sortent `null` : `tests/qrread.test.js` le
+mesure et le dit, plutôt que de relâcher la tolérance de la signature. Mesuré justement : l'ouvrir pour les
+étiquettes penchées fait passer la série de 19/25 à 3/25 — les faux motifs de chronométrage enterrent les
+vrais repères.
+
 ## Modèles intégrés · النماذج الجاهزة
 
 Armoire 2 / 3 / 4 portes, coulissant 300, angle 260, armoire enfant 160, cuisine basse 240 (socle 15), cuisine haute 180×90×35, bureau 140 sans porte, meuble TV 180×55×42. Chaque bouton reconstruit un projet paramétrique complet ; les cotes restent modifiables ensuite.
@@ -739,8 +796,16 @@ la paire de **50 cm** (les six autres longueurs viennent du catalogue).
   un devis qui travaille sur un autre format est marqué `*` et ses pièces peuvent sortir hors-format.
   Le nombre est une estimation d'achat, la table se vérifie avant la première coupe.
 - Les étiquettes sont dessinées sur **A4 ordinaire au pas de 62 × 40 mm** : sans planche adhésive
-  pré-découpée à ce pas, le massicot décale et le QR de 22 mm devient dur à lire. Le code `DLW1` est
-  interne à دواليب — aucune application de stock externe ne le lit.
+  pré-découpée à ce pas, le massicot décale et le QR de 22 mm devient dur à lire. Le payload `DLW1` reste
+  **maison** : n'importe quelle application de lecture de QR en montre le texte — champs séparés par `|`,
+  ASCII, sans secret — mais seule دواليب s'en sert pour comptabiliser les pièces. La lecture inverse est
+  décrite plus haut (Compter les pièces par l'étiquette) et le format peut changer : un ancien stock
+  d'étiquettes imprimées y ressort **refusé** (`foreign`), jamais en faux comptage.
+- **La caméra est une permission, pas un droit** : `getUserMedia` refuse hors contexte sûr — sur une IP de
+  réseau en `http://`, le bouton الكاميرا n'apparaît même pas (`scannerSupport()`). La photographie de
+  l'étiquette et la boudette font le même travail sans rien demander, et c'est pour ça qu'ils sont toujours
+  là. Le décodeur maison ne lit que les **versions 1–10**, ce qui couvre les 90 caractères des étiquettes
+  imprimées, et refuse une frame trop faible plutôt que de deviner un numéro de pièce.
 - **A3 et PNG ne remplacent pas le PDF** : le PNG est rasterisé ×2 par le canvas du navigateur, il est
   fait pour WhatsApp, pas pour être agrandi sur papier ; l'A3 ne change que la bande dessinée (il ne
   réorganise pas les figures), et un A3 imprimé sur une A4 sortira rogné.

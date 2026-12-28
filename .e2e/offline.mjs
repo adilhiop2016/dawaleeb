@@ -74,6 +74,26 @@ async function main() {
     ok('the single file hands the frame back as a PNG', !!png && png.magic === '89504e47' && png.ink > 200,
       png ? `${png.name} ${png.w}×${png.h} px · ${png.ink} samples off white` : 'no PNG downloaded');
 
+    /* The decoder is pure JavaScript, so it is one of the few parts that could plausibly behave differently
+     * once the page has no origin: the shop double-clicks the file, then photographs a sticker. */
+    await cdp.evaluate(`click(document.querySelector('[data-act="tab"][data-v="prod"]'))`);
+    await cdp.waitFor(() => !!document.querySelector('[data-act="scan-type"]'));
+    await cdp.evaluate(`type(document.querySelector('[data-act="scan-type"]'), 'DLW1|DEV-2026-999|door|240x60x18|MEL-18-BLC|1/1|S1')`);
+    await cdp.wait(250);
+    const booked = await cdp.evaluate(`(function(){
+      const card = [...document.querySelectorAll('.card')].find(c => /مسح|Scanner/.test((c.querySelector('h3') || {}).textContent || ''));
+      if (!card) return 'NO CARD';
+      const chips = [...card.querySelectorAll('.chip')];
+      // The verdict is the only chip the app colours, so it is the one that proves the parse reached the ledger.
+      const verdict = chips.find((c) => /color:/.test(c.getAttribute('style') || ''));
+      return (verdict ? verdict.textContent : 'NO VERDICT · ' + card.textContent).replace(/\\s+/g, ' ').trim();
+    })()`);
+    // Any verdict counts as proof that the read went through the parser and the ledger: on a fresh
+    // double-clicked file the devis number is someone else's, so «other job» is the honest answer.
+    ok('the double-clicked file reads a sticker code and answers with a verdict',
+      /تأكّدت|confirmée|inconnue|étrang|تدفّق|ديالنا/.test(booked) && !/undefined|NaN|NO CARD|NO VERDICT/.test(booked),
+      booked.slice(0, 90));
+
     const pageErrors = cdp.errors.filter((e) => !/ERR_FILE_NOT_FOUND|favicon/i.test(e));
     ok('nothing on the page failed while it rendered', pageErrors.length === 0, pageErrors.slice(0, 3).join(' | '));
   } finally {

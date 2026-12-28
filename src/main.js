@@ -23,6 +23,8 @@ import { POOL_KEY, readPool, writePool, mergeStock } from './core/pool.js';
 import { qrSvg } from './core/qr.js';
 import { weekPlan, weekCsv, weekSheets } from './core/week.js';
 import { labelRows, labelsCsv, labelSheetHtml, labelPages, LABELS_PER_PAGE } from './core/labels.js';
+import { scanProgress, resolveScan, nextUnscanned, forgetScan, scanCsv, ledger, parseLabel } from './core/scan.js';
+import { createScanner, scannerSupport } from './core/scanner.js';
 import { pngFromSvg, prepareSvg, saveBlob } from './core/png.js';
 import { RENDER_SIZES } from './core/render3d.js';
 import { createRender } from './core/render-client.js';
@@ -46,6 +48,16 @@ let note = '';
 let noteTimer = null;
 let shareQr = null;
 let photo = null;
+/* The sticker scanner. The camera session cannot live in the HTML — every render() rebuilds #app, and a
+ * `<video>` thrown away mid-stream keeps the hardware busy — so the node is created once and moved back into
+ * the card after each rebuild. `scan.last` carries the verdict of the code that was just read, because a
+ * workshop needs to know whether a beep meant «confirmed» or «that sticker is from another devis». */
+let scan = null;
+let scanVideo = null;
+let scanReader = null;
+// The rows the production tab just drew: what a scanned sticker is matched against, without re-running the
+// nest on every beep.
+let labelRowsNow = [];
 // The weekly plan is a bench document, not a project: which devis are on the table is remembered
 // between renders (null = the whole order book) and the last computed plan is kept so the CSV and
 // the print describe exactly the table the shop is looking at.
@@ -247,7 +259,7 @@ const HINGE_OPTS = [
 ];
 const unitKey = (k) => UNIT_KEYS[k] || 'mad_m2';
 
-const MUTATING = new Set(['preset', 'reset', 'add-module', 'del-module', 'add-row', 'ins', 'del-row', 'up', 'down', 'flex', 'org', 'cut-add', 'cut-del', 'new', 'open', 'import-json', 'mat', 'quality', 'seed', 'open-all', 'close-all', 'animate', 'stock-add', 'stock-del', 'stock-clear', 'stock-harvest', 'photo-add', 'sheet-reset', 'auto-ref', 'pay-add', 'pay-del', 'save-client', 'use-client', 'del-client']);
+const MUTATING = new Set(['preset', 'reset', 'add-module', 'del-module', 'add-row', 'ins', 'del-row', 'up', 'down', 'flex', 'org', 'cut-add', 'cut-del', 'new', 'open', 'import-json', 'mat', 'quality', 'seed', 'open-all', 'close-all', 'animate', 'stock-add', 'stock-del', 'stock-clear', 'stock-harvest', 'photo-add', 'sheet-reset', 'auto-ref', 'pay-add', 'pay-del', 'save-client', 'use-client', 'del-client', 'scan-clear', 'scan-forget']);
 
 /* ---------- sub-pixel ink ----------
  * A figure is drawn in centimetre units and stretched to whatever box CSS gives it, so the width its ink
@@ -331,6 +343,9 @@ function render() {
   }
   guardSheetInk();
   if (tab === 'editor') attachRender();
+  // The camera node has to be put back into the card the rebuild just replaced, and taken down when the shop
+  // leaves the production tab — a stream nobody is looking at keeps the phone camera burning.
+  mountScan();
 }
 
 function header() {
@@ -1100,6 +1115,157 @@ function labelsCard(rows) {
   </div>`;
 }
 
+/* What a read sticker can mean, in the words the bench needs. Six of these are the same beep on the phone and
+ * a different sentence on the wall: «ok» and «again» are progress, the rest are a problem someone has to see. */
+const SCAN_MSG = {
+  ok: ['تأكّدت', 'Pièce confirmée'],
+  again: ['معّد قبل هاد الأستيك', 'Déjà scannée'],
+  seen: ['قراين الأستيك', 'Lue'],
+  foreign: ['هاد الرمز ما ماشي من دواليب — ما حسبناوش', 'Code étranger : ce n’est pas une étiquette دواليب'],
+  'other-job': ['هاد الأستيك ديال تدفّق آخر', 'Étiquette d’un autre devis'],
+  unknown: ['الرمز ديالنا ولكن ما كاينش ف هاد اللائحة — عاود قراو ولا صحّحو يدويًا', 'Étiquette valide, pièce inconnue dans ce débit'],
+  invalid: ['الرمز ناقص ولا مخدّش', 'Code tronqué ou illisible'],
+};
+
+const SCAN_BY = {
+  camera: ['كاميرا', 'caméra'],
+  photo: ['صورة', 'photo'],
+  qr: ['QR', 'QR'],
+  clavier: ['بندقية', 'douchette'],
+  manuel: ['يدوي', 'à la main'],
+};
+const scanBy = (k) => bi((SCAN_BY[k] || ['', ''])[0], (SCAN_BY[k] || [k, k])[1]);
+
+function scanStatus() {
+  if (!scan || !scan.last) return '';
+  const A = bi;
+  const last = scan.last;
+  const txt = SCAN_MSG[last.status] || SCAN_MSG.invalid;
+  const good = last.status === 'ok' || last.status === 'again';
+  const which = last.row
+    ? ` · ${esc(A(last.row.ar || last.row.kind, last.row.fr || last.row.kind))} ${Math.round(last.row.w)}×${Math.round(last.row.h)} · ${last.row.n}/${last.row.of}`
+    : last.parsed ? ` · ${esc(String(last.parsed.raw || last.parsed.ref).slice(0, 44))}`
+      : last.raw ? ` · ${esc(String(last.raw).slice(0, 44))}` : '';
+  const hour = new Date(last.at).toLocaleTimeString(lang === 'fr' ? 'fr-FR' : 'ar-MA', { hour: '2-digit', minute: '2-digit' });
+  return `<div class="chip" style="margin-top:6px;color:${good ? '#1c7c4a' : '#a4562a'}">${esc(A(txt[0], txt[1]))}${which} <span class="mut">${esc(hour)} · ${esc(scanBy(last.by))}</span></div>`;
+}
+
+/* Counting pieces by scanning them, so the bander and the mounter answer the same question — «شحال راها
+ * معّدات؟» — without anyone going back to the office. The camera is the fast path and a scan gun is just a
+ * keyboard, so the field is always there: a torn sticker, a printer that missed a row, or a phone whose
+ * camera another app is holding all end in the same box. */
+function scanCard(rows) {
+  const A = bi;
+  const prog = scanProgress(state.meta, rows);
+  const open = !!(scan && scan.open);
+  const next = nextUnscanned(state.meta, rows);
+  const sup = scannerSupport();
+  const seen = Object.values(ledger(state.meta)).sort((a, b) => String(b.at).localeCompare(String(a.at))).slice(0, 5);
+  return `<div class="card">
+    <h3>${A('مسح أستيك القطع', 'Scanner les étiquettes')}<span class="chip">${prog.done}/${prog.total}</span>${prog.extra ? `<span class="chip wkwarn" title="${A('رموز تقراو وما كاينينش ف هاد التدفّق', 'codes lus mais absents de ce débit')}">${prog.extra} ⚠</span>` : ''}</h3>
+    <div class="scanbar" role="img" aria-label="${prog.pct}%"><i style="width:${prog.pct}%"></i></div>
+    <div class="mut" style="margin-top:6px">${A(
+      'صوّر الأستيك ولا وجّهو للكاميرا: كل قطعة كيتحسب وحدة، والرمز كيتقرا بلا أنترنت وبلا تطبيق خارجي.',
+      'Photographiez l’étiquette ou visez-la avec la caméra : chaque pièce compte une fois, lecture hors ligne, sans application externe.'
+    )}</div>
+    ${rows.length ? `<div class="row" style="margin-top:8px;flex-wrap:wrap;gap:6px">
+      ${sup.camera ? `<button class="btn ${open ? '' : 'red'}" data-act="scan-cam">${open ? A('سدّ الكاميرا', 'Couper la caméra') : A('الكاميرا', 'Caméra')}</button>` : ''}
+      <label class="f">${A('صورة للأستيك', 'Photo de l’étiquette')}<input type="file" accept="image/*" capture="environment" data-act="scan-file"></label>
+      <label class="f">${A('رمز / بندقية', 'Code / douchette')}<input type="text" data-act="scan-type" placeholder="DLW1|…" autocomplete="off" autocapitalize="characters" style="min-width:190px"></label>
+      ${next ? `<button class="btn" data-act="scan-next" title="${A('القطعة الجاية ف اللائحة — زدْها يدويًا إلا تخرّب الأستيك', 'Prochaine pièce du plan — à valider à la main si l’étiquette est illisible')}">+ ${A('يدوي', 'Manuel')}</button>` : ''}
+      ${prog.done ? `<button class="btn" data-act="scan-clear">${A('صفّر العدّاد', 'Réinitialiser le comptage')}</button>` : ''}
+      <button class="btn" data-act="csv-scan">CSV ↓</button>
+    </div>` : `<div class="mut">${A('لا قطعة للمسح — قصّ التدفّق أولاً.', 'Aucune pièce à scanner — lancez d’abord le débit.')}</div>`}
+    ${open ? `<div class="photopanel">
+      <div class="matlbl">${A('وجّه الكاميرا للأستيك وقرّب شوية: القطعة كتتزاد بوحدها بلا ما تنقر.', 'Visez l’étiquette et approchez-vous : la validation se fait seule, sans toucher l’écran.')}</div>
+      <div class="scanbox" id="scanbox"></div>
+      <div class="chip">${esc(scan && scan.reader
+        ? (scan.reader === 'detector' ? A('قارئ النظام', 'lecteur du système') : A('قارئ دواليب', 'lecteur de دواليب'))
+        : A('الكاميرا مفتوحة', 'caméra ouverte'))}${scan && scan.cam && scan.cam !== 'live' ? ` · ${esc(scan.cam)}` : ''}</div>
+    </div>` : ''}
+    ${scanStatus()}
+    ${next && !open ? `<div class="chip" style="margin-top:6px">${A('القطعة الجاية', 'Prochaine pièce')} · <bdi>${esc(A(next.ar || next.kind, next.fr || next.kind))} ${Math.round(next.w)}×${Math.round(next.h)} · ${next.n}/${next.of} · ${A('لوح', 'pl.')}${next.sheet || '—'}</bdi></div>` : ''}
+    ${prog.complete ? `<div class="chip" style="margin-top:6px;color:#1c7c4a">${A('كملتي اللائحة — تقدر تطبع الشهادة.', 'Plan entièrement scanné — le compte-rendu est prêt.')}</div>` : ''}
+    ${seen.length ? `<div class="scroll" style="margin-top:8px"><table class="lbltab">
+      <thead><tr><th>${A('القطعة', 'Pièce')}</th><th>${A('من', 'Par')}</th><th class="n">${A('مرات', 'Fois')}</th><th>${A('الوقت', 'Heure')}</th><th></th></tr></thead>
+      <tbody>${seen.map((e) => {
+        const p = parseLabelOf(e.raw);
+        return `<tr><td>${esc(p ? `${p.kind} ${p.w}×${p.h} · ${p.n}/${p.of}` : String(e.raw || '').slice(0, 30))}</td>
+          <td>${esc(scanBy(e.by || 'qr'))}</td><td class="n">${e.n || 1}</td><td class="n">${esc(new Date(e.at).toLocaleTimeString(lang === 'fr' ? 'fr-FR' : 'ar-MA', { hour: '2-digit', minute: '2-digit' }))}</td>
+          <td><button class="btn sm" data-act="scan-forget" data-v="${esc(e.raw || '')}" title="${A('حيد هاد المعدّ', 'Annuler ce pointage')}">×</button></td></tr>`;
+      }).join('')}</tbody>
+    </table></div>` : ''}
+  </div>`;
+}
+
+const parseLabelOf = (raw) => {
+  const p = parseLabel(String(raw || ''));
+  return p && p.ok ? p : null;
+};
+
+function mountScan() {
+  const box = document.getElementById('scanbox');
+  if (!box) {
+    if (scan && scan.open) stopScan(true);
+    return;
+  }
+  if (scan && scan.open && scanVideo && scanVideo.parentNode !== box) box.appendChild(scanVideo);
+}
+
+function stopScan(quiet) {
+  if (scanReader) scanReader.stop();
+  scan = scan ? { open: false, last: scan.last, cam: '', reader: '' } : null;
+  if (scanVideo) {
+    if (scanVideo.srcObject) scanVideo.srcObject = null;
+    scanVideo.remove();
+  }
+  if (!quiet) render();
+}
+
+async function startScan() {
+  scan = scan || { open: true, last: null };
+  scan.open = true;
+  if (!scanVideo) {
+    scanVideo = document.createElement('video');
+    scanVideo.playsInline = true;
+    scanVideo.muted = true;
+    scanVideo.setAttribute('playsinline', '');
+    scanVideo.setAttribute('muted', '');
+  }
+  mountScan();
+  scanReader = scanReader || createScanner({ onText: (text, via) => takeScan(text, via) });
+  const ok = await scanReader.start(scanVideo);
+  scan.reader = ok ? scanReader.using : '';
+  scan.cam = ok ? 'live' : (scanReader.error === 'denied' ? (lang === 'ar' ? 'الكاميرا مرفوضة' : 'accès refusé') : (lang === 'ar' ? 'ما لقيناش كاميرا' : 'aucune caméra'));
+  render();
+}
+
+/* One read code, one verdict, one render. Duplicated stickers are counted but never double-pointed, and a
+ * failure leaves the ledger exactly as it was — a misread must not be able to complete a plan. */
+function takeScan(text, by) {
+  const res = resolveScan(state.meta, labelRowsNow, text, { by: by || 'qr' });
+  scan = scan || { open: false };
+  scan.last = { at: new Date().toISOString(), by: by || 'qr', status: res.status, row: res.row || null, parsed: res.parsed || null, raw: res.raw || (res.parsed && res.parsed.raw) || String(text || '') };
+  if (res.status === 'foreign' || res.status === 'invalid') flash(bi(SCAN_MSG[res.status][0], SCAN_MSG[res.status][1]));
+  else render();
+}
+
+/* A photograph of the sticker: the path that asks no permission, and the one that reads a bad print properly
+ * — a still frame gets the full corner search, where a live frame only gets the cheap pass. */
+function readSticker(file, el) {
+  if (!file) return;
+  scanReader = scanReader || createScanner({ onText: (text, via) => takeScan(text, via) });
+  flash(bi('كنقراو الأستيك…', 'Lecture de l’étiquette…'), 9000);
+  scanReader.fromFile(file).then((text) => {
+    if (el) el.value = '';
+    if (!text) {
+      flash(bi('ما قدرناش نقراو الأستيك — قرّب الكاميرا ولا زيد الرمز يدويًا.', 'Étiquette illisible — rapprochez-vous ou saisissez le code.'));
+      return;
+    }
+    takeScan(text, 'photo');
+  });
+}
+
 /* Bench documents that exist to be printed and nothing else: the sticker sheet and the weekly board
  * list. They mount beside #app, stay hidden on screen, and their body class lets the print sheet keep
  * only the one being printed — so either can be fired from any tab without disturbing the editor. */
@@ -1209,6 +1375,8 @@ function labelsPrint() {
 function prodTab() {
   const { panels } = cutList(state);
   const n = nestFor(state, panels, { stock: state.stock });
+  const lrows = labelRows(state.meta, n, { lang });
+  labelRowsNow = lrows;
   const q = quote(state, margin, { plan: n });
   const sum = nestSummary(n);
   const nextDev = nextRef(listProjects(), Number(String(state.meta.date || '').slice(0, 4)) || new Date().getFullYear());
@@ -1304,7 +1472,8 @@ function prodTab() {
     ${devisCard()}
     ${clientsCard()}
     ${weekCard()}
-    ${labelsCard(labelRows(state.meta, n, { lang }))}
+    ${labelsCard(lrows)}
+    ${scanCard(lrows)}
   </div>`;
 }
 
@@ -1640,6 +1809,10 @@ document.getElementById('app').addEventListener('click', async (e) => {
     const rows = labelRows(state.meta, currentPlan(), { lang });
     if (rows.length) downloadCsv(labelsCsv(rows), `etiquettes-${slug(state.meta.ref || state.meta.name, 'pieces')}.csv`);
   }
+  else if (act === 'csv-scan') {
+    const rows = labelRowsNow.length ? labelRowsNow : labelRows(state.meta, currentPlan(), { lang });
+    downloadCsv(scanCsv(state.meta, rows), `pointage-${slug(state.meta.ref || state.meta.name, 'pieces')}.csv`);
+  }
   else if (act === 'csv') exportCsv();
   else if (act === 'csv-hw') downloadCsv(hardwareRows(state), `ferrures-${state.meta.ref || 'armoire'}.csv`);
   else if (act === 'preset') { state = PRESETS[v].build(); sel = { m: 0, r: 0 }; usePool(); render(); }
@@ -1689,6 +1862,22 @@ document.getElementById('app').addEventListener('click', async (e) => {
       photo = null;
       render();
     }
+  }
+  else if (act === 'scan-cam') { if (scan && scan.open) stopScan(false); else { startScan(); render(); } }
+  else if (act === 'scan-next') {
+    const r = nextUnscanned(state.meta, labelRowsNow);
+    if (!r) flash(bi('كملتي اللائحة كاملة.', 'Plan déjà entièrement scanné.'));
+    else takeScan(r.payload, 'manuel');
+  }
+  else if (act === 'scan-clear') {
+    snapshot('scan');
+    state.meta.scans = {};
+    if (scan) scan.last = null;
+    render();
+  }
+  else if (act === 'scan-forget') {
+    if (!forgetScan(state.meta, v)) flash(bi('هاد المعدّ ما بقاش موجود.', 'Ce pointage n’existe plus.'));
+    render();
   }
   else if (act === 'flex') { state.flexRow = state.modules[i].rows[j].id; render(); }
   else if (act === 'mat') { setMat(el.dataset.role, v); }
@@ -1982,6 +2171,13 @@ document.getElementById('app').addEventListener('change', (e) => {
     set(el.dataset.bind, el.value);
   } else if (el.dataset.act === 'photo-file') {
     readPhoto(el.files && el.files[0]);
+  } else if (el.dataset.act === 'scan-file') {
+    readSticker(el.files && el.files[0], el);
+  } else if (el.dataset.act === 'scan-type') {
+    // A scan gun is a keyboard: the wedge ends with Enter, and a typed code is a scan like any other.
+    const text = String(el.value || '').trim();
+    el.value = '';
+    if (text) takeScan(text, 'clavier');
   } else if (el.dataset.act === 'photo-mat') {
     photo.mat = el.value;
   } else if (el.dataset.act === 'sheet-preset') {

@@ -20,7 +20,7 @@ export function orderQuad(pts) {
   return out.map((q) => [q.x, q.y]);
 }
 
-function solve(src, dst) {
+export function solveH(src, dst) {
   const A = [];
   const b = [];
   for (let i = 0; i < 4; i++) {
@@ -80,7 +80,7 @@ export function measureOffcut(refPts, cutPts, ref = A4, frame = null) {
   if (!convex(R) || !convex(C)) return { ok: false, reason: 'crossed' };
   const area = (q) => Math.abs((q[0][0] * (q[1][1] - q[3][1]) + q[1][0] * (q[2][1] - q[0][1]) + q[2][0] * (q[3][1] - q[1][1]) + q[3][0] * (q[0][1] - q[2][1])) / 2);
   if (area(R) < 40 || area(C) < 40) return { ok: false, reason: 'tiny' };
-  const h = solve(R, [[0, 0], [ref.w, 0], [ref.w, ref.h], [0, ref.h]]);
+  const h = solveH(R, [[0, 0], [ref.w, 0], [ref.w, ref.h], [0, ref.h]]);
   if (!h) return { ok: false, reason: 'flat' };
   const p = C.map((q) => applyH(h, q));
   if (p.some((q) => !q || !Number.isFinite(q[0]) || !Number.isFinite(q[1]))) return { ok: false, reason: 'flat' };

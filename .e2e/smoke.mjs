@@ -2,10 +2,12 @@
  * The unit tests prove the maths; this proves the page a client opens still boots, recalculates,
  * nests a week, prints its own documents and exports pictures. Keep it a smoke, not a second suite. */
 import { rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { start } from './serve.mjs';
 import { openBrowser } from './browser.mjs';
+import { stickerPng } from './sticker.mjs';
 
 const HERE = resolve(fileURLToPath(new URL('.', import.meta.url)));
 const DIST = process.env.E2E_DIST || join(HERE, '..', 'dist');
@@ -382,6 +384,71 @@ async function main() {
       labels.n > 0 && labels.qr === labels.n && Math.abs(labels.w - 62) <= 2 && Math.abs(labels.h - 40) <= 2,
       `${labels.n} stickers · ${labels.w}×${labels.h} mm · page ${labels.page}`);
 
+    /* ---------- scanning the stickers back ---------- */
+    // The CSV is the app's own list of payloads, so the smoke feeds the field what the printer printed
+    // instead of inventing a code that happens to parse.
+    await cdp.evaluate(`click(document.querySelector('[data-act="labels-csv"]'))`);
+    await cdp.waitFor(() => (window.__dl || []).some((d) => /^etiquettes-.*\.csv$/.test(d.name)), 8000);    const csvText = await cdp.evaluate(`(async function(){
+      const d = window.__dl.filter(x => /^etiquettes-.*\\.csv$/.test(x.name)).pop();
+      const b = await window.__dlRead(d);
+      return b ? await b.text() : '';
+    })()`, true);
+    const codes = (String(csvText).match(/DLW1\|[^\r\n"]+/g) || []);
+    const scanStat = () => cdp.evaluate(`(function(){
+      const card = [...document.querySelectorAll('.card')].find(c => /مسح|Scanner/.test(c.querySelector('h3') ? c.querySelector('h3').textContent : ''));
+      if (!card) return null;
+      const chip = card.querySelector('h3 .chip');
+      const bar = card.querySelector('.scanbar i');
+      return {
+        counter: chip ? chip.textContent.trim() : '',
+        pct: bar ? bar.getAttribute('style') : '',
+        status: (card.querySelector('.chip[style*="color"]') || {}).textContent || '',
+        camera: !!card.querySelector('[data-act="scan-cam"]'),
+        field: !!card.querySelector('[data-act="scan-type"]'),
+      };
+    })()`);
+    const sc0 = await scanStat();
+    ok('the bench gets a scanner card with a camera, a photo input and a typed field',
+      !!sc0 && sc0.field && /^0\/[1-9]/.test(sc0.counter), `${sc0 && sc0.counter} · camera ${sc0 && sc0.camera} · ${codes.length} printed codes`);
+    if (codes.length) {
+      await cdp.evaluate(`type(document.querySelector('[data-act="scan-type"]'), '${codes[0]}')`);
+      await cdp.wait(250);
+      const sc1 = await scanStat();
+      ok('a typed or wedged code points the piece and moves the counter',
+        /^1\/[1-9]/.test(sc1.counter) && /تأكّدت|confirmée/i.test(sc1.status), `${sc1.counter} · ${sc1.status.trim().slice(0, 70)}`);
+      await cdp.evaluate(`type(document.querySelector('[data-act="scan-type"]'), 'https://example.com/not-ours')`);
+      await cdp.wait(250);
+      const sc2 = await scanStat();
+      ok('a code from another system is refused and changes nothing',
+        /^1\/[1-9]/.test(sc2.counter) && /étrang|ما ماشي من/i.test(sc2.status), `${sc2.counter} · ${sc2.status.trim().slice(0, 70)}`);
+      await cdp.evaluate(`click(document.querySelector('[data-act="scan-clear"]'))`);
+      await cdp.wait(250);
+      const sc3 = await scanStat();
+      ok('the count can be reset without touching the plan', /^0\/[1-9]/.test(sc3.counter), sc3.counter);
+      /* The photograph, because that is what a shop actually does, and it is the only check that runs the
+       * whole chain: <img> decode, canvas downscale, binarisation, finder patterns, corner search, ledger. */
+      const shot = join(tmpdir(), 'dawaleeb-sticker.png');
+      const made = stickerPng(shot, codes[0]);
+      const doc = await cdp.send('DOM.getDocument');
+      const hit = await cdp.send('DOM.querySelector', { nodeId: doc.root.nodeId, selector: '[data-act="scan-file"]' });
+      let photographed = 'no file input';
+      if (hit.nodeId) {
+        await cdp.send('DOM.setFileInputFiles', { nodeId: hit.nodeId, files: [shot] });
+        await cdp.wait(1800);
+        const sc4 = await scanStat();
+        photographed = `${sc4.counter} · ${sc4.status.trim().slice(0, 60)}`;
+        ok('a photograph of the sticker reads in the browser and points the piece',
+          /^1\/[1-9]/.test(sc4.counter) && /تأكّدت|confirmée/i.test(sc4.status),
+          `${made.w}×${made.h} px, version ${made.ver}, turned 9° · ${photographed}`);
+      } else {
+        ok('a photograph of the sticker reads in the browser and points the piece', false, photographed);
+      }
+    } else {
+      ok('a typed or wedged code points the piece and moves the counter', false, 'no DLW1 payload in the CSV');
+      ok('a code from another system is refused and changes nothing', false, 'skipped');
+      ok('the count can be reset without touching the plan', false, 'skipped');
+    }
+
     /* ---------- paper, pictures, spreadsheets ---------- */
     await cdp.evaluate(`click(document.querySelector('[data-act="tab"][data-v="sheet"]'))`);
     await cdp.waitFor(() => !!document.querySelector('[data-act="paper"][data-v="a3"]'));
@@ -529,6 +596,7 @@ async function main() {
     close();
     server.close();
     try { rmSync(profile, { recursive: true, force: true }); } catch (e) { void e; }
+    try { rmSync(join(tmpdir(), 'dawaleeb-sticker.png'), { force: true }); } catch (e) { void e; }
   }
 
   const failed = results.filter((r) => !r.pass);
