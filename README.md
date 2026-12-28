@@ -10,9 +10,10 @@ Concepteur paramétrique d'armoires : modèle 3D, planche technique, débit, opt
 ```bash
 npm install
 npm run dev      # http://127.0.0.1:5178/
-npm test         # 246 tests du moteur
-npm run e2e      # 27 contrôles dans un vrai Chrome sur dist/ (voir CI, job `e2e`)
+npm test         # 249 tests du moteur
+npm run e2e      # 28 contrôles dans un vrai Chrome sur dist/ (voir CI, job `e2e`)
 npm run golden   # 10 captures de référence + géométrie papier, à ±1/255 près
+npm run golden:view 05-print-plancha   # les 6 fenêtres qui ont bougé, 3×, référence/capture
 npm run build    # dist/ (site) + dist-offline/index.html (fichier unique)
 npm run preview
 ```
@@ -41,7 +42,7 @@ une release doit chasser un vieux snapshot, pas à chaque push.
 
 ### CI · ce que vérifie GitHub
 
-Le workflow `ci` a trois jobs : **`test`** (les 246 tests du moteur sous `node --test`),
+Le workflow `ci` a trois jobs : **`test`** (les 249 tests du moteur sous `node --test`),
 **`e2e`** (le smoke `.e2e/smoke.mjs` : `dist/` est servi par `.e2e/serve.mjs`, un vrai Chrome
 headless ouvre la page, change une cote, **trace une pièce à la souris** (les deux axes du coin
 suivent le curseur, pas la lettre-box du `viewBox`), enregistre un devis, imprime les quatre documents,
@@ -64,6 +65,14 @@ SVG est déterministe) ; un seul hexe de l'accent (`#d0021b → #c01020`) fait t
 avec un pas maximal de 16, et les feuilles d'étiquettes restent `SAME` puisqu'elles n'utilisent pas
 cette couleur. Après un changement visuel voulu : `npm run golden -- --update`, puis relire les images.
 
+Deux choses rendent la porte fiable plutôt qu'impressionnante. **Le scroll est épinglé** avant chaque
+cadre (`scrollTop = 0`, ou `scrollIntoView` sur la figure demandée pour les deux cadres téléphone) —
+un clic d'onglet qui fait défiler la page déplacerait le dessin de quelques pixels et se lirait comme un
+changement de matière. Et **un pourcentage ne se juge pas** : `npm run golden:view 05-print-plancha`
+écrit `.e2e/golden/actual/<cadre>-ab.png`, les six fenêtres les plus bougées, référence au-dessus /
+capture dessous, zoomées 3× — un crayon plus appuyé et un trait relevé au minimum lisible y sont
+visibles, ils ne le sont pas dans « 3,2 % des pixels ».
+
 **Les baselines viennent d'un Windows rendu.** Chrome dessine les polices arabes différemment sous
 Linux, donc cette porte est locale — l'intégrer au job `e2e` ferait échouer chaque PR sans rien prouver.
 C'est le contrôle à passer avant et après toute retouche matière, lumière ou tone mapping.
@@ -76,7 +85,7 @@ C'est le contrôle à passer avant et après toute retouche matière, lumière o
 | `src/core/materials.js` | **catalogue de 19 panneaux** : code, épaisseur, prix MAD/m², aspect (uni / bois / pierre) |
 | `src/core/geometry.js` | normalisation, implantation, **nomenclature/débit**, `drawerBox()`, ferrures, cinématique des portes, `composition()`, `cutOffsets()`, `nextCut()`, `roomOf()` / `fmtM()` (la pièce, en cm bruts et en mètres affichés), **`cm()` : seul passage mm → cm** |
 | `src/core/props.js` | placement déterministe du linge (penderie, piles, paniers, réserves, chaussures) |
-| `src/core/views.js` | isométrique, vue de face, coupes A-A à D-D, plan (SVG) + rendu procédural, largeurs papier et `heroTracks()` |
+| `src/core/views.js` | isométrique, vue de face, coupes A-A à D-D, plan (SVG) + rendu procédural, largeurs papier, `heroTracks()` et le plancher d'encre `inkFloor()` / `guardInk()` |
 | `src/core/scene.js` | **scène du tracer** : chaque pièce du layout devient un OBB yawé (épaisseur réelle du matériau, porte ouverte = vantail pivoté), + sol/murs/plafond de la **pièce tracée** (`roomOf`), `LAMPS` et la rig lumière visée |
 | `src/core/trace.js` | **path tracer maison** : BVH sur tableaux plats, aires lumineuses rectangulaires, rebonds diffus cosinus, tonemap filmique, `sampleBand` / `paintAccum` |
 | `src/core/render3d.js` | **pilote progressif** : un échantillon par bande, `MessageChannel` (pas `setTimeout`), PNG exporté du canvas, `renderStill()` pour l'impression |
@@ -132,6 +141,20 @@ boutons ouvrir / fermer / تحريك) sont **purement cosmétiques** : la nomenc
 ne bougent pas, comme le vérifie le test `opening doors and toggling contents never moves the cut list`.
 Le tirage est déterministe (graine `seed|module|rangée`), donc la même maquette donne le même dessin ;
 le bouton 🎲 mélange.
+
+- **Un trait sous le pixel device n'est plus un trait, c'est une pellicule grise.** Les figures sont
+  dessinées en **cm** et ajustées par le CSS (`preserveAspectRatio` = meet), donc la largeur d'un trait
+  ne veut rien dire sans l'échelle affichée : à 430 px de large l'axo tient **1,2 px par cm**, et le
+  trait nominal de 0,12 cm arrive à **0,14 px device** — l'isométrique perdait ses arêtes sur le
+  téléphone du camion, pas sur l'écran de l'atelier. `inkFloor(pxParUnit, dpr)` exprime donc le minimum
+  en **pixels device** (0,65 px, plafonné à 1,2 cm pour que l'objet reste un trait et ne devienne pas un
+  lavis), et `guardInk()` ne fait que **monter** une largeur, jamais la baisser — idempotent, borné, la
+  hiérarchie des épaisseurs intacte. Mesuré dans Chrome sur le cadre téléphone : sur les 150 traits de
+  l'axo, **86 relevés à 0,271 et 0 sous le plancher**, encre 128 562 → 142 285 pixels sombres, et rien
+  d'autre ne bouge. La même échelle gouverne l'**export PNG** : `scale` vient de px/unit × DPR × 2
+  (borné 2–10), soit **4,17 px par px CSS** sur ce cadre — un fichier ne peut plus être plus plat que
+  l'écran. Le contrôle est dans `.e2e/smoke.mjs` (il rasterise gardé vs nu et compte l'encre) et les
+  deux cadres téléphone de la porte dorée photographient maintenant le **dessin**, pas l'aside.
 
 ## التصيير الواقعي · Rendu tracé de lumière
 
@@ -212,6 +235,13 @@ vantail à 45° dans l'image, avec son épaisseur réelle (`board(mat).t`).
   change :** le grain mesuré de l'image finale tombe de 0,46 à 0,22 à 48 éch./px pour le même temps
   (~4 min), et le mur passe de 0,217 à 0,126 — sans que les poignées disparaissent, ce que la version
   non guidée faisait.
+- **La roulette russe a été mesurée, puis abandonnée.** Couper un rayon par probabilité de survie
+  (p = luminance du throughput, plancher, repondération 1/p) est **sans biais** et ne coûte rien en
+  mémoire — mais ici ça ne rapporte rien : à 24 éch./px le temps ne bouge pas (60,9 s / 61,3 s / 58,7 s
+  sur trois passes, soit 0–4 % dans le bruit du portable), et le grain haute fréquence monte de
+  **4,822 à 5,153** dès qu'on survit moins longtemps. Or `prepare()` s'arrête à **3 rebonds** : c'est
+  exactement à cette profondeur que les rays meurent, donc le gain serait payé en pixels qui divergent
+  plus tôt. Le code est retiré plutôt que gardé éteint — une option par défaut à faux est une dette.
 - **La finition photographique** (linear, avant le tonemap) : trois cases sous les tailles —
   **grisées sur مسودة و معاينة** : une taille rapide reste brute, une case peut donc *retirer* une
   passe, jamais l'imposer (laissé « توهّج » coché sur une مسودة, le bright-pass étalait chaque pic de

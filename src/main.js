@@ -244,6 +244,52 @@ const unitKey = (k) => UNIT_KEYS[k] || 'mad_m2';
 
 const MUTATING = new Set(['preset', 'reset', 'add-module', 'del-module', 'add-row', 'ins', 'del-row', 'up', 'down', 'flex', 'org', 'cut-add', 'cut-del', 'new', 'open', 'import-json', 'mat', 'quality', 'seed', 'open-all', 'close-all', 'animate', 'stock-add', 'stock-del', 'stock-clear', 'stock-harvest', 'photo-add', 'sheet-reset', 'auto-ref', 'pay-add', 'pay-del', 'save-client', 'use-client', 'del-client']);
 
+/* ---------- sub-pixel ink ----------
+ * A figure is drawn in centimetre units and stretched to whatever box CSS gives it, so the width its ink
+ * lands at is a property of the screen, not of the drawing. Measured on a 430×932 phone, the perspective
+ * puts 146 of its 197 strokes under one device pixel and the thinnest at a seventh of one: Chrome answers
+ * with a grey film, and the shop says «الخطوط مختافية». So every mounted figure is measured in the box it
+ * really got and the strokes under the floor are lifted to it — never thinned, never guessed from CSS.
+ * `axoInk()` is memoised on the measured box because the tracing drag repaints the canvas every frame. */
+let inkMemo = { key: '', px: 0, floor: 0 };
+function svgInk(svg) {
+  const vb = svg && svg.viewBox && svg.viewBox.baseVal;
+  const r = svg.getBoundingClientRect();
+  if (!vb || !vb.width || !r.width || !r.height) return { px: 0, floor: 0 };
+  // preserveAspectRatio="meet" (the default) fits the viewBox inside the box, so the smaller ratio wins.
+  const px = Math.min(r.width / vb.width, r.height / vb.height);
+  return { px, floor: V.inkFloor(px, window.devicePixelRatio || 1) };
+}
+function axoInk() {
+  const svg = document.querySelector('#axoHost svg');
+  if (!svg) return { px: 0, floor: 0 };
+  const r = svg.getBoundingClientRect();
+  const key = `${Math.round(r.width)}x${Math.round(r.height)}@${Math.round((window.devicePixelRatio || 1) * 100)}`;
+  if (inkMemo.key !== key) {
+    const m = svgInk(svg);
+    inkMemo = { key, px: m.px, floor: m.floor };
+  }
+  return { px: inkMemo.px, floor: inkMemo.floor };
+}
+/* The prancha and the working canvas are drawn once per render, so their strokes are raised in place: the
+   same SVG has to print and screen, and only the box the browser handed it knows which one is small. */
+function liftInk(svg, floor) {
+  if (!(floor > 0)) return;
+  for (const el of svg.querySelectorAll('[stroke-width]')) {
+    const w = parseFloat(el.getAttribute('stroke-width'));
+    if (w > 0 && w < floor) el.setAttribute('stroke-width', floor.toFixed(3));
+  }
+}
+function guardSheetInk() {
+  for (const svg of document.querySelectorAll('.canvas svg, .sheet .fig svg')) liftInk(svg, svgInk(svg).floor);
+}
+let inkTimer = 0;
+addEventListener('resize', () => {
+  inkMemo = { key: '', px: 0, floor: 0 };
+  clearTimeout(inkTimer);
+  inkTimer = setTimeout(render, 250);
+});
+
 function render() {
   persist();
   const a = document.activeElement;
@@ -266,11 +312,13 @@ function render() {
   const hit = document.querySelector(`#axoHost [data-sel="${sel.m}-${sel.r}"]`);
   if (hit) {
     // An outline, not a wash: a tinted fill over the reserve row hid the linen behind it.
+    const floor = axoInk().floor;
     hit.setAttribute('fill', 'rgba(208,2,27,.05)');
     hit.setAttribute('stroke', '#d0021b');
-    hit.setAttribute('stroke-width', '0.55');
+    hit.setAttribute('stroke-width', Math.max(0.55, floor).toFixed(3));
     hit.setAttribute('stroke-dasharray', '2 1.4');
   }
+  guardSheetInk();
   if (tab === 'editor') attachRender();
 }
 
@@ -675,8 +723,8 @@ function sheetTab() {
   // The reference prancha draws the elevation twice — with and without leaves — and signs every
   // view with the scale it prints at. V.SHEET_PAPER is the same band the grid gives each figure.
   const PAPER = V.paperFor(paper);
-  const fig = (title, html, mm) =>
-    `<div class="fig"><h4>${title}</h4>${html}<div class="cap">${bi('مقياس', 'Échelle')} 1:${V.scaleOf(mm, V.vbSpan(html))}</div></div>`;
+  const fig = (title, html, mm, tag) =>
+    `<div class="fig"${tag ? ` data-fig="${tag}"` : ''}><h4>${title}</h4>${html}<div class="cap">${bi('مقياس', 'Échelle')} 1:${V.scaleOf(mm, V.vbSpan(html))}</div></div>`;
   const frontDoors = V.front(state, { ...v, doors: g.doorType !== 'none' });
   const frontBare = V.front(state, { ...v, doors: false });
   // A-A and B-B: the plan letters every trace the sheet cuts, and each coupe is drawn through it.
@@ -734,7 +782,7 @@ function sheetTab() {
       </div>
     </div>
     <div class="figrow hero${coupes[1] ? (hero.coupes > 1 ? ' trio' : '') : ' solo'}">
-      ${fig(bi('منظور', 'Perspective'), axoView, axoTrack)}
+      ${fig(bi('منظور', 'Perspective'), axoView, axoTrack, 'axo')}
       ${heroCoupes.map(coupeFig).join('')}
       ${titleBlock(q)}
     </div>
@@ -1054,14 +1102,21 @@ function currentPlan() {
 }
 
 async function exportAxoPng() {
-  const html = V.axo(state, { ...state.view, doors: false });
-  const prep = prepareSvg(html, { scale: 2 });
+  const raw = V.axo(state, { ...state.view, doors: false });
+  /* The picture a client sees is opened on a phone, so it is exported the way a phone reads it: the same
+   * ink floor the figure needed on this screen, and a raster sized from the device rather than a fixed 2×
+   * that a 430 px handset undersamples. `max` in prepareSvg still caps the long edge for old laptops. */
+  const shown = document.querySelector('[data-fig="axo"] svg') || document.querySelector('#axoHost svg');
+  const m = shown ? svgInk(shown) : { px: 0, floor: 0 };
+  const html = V.guardInk(raw, m.floor);
+  const scale = Math.max(2, Math.min(10, Math.round((m.px || 2) * (window.devicePixelRatio || 1) * 2)));
+  const prep = prepareSvg(html, { scale });
   if (!prep) {
     flash(bi('المنظور ماخرجش قياس — جرّب ترتيب تلقائي.', 'La perspective n’a pas de cadre — relancez Organiser.'));
     return;
   }
   try {
-    const blob = await pngFromSvg(html, { scale: 2 });
+    const blob = await pngFromSvg(html, { scale });
     saveBlob(blob, `${slug(state.meta.ref || state.meta.name, 'armoire')}-axo.png`);
     flash(bi(`صورة PNG: ${prep.w}×${prep.h} بكسل · ${Math.round(blob.size / 1024)} ك.ب`,
       `PNG : ${prep.w}×${prep.h} px · ${Math.round(blob.size / 1024)} ko`));
@@ -2017,7 +2072,9 @@ function setMat(role, key) {
 let anim = null;
 function paintCanvas() {
   const host = document.getElementById('axoHost');
-  if (host) host.innerHTML = V.axo(state, state.view);
+  // The guard runs on the string, not on the DOM: a drag repaints this canvas every frame and an attribute
+  // walk would read a layout that has not changed since the last measure.
+  if (host) host.innerHTML = V.guardInk(V.axo(state, state.view), axoInk().floor);
 }
 function tweenDoors(target) {
   if (anim) cancelAnimationFrame(anim);

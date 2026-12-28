@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { defaultProject, clone, hydrate } from '../src/core/model.js';
 import { buildLayout, cutList, drawerBox, composition, cutOffsets, nextCut, hardware, cm, roomOf, BACK_RECESS, BACK_REVEAL, FRONT_REVEAL, DRAWER_CLEAR } from '../src/core/geometry.js';
 import { quote } from '../src/core/price.js';
-import { front, plan, section, axo, roomEditor, scaleOf, vbSpan, paperBox, paperFor, heroTracks, propsFor, cutMarks, SHEET_PAPER, SHEET_PAPER_A3, fmt } from '../src/core/views.js';
+import { front, plan, section, axo, roomEditor, scaleOf, vbSpan, paperBox, paperFor, heroTracks, propsFor, cutMarks, SHEET_PAPER, SHEET_PAPER_A3, fmt, inkFloor, guardInk, MIN_INK_PX, INK_MAX } from '../src/core/views.js';
 import { board, resolveMat } from '../src/core/materials.js';
 
 const base = () => clone(defaultProject());
@@ -643,4 +643,37 @@ test('the room editor hands the three numbers to the pointer', () => {
   shallow.room = { on: true, L: 300, D: 80, H: 250, off: 10, wall: 12 };
   assert.equal((String(roomEditor(shallow)).match(/class="brk"/g) || []).length, 0,
     'a room that fits on the figure still wears break marks');
+});
+
+const inkWidths = (svg) => [...String(svg).matchAll(/stroke-width="([\d.]+)"/g)].map((m) => Number(m[1]));
+
+test('a phone gets the perspective with every line still on the paper', () => {
+  const s = String(axo(base(), OPT({ quality: 'shaded' })));
+  const before = inkWidths(s);
+  // The box the sheet really gives the perspective on a 430×932 phone: 336 CSS px over a 280-unit viewBox,
+  // measured in Chrome, not assumed. DPR 2 is a mid-range handset.
+  const dev = (w) => (336 / 280) * 2 * w;
+  const floor = inkFloor(336 / 280, 2);
+  const after = inkWidths(guardInk(s, floor));
+  assert.ok(before.filter((w) => dev(w) < MIN_INK_PX).length > before.length / 2,
+    `${before.filter((w) => dev(w) < MIN_INK_PX).length}/${before.length} strokes were already safe — the guard proved nothing`);
+  assert.equal(after.length, before.length, 'the guard moved a stroke out of the drawing');
+  assert.ok(after.every((w) => dev(w) >= MIN_INK_PX - 0.01), 'a line stayed under the ink floor after the lift');
+  before.forEach((w, i) => assert.ok(after[i] >= w - 1e-9, `stroke ${i} was thinned from ${w} to ${after[i]}`));
+  assert.equal(Math.max(...after), Math.max(...before), 'the heaviest ink in the drawing changed');
+  assert.equal(guardInk(guardInk(s, floor), floor), guardInk(s, floor), 'the guard is not idempotent');
+});
+
+test('a screen with room to spare is left exactly as drawn', () => {
+  const s = String(axo(base(), OPT({ quality: 'shaded' })));
+  assert.equal(guardInk(s, inkFloor(6, 1)), s, 'ink was lifted where every line already had a device pixel');
+  assert.equal(guardInk(s, 0), s, 'a floor of zero rewrote the figure anyway');
+});
+
+test('the ink floor is a statement about device pixels', () => {
+  assert.equal(inkFloor(2, 3), inkFloor(6, 1), 'a drawing twice as big and a screen twice as sharp were not the same case');
+  assert.equal(inkFloor(0.1, 1), INK_MAX, 'a collapsed container was free to turn hairlines into slabs');
+  assert.equal(inkFloor(0, 1), 0, 'a figure with no box got an ink floor');
+  assert.equal(inkFloor(2, 0), inkFloor(2, 1), 'a device ratio of zero erased the floor');
+  assert.ok(MIN_INK_PX > 0.4 && MIN_INK_PX < 1, 'the floor is no longer a sub-pixel target');
 });

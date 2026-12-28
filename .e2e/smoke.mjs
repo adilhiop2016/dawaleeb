@@ -380,6 +380,65 @@ async function main() {
     ok('the week card fits a phone without sideways scroll', phone.over <= 0 && phone.tiles.every((w) => w > 60),
       `${phone.over} px overflow, tiles ${phone.tiles.join('/')}`);
 
+    /* The perspective is drawn in centimetre units, so on a 430 px phone its hairlines land under a device
+     * pixel and Chrome paints a film the shop reads as a missing line. Checked on the raster, not on the
+     * attributes: the mounted figure is drawn twice at 3× its viewBox — as the app shows it, and with the
+     * group of strokes that share the ink floor put back at the thinnest declared width. The guard has to
+     * carry measurably more ink, leave no stroke below that group, and hand the phone a denser PNG than the
+     * desktop got for the same drawing (DPR × 2). */
+    await cdp.evaluate(`click(document.querySelector('[data-act="tab"][data-v="sheet"]'))`);
+    await cdp.waitFor(() => !!document.querySelector('[data-fig="axo"] svg'), 20000);
+    const ink = await cdp.evaluate(`(async function(){
+      const svg = document.querySelector('[data-fig="axo"] svg');
+      const vb = svg.viewBox.baseVal;
+      const r = svg.getBoundingClientRect();
+      const px = Math.min(r.width / vb.width, r.height / vb.height);
+      const w = [...svg.querySelectorAll('[stroke-width]')].map((e) => parseFloat(e.getAttribute('stroke-width')));
+      const hist = {};
+      w.forEach((v) => { hist[v] = (hist[v] || 0) + 1; });
+      const mode = Object.entries(hist).sort((a, b) => b[1] - a[1])[0];
+      const below = w.filter((v) => v < Number(mode[0]) - 1e-9).length;
+      const raster = (thin) => new Promise((res) => {
+        const c = svg.cloneNode(true);
+        if (thin) [...c.querySelectorAll('[stroke-width]')].forEach((e) => {
+          if (Math.abs(parseFloat(e.getAttribute('stroke-width')) - Number(mode[0])) < 1e-9) e.setAttribute('stroke-width', '0.12');
+        });
+        const size = Math.round(vb.width * 3);
+        c.setAttribute('width', size);
+        c.setAttribute('height', Math.round(vb.height * 3));
+        const img = new Image();
+        img.onload = () => {
+          const cv = document.createElement('canvas');
+          cv.width = size;
+          cv.height = Math.round(vb.height * 3);
+          const g = cv.getContext('2d');
+          g.fillStyle = '#fff';
+          g.fillRect(0, 0, cv.width, cv.height);
+          g.drawImage(img, 0, 0, cv.width, cv.height);
+          const d = g.getImageData(0, 0, cv.width, cv.height).data;
+          let n = 0;
+          for (let i = 0; i < d.length; i += 4) if (d[i] + d[i + 1] + d[i + 2] < 330) n++;
+          res(n);
+        };
+        img.onerror = () => res(-1);
+        img.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(new XMLSerializer().serializeToString(c));
+      });
+      const guarded = await raster(false);
+      const bare = await raster(true);
+      return { px: +px.toFixed(3), dpr: window.devicePixelRatio, vb: Math.round(vb.width), strokes: w.length, floor: Number(mode[0]), lifted: mode[1], below, guarded, bare };
+    })()`, true);
+    await cdp.evaluate(`click(document.querySelector('[data-act="png-axo"]'))`);
+    await cdp.waitFor(() => (window.__dl || []).filter((d) => /-axo\.png$/.test(d.name)).length >= 2, 20000);
+    const phonePng = await cdp.pngFile();
+    // raster px per user unit ÷ CSS px per user unit = how many device pixels each drawing pixel got
+    const inkPerCss = phonePng ? +(phonePng.w / ink.vb / ink.px).toFixed(2) : 0;
+    ok('a phone still sees every line of the perspective',
+      !!phonePng && ink.lifted > 20 && ink.below === 0 && ink.guarded > ink.bare * 1.05 && ink.bare > 0
+      && inkPerCss >= ink.dpr * 2 * 0.9,
+      phonePng
+        ? `${ink.strokes} strokes at ${ink.px} px/unit · DPR ${ink.dpr}: ${ink.lifted} lifted to ${ink.floor}, ${ink.below} below it · ink ${ink.bare} → ${ink.guarded} · PNG ${phonePng.w}×${phonePng.h} = ${inkPerCss} px per CSS px`
+        : `no second axo PNG (dl=${(await cdp.evaluate(`(window.__dl||[]).map(d=>d.name)`)).join(',')})`);
+
     /* ---------- persistence across a reload ---------- */
     await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false });
     await cdp.send('Page.reload', { ignoreCache: true });

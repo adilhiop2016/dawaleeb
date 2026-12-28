@@ -39,8 +39,8 @@ const SCREENS = [
   { id: '06-print-labels', tab: 'prod', until: '[data-act="labels-print"]', acts: ['labels-print'], print: true, wait: '#printLabels .label' },
   { id: '07-print-week', tab: 'prod', until: '[data-act="week-run"]', acts: ['week-all', 'week-run', 'week-print'], print: true },
   { id: '08-lang-fr', tab: 'editor', until: '[data-bind="global.L"]', lang: 'fr' },
-  { id: '09-phone-editor', tab: 'editor', until: '[data-bind="global.L"]', lang: 'ar', phone: true },
-  { id: '10-phone-sheet', tab: 'sheet', until: '.nomen .foot', lang: 'ar', phone: true },
+  { id: '09-phone-editor', tab: 'editor', until: '[data-bind="global.L"]', lang: 'ar', phone: true, scroll: '.canvas svg' },
+  { id: '10-phone-sheet', tab: 'sheet', until: '.nomen .foot', lang: 'ar', phone: true, scroll: '[data-fig="axo"]' },
 ];
 /* Paper is measured, not photographed: an emulated viewport cannot show a @page size, so the A3 question
  * ("same layout, rescaled bands") is answered in millimetres on the live sheet instead of in pixels. */
@@ -119,6 +119,16 @@ try {
     }
     if (s.wait) await cdp.waitFor(`!!document.querySelector('${s.wait}')`, 12000);
     if (s.cls) await cdp.evaluate(`document.body.classList.add('${s.cls}')`);
+    /* A phone frame that photographs the aside proves nothing about the drawings, and the drawings are what
+     * a phone is worst at: scroll the figure the shop actually looks at into the viewport first. Every other
+     * frame is pinned to the top, because a tab click that happens to scroll an anchor into view would
+     * otherwise read as a material change in the diff. */
+    const scrollY = await cdp.evaluate(`(function(){
+      const el = ${s.scroll ? `document.querySelector('${s.scroll}')` : 'null'};
+      if (el) el.scrollIntoView({ block: 'start' }); else document.scrollingElement.scrollTop = 0;
+      return Math.round(document.scrollingElement.scrollTop);
+    })()`, true);
+    await sleep(300);
     await cdp.send('Emulation.setEmulatedMedia', { media: s.print ? 'print' : 'screen' });
     await sleep(200);
     const png = await cdp.shot();
@@ -128,7 +138,7 @@ try {
     const file = join(GOLD, UPDATE ? 'baseline' : 'actual', s.id + '.png');
     writeFileSync(file, png);
     rows.push({ id: s.id, bytes: png.length, pass: true, file });
-    console.log(`shot ${s.id} · ${(png.length / 1024) | 0} KB`);
+    console.log(`shot ${s.id} · ${(png.length / 1024) | 0} KB · scroll ${scrollY}`);
   }
   /* ---------- paper geometry, in millimetres ---------- */
   await cdp.send('Emulation.setDeviceMetricsOverride', { width: DESK.width, height: DESK.height, deviceScaleFactor: 1, mobile: false });

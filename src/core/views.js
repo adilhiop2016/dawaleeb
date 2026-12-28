@@ -24,6 +24,24 @@ export const paperBox = (html, paperMm) => {
   const b = vbBox(html);
   return { w: paperMm, h: b.w ? (paperMm * b.h) / b.w : 0 };
 };
+/* A figure is drawn in centimetre units, so the width its ink lands at belongs to the container, not to
+ * the drawing: on a 430 px phone the 0.16-unit line of a back panel is a quarter of a device pixel, and
+ * Chrome answers with a grey smear the shop reads as a missing line. The floor is therefore stated in the
+ * only unit that decides visibility — device pixels — and converted back to user units for the zoom in
+ * hand. Ink is only ever lifted to the floor, never thinned, and INK_MAX stops a collapsed container from
+ * turning a perspective into a slab: on a screen with room to spare the floor falls below every declared
+ * width and the drawing is untouched. */
+export const MIN_INK_PX = 0.65;
+export const INK_MAX = 1.2;
+export function inkFloor(pxPerUnit, dpr = 1, minPx = MIN_INK_PX) {
+  const dev = pxPerUnit * (dpr > 0 ? dpr : 1);
+  return dev > 0 ? Math.min(INK_MAX, minPx / dev) : 0;
+}
+export function guardInk(html, floor) {
+  const src = String(html);
+  if (!(floor > 0)) return src;
+  return src.replace(/stroke-width="(\d*\.?\d+)"/g, (m, v) => (Number(v) >= floor ? m : `stroke-width="${floor.toFixed(3)}"`));
+}
 // The prancha prints two coupes, so the hero row carries the perspective, a second cut strip and
 // the cartouche: 150 + 38 + the rest of the band. A4 landscape less the 8 mm margins and the sheet
 // padding is a 278 mm row. These are the paper widths each figure really prints at — one number
