@@ -180,6 +180,39 @@ async function main() {
       && backOnFile.L === String(backOnFile.ref.L) && backOnFile.name === backOnFile.ref.name && backOnFile.hash === '',
       `gate ${gateShown} · bar «${gateBar}» → «${backOnFile.hash}» · L 111 → ${backOnFile.L} · ${backOnFile.name}`);
 
+    /* §4.10 over file:// — the wall screen is the view a workshop hangs on a TV wired to the shop laptop,
+     * and that laptop is this double-clicked file: the week has to nest, the panel has to be drawn to scale,
+     * and the tick has to be kept in a store a file origin actually grants. */
+    await cdp.evaluate(`click(document.querySelector('[data-act="save"]'))`);
+    await cdp.wait(350);
+    await cdp.evaluate(`click(document.querySelector('[data-act="tab"][data-v="prod"]'))`);
+    await cdp.waitFor(() => !!document.querySelector('[data-act="week-run"]'), 15000).catch(() => false);
+    await cdp.evaluate(`click(document.querySelector('[data-act="week-run"]'))`).catch(() => void 0);
+    const wallEntry = await cdp.waitFor(() => !!document.querySelector('[data-act="bench-open"]'), 20000).catch(() => false);
+    await cdp.evaluate(`click(document.querySelector('[data-act="bench-open"]'))`).catch(() => void 0);
+    await cdp.waitFor(() => !!document.querySelector('.bench .benchsvg'), 20000).catch(() => false);
+    await cdp.evaluate(`click(document.querySelector('[data-act="bench-done"]'))`).catch(() => void 0);
+    const wallFile = await cdp.waitFor(() => document.querySelectorAll('.btile.done').length === 1, 20000).then(() =>
+      cdp.evaluate(`(function(){
+        const svg = document.querySelector('.bench .benchsvg');
+        const frame = svg.querySelector('rect');
+        const pieces = [...svg.querySelectorAll('g > rect')];
+        return {
+          W: +frame.getAttribute('width'),
+          rects: pieces.length,
+          tiles: document.querySelectorAll('.btile').length,
+          done: document.querySelectorAll('.btile.done').length,
+          num: (document.querySelector('.bnum') || {}).textContent || '',
+          clock: (document.querySelector('#benchClock') || {}).textContent || '',
+          scroll: document.documentElement.scrollHeight - window.innerHeight,
+          stored: Object.keys((JSON.parse(localStorage.getItem('dawaleeb:bench') || '{}').done) || {}).length,
+        };
+      })()`)).catch(() => null);
+    ok('the double-clicked file runs the bench wall and keeps its ticks in a file store',
+      !!wallEntry && !!wallFile && wallFile.rects > 0 && wallFile.tiles > 1 && wallFile.done === 1
+      && wallFile.stored === 1 && wallFile.scroll <= 1 && /^\d\d:\d\d$/.test(wallFile.clock),
+      `${wallFile ? `${wallFile.W} cm board · ${wallFile.rects} pièces · ${wallFile.tiles} tuiles · 1 tick stored · ${wallFile.scroll} px` : 'no wall'} · horloge ${wallFile ? wallFile.clock : '—'}`);
+
     const pageErrors = cdp.errors.filter((e) => !/ERR_FILE_NOT_FOUND|favicon/i.test(e));
     ok('nothing on the page failed while it rendered', pageErrors.length === 0, pageErrors.slice(0, 3).join(' | '));
   } finally {

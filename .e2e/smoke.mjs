@@ -364,6 +364,132 @@ async function main() {
     ok('the bench slips list every piece of the week', slips.boards > 0 && slips.lines > 0 && slips.dotted === 0,
       `${slips.boards} plateaux · ${slips.lines} cotes, no dot decimals`);
 
+    /* §4.10 — وضع الورشة. The wall screen is judged the way a saw operator reads it: one panel, drawn to
+     * scale, no scrolling, and a tick that is still there tomorrow. */
+    await cdp.evaluate(`click(document.querySelector('[data-act="bench-open"]'))`);
+    await cdp.waitFor(() => !!document.querySelector('.bench .benchsvg'));
+    const wallscreen = await cdp.evaluate(`(function(){
+      const svg = document.querySelector('.bench .benchsvg');
+      const vb = svg.getAttribute('viewBox').split(/\\s+/).map(Number);
+      const frame = svg.querySelector('rect');
+      const pieces = [...svg.querySelectorAll('g > rect')].map((r) => ({
+        x: +r.getAttribute('x'), y: +r.getAttribute('y'), w: +r.getAttribute('width'), h: +r.getAttribute('height'),
+      }));
+      const head = (document.querySelector('.bhead') || {}).textContent || '';
+      // A cote that spills over its neighbour reads as the cote of the wrong part, so the wall is judged on
+      // the boxes the browser really laid out, transform included.
+      const labels = [...svg.querySelectorAll('g')].map((g) => {
+        const r = g.querySelector('rect').getBoundingClientRect();
+        const t = g.querySelector('text.blab');
+        if (!t) return null;
+        const b = t.getBoundingClientRect();
+        return { out: b.left < r.left - 1 || b.right > r.right + 1 || b.top < r.top - 1 || b.bottom > r.bottom + 1, txt: t.textContent };
+      }).filter(Boolean);
+      // Bidi, measured the only way it can be: the digits have to march left to right even on an Arabic wall.
+      const order = (el, x) => {
+        if (!el || !el.firstChild) return 'none';
+        const t = el.textContent;
+        const rg = document.createRange();
+        let prev = -Infinity;
+        for (let i = 0; i < t.length; i++) {
+          if (!/[0-9]/.test(t[i])) continue;
+          rg.setStart(el.firstChild, i);
+          rg.setEnd(el.firstChild, i + 1);
+          const at = x ? x(el, i) : rg.getBoundingClientRect().left;
+          if (at < prev) return 'swapped';
+          prev = at;
+        }
+        return 'ltr';
+      };
+      const bdim = document.querySelector('.bdim bdi');
+      let flat = 0;
+      let flatOk = 0;
+      svg.querySelectorAll('text.blab').forEach((el) => {
+        if (el.getAttribute('transform')) return;
+        flat += 1;
+        if (order(el, (e, i) => e.getStartPositionOfChar(i).x) === 'ltr') flatOk += 1;
+      });
+      return {
+        bidi: order(bdim),
+        flat,
+        flatOk,
+        tiles: document.querySelectorAll('.btile').length,
+        num: (document.querySelector('.bnum') || {}).textContent || '',
+        spilled: labels.filter((l) => l.out).length,
+        dots: labels.filter((l) => /\\d\\.\\d/.test(l.txt)).length,
+        sample: (labels[0] || {}).txt || '',
+        labelled: labels.length,
+        vbW: vb[2], vbH: vb[3], frameW: +frame.getAttribute('width'), frameH: +frame.getAttribute('height'),
+        head: head.replace(/\\s+/g, ' ').trim().slice(0, 46),
+        inside: pieces.every((p) => p.x >= 0 && p.y >= 0 && p.x + p.w <= +frame.getAttribute('width') + 1e-6 && p.y + p.h <= +frame.getAttribute('height') + 1e-6),
+        rects: pieces.length,
+        jobs: document.querySelectorAll('.bleg .bjob').length,
+        clock: (document.querySelector('#benchClock') || {}).textContent || '',
+        scroll: document.documentElement.scrollHeight - window.innerHeight,
+        dark: getComputedStyle(document.querySelector('.bench')).backgroundColor,
+      };
+    })()`);
+    ok('the bench screen shows one panel at a time, drawn to scale, with nothing to scroll',
+      wallscreen.rects > 0 && wallscreen.inside && wallscreen.tiles > 1 && /^1\//.test(wallscreen.num.replace(/\s/g, ''))
+      && wallscreen.scroll <= 1 && wallscreen.frameW >= 100 && wallscreen.vbW > wallscreen.frameW
+      && wallscreen.labelled === wallscreen.rects && wallscreen.spilled === 0,
+      `${wallscreen.num} · ${wallscreen.frameW}×${wallscreen.frameH} cm in a ${Math.round(wallscreen.vbW)}×${Math.round(wallscreen.vbH)} view · ${wallscreen.rects} pièces (${wallscreen.labelled} labels, ${wallscreen.spilled} spilling) · ${wallscreen.tiles} tuiles · ${wallscreen.scroll} px of scroll · ${wallscreen.dark}`);
+    ok('and it names the devis on the panel plus the hour for the bench', wallscreen.jobs > 0 && /^\d\d:\d\d$/.test(wallscreen.clock)
+      && wallscreen.dots === 0,
+      `${wallscreen.jobs} legend line(s) · horloge ${wallscreen.clock} · cote «${wallscreen.sample}» · ${wallscreen.head}`);
+    ok('the cotes keep their order, because an Arabic paragraph would turn the panel around',
+      wallscreen.bidi === 'ltr' && wallscreen.flat > 0 && wallscreen.flatOk === wallscreen.flat,
+      `en-tête ${wallscreen.bidi} · ${wallscreen.flatOk}/${wallscreen.flat} label(s) laid left to right`);
+
+    await cdp.evaluate(`click(document.querySelector('[data-act="bench-done"]'))`);
+    await cdp.waitFor(() => document.querySelectorAll('.btile.done').length === 1);
+    const ticked = await cdp.evaluate(`({
+      num: (document.querySelector('.bnum') || {}).textContent || '',
+      done: document.querySelectorAll('.btile.done').length,
+      prog: (document.querySelector('.bprog b') || {}).textContent || '',
+    })`);
+    ok('a tick marks the panel and the wall moves on to the next one nobody cut',
+      ticked.done === 1 && /^2\//.test(ticked.num.replace(/\s/g, '')) && /^1\//.test(ticked.prog),
+      `${ticked.prog} coupés · écran ${ticked.num.trim()}`);
+
+    // The real question at a bench is whether the screen remembers over a night, so the page is reloaded.
+    await cdp.send('Page.reload', { ignoreCache: true });
+    await cdp.waitFor(() => document.querySelectorAll('.tab').length === 3 && document.querySelectorAll('svg path').length > 20);
+    await cdp.installHooks();
+    await cdp.evaluate(`click(document.querySelector('[data-act="tab"][data-v="prod"]'))`);
+    await cdp.waitFor(() => !!document.querySelector('[data-act="week-run"]'));
+    await cdp.evaluate(`click(document.querySelector('[data-act="week-run"]'))`);
+    await cdp.waitFor(() => !!document.querySelector('[data-act="bench-open"]'));
+    await cdp.evaluate(`click(document.querySelector('[data-act="bench-open"]'))`);
+    await cdp.waitFor(() => !!document.querySelector('.bench .btile.done'));
+    const morning = await cdp.evaluate(`({
+      done: document.querySelectorAll('.btile.done').length,
+      num: (document.querySelector('.bnum') || {}).textContent || '',
+      stored: (JSON.parse(localStorage.getItem('dawaleeb:bench') || '{}').done || {}),
+    })`);
+    ok('the ticks survive a reload of the same week, and the screen resumes where the saw stopped',
+      morning.done === 1 && Object.keys(morning.stored).length === 1 && /^2\//.test(morning.num.replace(/\s/g, '')),
+      `${morning.done} board ticked · resume ${morning.num.trim()} · stored ${Object.keys(morning.stored).length} key(s)`);
+
+    await cdp.evaluate(`document.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }))`);
+    const back1 = await cdp.evaluate(`(document.querySelector('.bnum') || {}).textContent || ''`);
+    await cdp.evaluate(`document.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true }))`);
+    await cdp.evaluate(`document.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true }))`);
+    const fwd3 = await cdp.evaluate(`(document.querySelector('.bnum') || {}).textContent || ''`);
+    ok('the arrows follow the way the strip reads, right to left on an Arabic wall',
+      /^1\//.test(back1.replace(/\s/g, '')) && /^3\//.test(fwd3.replace(/\s/g, '')),
+      `→ ${back1.trim()} · ←← ${fwd3.trim()}`);
+
+    await cdp.evaluate(`document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))`);
+    await cdp.waitFor(() => !document.querySelector('.bench') && !!document.querySelector('header.top'));
+    const out = await cdp.evaluate(`({
+      bench: !!document.querySelector('.bench'),
+      tabs: document.querySelectorAll('.tab').length,
+      stored: !!localStorage.getItem('dawaleeb:bench'),
+    })`);
+    ok('Esc puts the app back and the week keeps its ticks for tomorrow',
+      !out.bench && out.tabs === 3 && out.stored, `bench ${out.bench} · ${out.tabs} tabs · progress stored: ${out.stored}`);
+
     await cdp.evaluate(`click(document.querySelector('[data-act="labels-print"]'))`);
     await cdp.waitFor(() => document.querySelectorAll('#printLabels .label').length > 0);
     await cdp.send('Emulation.setEmulatedMedia', { media: 'print' });

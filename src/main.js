@@ -20,7 +20,8 @@ import { packProject, unpackProject } from './core/share.js';
 import { sealProject, unsealProject, sealFile, tokenFromFile, normCode, codeBits, crackSeconds, deriveMs, haveCrypto, MIN_CODE, SECOND_Y } from './core/seal.js';
 import { POOL_KEY, readPool, writePool, mergeStock } from './core/pool.js';
 import { qrSvg } from './core/qr.js';
-import { weekPlan, weekCsv, weekSheets } from './core/week.js';
+import { weekPlan, weekCsv, weekSheets, cote } from './core/week.js';
+import { benchBoards, benchSig, benchJobs, benchStats, benchBiggest, benchFit, benchLabel } from './core/bench.js';
 import { labelRows, labelsCsv, labelSheetHtml, labelPages, LABELS_PER_PAGE } from './core/labels.js';
 import { scanProgress, resolveScan, nextUnscanned, forgetScan, scanCsv, ledger, parseLabel } from './core/scan.js';
 import { createScanner, scannerSupport } from './core/scanner.js';
@@ -374,7 +375,10 @@ function render() {
   const a = document.activeElement;
   const keep = a && a.dataset ? a.dataset.bind || a.dataset.act : null;
   const caret = a && typeof a.selectionStart === 'number' ? a.selectionStart : null;
-  document.getElementById('app').innerHTML = `
+  /* The bench screen replaces the app rather than floating over it: on a wall-mounted tablet the header, the
+   * tabs and the aside are all things in the way of a panel drawing, and a screen the operator has to scroll
+   * is a screen nobody reads with gloves on. */
+  document.getElementById('app').innerHTML = bench && weekOut ? benchView() : `
     ${header()}
     <main class="${tab === 'prod' ? 'wide' : ''}">
       ${tab === 'prod' ? '' : aside()}
@@ -1278,7 +1282,8 @@ function weekCard() {
       <button class="mini wide" data-act="week-none">${A('حتى واحد', 'Aucun')}</button>
       <button class="btn red" data-act="week-run">${A('حسب الأسبوع', 'Calculer')}</button>
       ${weekOut ? `<button class="btn" data-act="week-csv">CSV ↓</button>
-      <button class="btn" data-act="week-print">${A('طباعة الورشة', 'Imprimer')}</button>` : ''}
+      <button class="btn" data-act="week-print">${A('طباعة الورشة', 'Imprimer')}</button>
+      <button class="btn" data-act="bench-open" title="${A('شاشة كبيرة على الجدار فوق المنشار', 'Grand écran au mur, au-dessus de la scie')}">🖥 ${A('وضع الورشة', 'Écran d’atelier')}</button>` : ''}
     </div>
     ${!ids.length ? `<div class="mut" style="margin-top:8px">${A('اختار الأقل على تقدير واحد.', 'Cochez au moins un devis.')}</div>`
       : weekOut && stale ? `<div class="chip wkoold" style="margin-top:8px">${A('هاد الأرقام ديال اختيار قديم — عاود حسب.', 'Chiffres périmés : relancez le calcul.')}</div>${weekBody(weekOut.plan, true)}`
@@ -1322,6 +1327,213 @@ function weekBody(w, dim) {
   </div>
   <div class="chip" style="margin-top:8px">${A('الأسبوع كيحسب الألواح الجديدة وحدها: الرّفضة اللي فالجهاز ماكتقسمش على التقديرات.',
     'La semaine ne compte que les plateaux neufs : le stock de chutes n’est pas partagé entre devis.')}</div>`;
+}
+
+/* §4.10 — وضع الورشة: the week on the wall above the saw.
+ *
+ * A printed board list is a planning document; a bench screen is a *following* one. So this screen shows one
+ * panel at a time, drawn to scale in centimetres, big enough to read through sawdust, and remembers which
+ * panels are already cut. The ticks are keyed to the plan signature and not to the date: re-run the bench on
+ * a week that changed and the old ✓ are dropped rather than pointing at pieces that no longer exist.
+ *
+ * Nothing here re-packs a board — `benchBoards()` reads the plan `weekPlan()` already made, so the wall and
+ * the paper can never disagree about what is on plateau 3.
+ */
+const BENCH_KEY = 'dawaleeb:bench';
+const BENCH_PAL = ['#f2b705', '#3aa76d', '#4a90d9', '#e0715f', '#9b6dd6', '#2fbfbf', '#d6760b', '#7a9c2e'];
+let bench = null;
+let benchTimer = null;
+
+function benchLoad() {
+  try { return JSON.parse(localStorage.getItem(BENCH_KEY)) || null; } catch { return null; }
+}
+
+function benchSave() {
+  if (!bench) return;
+  try { localStorage.setItem(BENCH_KEY, JSON.stringify({ sig: bench.sig, done: bench.done })); } catch (e) { void e; }
+}
+
+// The hour is painted with the screen, not only by the timer: a tick re-renders the wall, and a clock that
+// resets to `--:--` every time the operator touches a panel is a wall screen that lies for ten seconds.
+const benchTime = () => new Date().toTimeString().slice(0, 5);
+
+function benchClock() {
+  const el = document.getElementById('benchClock');
+  if (el) el.textContent = benchTime();
+}
+
+function benchBoardsNow() {
+  return benchBoards(weekOut && weekOut.plan);
+}
+
+function benchStart() {
+  if (!weekOut) {
+    flash(bi('حسب الأسبوع أولاً.', 'Lancez d’abord le calcul de la semaine.'));
+    return;
+  }
+  const boards = benchBoardsNow();
+  if (!boards.length) {
+    flash(bi('لا لوح فالأسبوع.', 'Aucun plateau cette semaine.'));
+    return;
+  }
+  const sig = benchSig(weekOut.plan);
+  const saved = benchLoad();
+  const done = saved && saved.sig === sig ? saved.done || {} : {};
+  const at = boards.findIndex((x) => !done[x.key]);
+  bench = { sig, done, i: at < 0 ? 0 : at };
+  render();
+  benchClock();
+  if (!benchTimer) benchTimer = setInterval(benchClock, 10000);
+  if (saved && saved.sig !== sig) {
+    flash(bi('الأسبوع تبدّل — محيت النقط اللي كانو معلّمين.', 'La semaine a changé : les coches repartent à zéro.'), 9000);
+  }
+}
+
+function benchStop() {
+  bench = null;
+  if (benchTimer) { clearInterval(benchTimer); benchTimer = null; }
+  if (document.fullscreenElement && document.exitFullscreen) document.exitFullscreen().catch(() => void 0);
+  render();
+}
+
+function benchGo(d) {
+  if (!bench) return;
+  const n = benchBoardsNow().length;
+  bench.i = Math.max(0, Math.min(n - 1, bench.i + d));
+  render();
+}
+
+function benchJump(i) {
+  if (!bench) return;
+  bench.i = Math.max(0, Math.min(benchBoardsNow().length - 1, i));
+  render();
+}
+
+/* ✓ is the whole gesture of a bench screen: tick the panel and the wall moves to the next one nobody cut. */
+function benchToggle() {
+  if (!bench) return;
+  const boards = benchBoardsNow();
+  const b = boards[Math.min(bench.i, boards.length - 1)];
+  if (!b) return;
+  if (bench.done[b.key]) {
+    delete bench.done[b.key];
+  } else {
+    bench.done[b.key] = 1;
+    const next = boards.findIndex((x) => !bench.done[x.key]);
+    if (next >= 0) bench.i = next;
+  }
+  benchSave();
+  render();
+}
+
+function benchFull() {
+  const el = document.querySelector('.bench');
+  if (!el) return;
+  if (document.fullscreenElement) {
+    if (document.exitFullscreen) document.exitFullscreen().catch(() => void 0);
+    return;
+  }
+  const p = el.requestFullscreen && el.requestFullscreen();
+  if (p && p.catch) {
+    p.catch(() => flash(bi('المتصفح رفض ملء الشاشة — استعمل F11.', 'Plein écran refusé par le navigateur — faites F11.')));
+  }
+}
+
+/* Drawn in centimetres, so the panel keeps its real proportions and the operator recognises the layout before
+ * reading a number. A job badge is drawn only where it fits: a circle over a 12 cm part hides the part. */
+function benchSvg(b) {
+  const fs = benchFit(b);
+  const jobs = benchJobs(b);
+  const no = new Map(jobs.map((r, i) => [r.tag, i + 1]));
+  const badge = (pc) => {
+    const n = no.get(pc.job);
+    const r = fs * 0.8;
+    if (!n || Math.min(pc.w, pc.h) < r * 3) return '';
+    const cx = pc.x + r * 1.4;
+    const cy = pc.y + r * 1.4;
+    return `<circle cx="${cx}" cy="${cy}" r="${r}" fill="${BENCH_PAL[(n - 1) % BENCH_PAL.length]}" stroke="#101014" stroke-width="0.3"/>`
+      + `<text x="${cx}" y="${cy}" text-anchor="middle" dominant-baseline="central" font-size="${(r * 1.3).toFixed(2)}" font-weight="700" fill="#101014">${n}</text>`;
+  };
+  const cells = b.pieces.map((pc) => {
+    const lab = benchLabel(pc, { size: fs });
+    const cx = pc.x + pc.w / 2;
+    const cy = pc.y + pc.h / 2;
+    // direction:ltr because the wall speaks Arabic: without it the bidi run moves the piece number to the
+    // end of the line, and «236,4 .1» reads like a cote that ends in a decimal.
+    const txt = lab ? `<text class="blab" x="${cx}" y="${cy}"${lab.turn ? ` transform="rotate(${lab.turn} ${cx} ${cy})"` : ''} text-anchor="middle" dominant-baseline="central" font-size="${lab.size.toFixed(2)}" font-weight="600" fill="${b.ink}" stroke="rgba(255,255,255,.7)" stroke-width="${(lab.size * 0.14).toFixed(2)}" style="paint-order:stroke;direction:ltr;unicode-bidi:isolate">${lab.text}</text>` : '';
+    return `<g>
+      <rect x="${pc.x}" y="${pc.y}" width="${pc.w}" height="${pc.h}" fill="${b.base}" stroke="${pc.broke ? '#ff6b6b' : '#0c0d10'}" stroke-width="${pc.broke ? 0.9 : 0.4}"${pc.broke ? ' stroke-dasharray="3 2"' : ''}/>
+      ${badge(pc)}
+      ${txt}
+    </g>`;
+  }).join('');
+  const pad = Math.max(9, fs * 2);
+  return `<svg class="benchsvg" viewBox="${-pad} ${-pad} ${b.W + pad * 2} ${b.H + pad * 2}" preserveAspectRatio="xMidYMid meet" role="img">
+    <rect x="0" y="0" width="${b.W}" height="${b.H}" fill="#22242b" stroke="#8d93a1" stroke-width="0.7"/>
+    ${veinMark(b.grainAxis, b.W, b.H)}${cells}
+  </svg>`;
+}
+
+/* The wall, in Arabic, with dimensions: <bdi> is not decoration. «280×207» in an RTL paragraph is a neutral
+ * × between two European numbers, so the browser lays it out as «207×280» — the panel turned on its side,
+ * read as a fact. Every dimension group on this screen is isolated, and the SVG labels carry direction:ltr. */
+function benchView() {
+  const A = bi;
+  const plan = weekOut.plan;
+  const boards = benchBoardsNow();
+  const st = benchStats(boards, bench.done);
+  const b = boards[Math.min(bench.i, boards.length - 1)];
+  const done = !!bench.done[b.key];
+  const jobs = benchJobs(b);
+  const big = benchBiggest(b);
+  const turned = b.pieces.filter((pc) => pc.broke).length;
+  return `<div class="bench">
+    <div class="benchbar">
+      <div class="btitle">${A('وضع الورشة', 'Écran d’atelier')}<span class="bsub">${esc(state.meta.shop || 'Atelier')} · ${plan.totals.jobs} ${A('تقديرات', 'devis')} · ${plan.totals.sheets} ${A('لوح', 'plateaux')}${plan.totals.saved > 0 ? ` · −${plan.totals.saved} ${A('موفّر', 'évités')}` : ''}</span></div>
+      <div class="bprog"><b>${st.cut}/${st.total}</b><span>${A('لوح مقصوص', 'coupés')}</span></div>
+      <div class="bprog"><b>${st.piecesCut}/${st.pieces}</b><span>${A('قطع', 'pièces')}</span></div>
+      ${st.left ? `<div class="bprog left"><b>${st.left}</b><span>${A('باقي', 'restants')}</span></div>`
+        : `<div class="bprog fin">${A('الأسبوع كمل', 'Semaine terminée')}</div>`}
+      <div class="bspacer"></div>
+      <div class="bclock" id="benchClock">${benchTime()}</div>
+      <button class="bbtn" data-act="bench-full" title="${A('ملء الشاشة (F)', 'Plein écran (F)')}">⛶</button>
+      <button class="bbtn" data-act="bench-close" title="Esc">✕</button>
+    </div>
+    <div class="benchmain">
+      <div class="benchboard">
+        <div class="bhead">
+          <span class="bnum">${b.n}<i>/${st.total}</i></span>
+          <span class="bmat">${esc(b.code)}<i>${b.t} mm</i></span>
+          <span class="bdim"><bdi>${b.W}×${b.H}</bdi> ${A('سم', 'cm')}</span>
+          ${b.rem ? `<span class="btag">${A('رفضة', 'chute')}</span>` : ''}
+          <span class="btag">${b.fill}%</span>
+          <span class="btag">${b.pieces.length} ${A('قطع', 'pièces')}</span>
+          ${done ? `<span class="btag ok">✓ ${A('مقصوص', 'coupé')}</span>` : ''}
+        </div>
+        ${benchSvg(b)}
+        <div class="bleg">
+          ${jobs.map((r, i) => `<span class="bjob"><i style="background:${BENCH_PAL[i % BENCH_PAL.length]}"></i>${esc(r.tag)} <b>${r.n}</b></span>`).join('')}
+          ${big ? `<span class="bjob">${A('أكبر قطعة', 'plus grande pièce')} <b><bdi>${cote(big.w)}×${cote(big.h)}${big.rot ? ' ↻' : ''}</bdi></b></span>` : ''}
+          ${turned ? `<span class="bjob warn">↻ ${turned} ${A('قطع ضد العرق', 'contre le fil')}</span>` : ''}
+        </div>
+      </div>
+      <div class="benchside">
+        <div class="bsidet">${A('الألواح', 'Les plateaux')}</div>
+        <div class="btiles">${boards.map((x, i) => `<button class="btile${bench.done[x.key] ? ' done' : ''}${i === bench.i ? ' cur' : ''}" data-act="bench-jump" data-v="${i}">
+          <b>${x.sheet}</b><span>${esc(String(x.code).split('-')[0])}</span><i>${x.fill}%</i></button>`).join('')}</div>
+        <div class="bmatlist">${st.mats.map((m) => `<div class="bmatrow"><span>${esc(m.code)}</span><b>${m.cut}/${m.total}</b><i>${m.pieces}</i></div>`).join('')}</div>
+        ${plan.totals.overflow ? `<div class="bover">⚠ ${plan.totals.overflow} ${A('قطعة برّا القيس — ماكتقصاش من اللوح.', 'pièce(s) plus grande(s) que le plateau — hors plan.')}</div>` : ''}
+        <div class="bhint">${A('الأسهم تقّل، Enter كتعلّم اللوح، Esc كتخرج.', 'Flèches : naviguer · Entrée : cocher · Échap : sortir.')}</div>
+      </div>
+    </div>
+    <div class="benchfoot">
+      <button class="bbtn nav" data-act="bench-prev">◀</button>
+      <button class="bbtn ${done ? 'warnb' : 'okb'}" data-act="bench-done">${done ? A('رجّعها مقصوصة', 'Enlever le ✓') : `✓ ${A('مقصوص', 'Coupé')}`}</button>
+      <button class="bbtn nav" data-act="bench-next">▶</button>
+      <div class="bspacer"></div>
+      <button class="bbtn" data-act="bench-clear">${A('محو التقدّم', 'Repartir à zéro')}</button>
+    </div>
+  </div>`;
 }
 
 /* One label per physical piece, in the order the saw will meet them. */
@@ -2170,6 +2382,18 @@ document.getElementById('app').addEventListener('click', async (e) => {
   else if (act === 'week-csv') {
     if (weekOut) downloadCsv(weekCsv(weekOut.plan), `coupe-semaine-${new Date().toISOString().slice(0, 10)}.csv`);
   } else if (act === 'week-print') weekPrint();
+  else if (act === 'bench-open') benchStart();
+  else if (act === 'bench-close') benchStop();
+  else if (act === 'bench-prev') benchGo(-1);
+  else if (act === 'bench-next') benchGo(1);
+  else if (act === 'bench-jump') benchJump(Number(v));
+  else if (act === 'bench-done') benchToggle();
+  else if (act === 'bench-full') benchFull();
+  else if (act === 'bench-clear') {
+    bench = { ...bench, done: {} };
+    benchSave();
+    render();
+  }
   else if (act === 'labels-print') labelsPrint();
   else if (act === 'labels-csv') {
     const rows = labelRows(state.meta, currentPlan(), { lang });
@@ -2698,6 +2922,22 @@ document.addEventListener('keydown', (e) => {
   if (!d) return;
   e.preventDefault();
   roomNudge(h, d, axis);
+});
+
+/* On the wall there is no mouse: the bench is driven by arrows, Enter and Esc. And in RTL the board strip
+ * reads right-to-left, so the arrow that means «next» is the one pointing the way the strip runs. Enter and
+ * Space are skipped while a button has focus — the button already answers them, and answering twice would
+ * tick a panel then un-tick the one the screen just moved to. */
+document.addEventListener('keydown', (e) => {
+  if (!bench) return;
+  const k = e.key;
+  const onBtn = e.target && e.target.tagName === 'BUTTON';
+  if (k === 'Escape') { e.preventDefault(); benchStop(); return; }
+  if (k === 'f' || k === 'F') { e.preventDefault(); benchFull(); return; }
+  if (!onBtn && (k === 'Enter' || k === ' ')) { e.preventDefault(); benchToggle(); return; }
+  const rtl = document.documentElement.dir === 'rtl';
+  if (k === (rtl ? 'ArrowLeft' : 'ArrowRight')) { e.preventDefault(); benchGo(1); }
+  else if (k === (rtl ? 'ArrowRight' : 'ArrowLeft')) { e.preventDefault(); benchGo(-1); }
 });
 
 /* Enter is how a code word gets typed at a counter, and a seal field that swallows Enter and makes the shop

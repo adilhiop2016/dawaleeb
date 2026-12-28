@@ -41,6 +41,15 @@ const SCREENS = [
   { id: '08-lang-fr', tab: 'editor', until: '[data-bind="global.L"]', lang: 'fr' },
   { id: '09-phone-editor', tab: 'editor', until: '[data-bind="global.L"]', lang: 'ar', phone: true, scroll: '.canvas svg' },
   { id: '10-phone-sheet', tab: 'sheet', until: '.nomen .foot', lang: 'ar', phone: true, scroll: '[data-fig="axo"]' },
+  /* §4.10: the wall screen is a display, so it is judged as one — a frame of its own, pinned to a fixed
+   * hour so the clock cannot make tomorrow's run differ from yesterday's baseline. */
+  {
+    id: '11-bench-wall', tab: 'prod', until: '[data-act="week-run"]', lang: 'ar',
+    acts: ['week-all', 'week-run', 'bench-open'], wait: '.bench .benchsvg',
+    pin: `Date.prototype.toTimeString = function(){ return '15:00:00 GMT+0100'; };
+      var bclk = document.getElementById('benchClock'); if (bclk) bclk.textContent = '15:00';`,
+    after: `click(document.querySelector('[data-act="bench-close"]'))`,
+  },
 ];
 /* Paper is measured, not photographed: an emulated viewport cannot show a @page size, so the A3 question
  * ("same layout, rescaled bands") is answered in millimetres on the live sheet instead of in pixels. */
@@ -119,6 +128,7 @@ try {
     }
     if (s.wait) await cdp.waitFor(`!!document.querySelector('${s.wait}')`, 12000);
     if (s.cls) await cdp.evaluate(`document.body.classList.add('${s.cls}')`);
+    if (s.pin) await cdp.evaluate(s.pin);
     /* A phone frame that photographs the aside proves nothing about the drawings, and the drawings are what
      * a phone is worst at: scroll the figure the shop actually looks at into the viewport first. Every other
      * frame is pinned to the top, because a tab click that happens to scroll an anchor into view would
@@ -134,6 +144,12 @@ try {
     const png = await cdp.shot();
     await cdp.send('Emulation.setEmulatedMedia', { media: 'screen' });
     await cleanPrint();
+    /* The wall screen replaces the whole app, so it has to be put back before the paper geometry can click
+     * a tab; a frame that left the page in another view would poison every later measurement. */
+    if (s.after) {
+      await cdp.evaluate(s.after).catch(() => void 0);
+      await sleep(500);
+    }
     if (!png) { rows.push({ id: s.id, pass: false, why: 'no screenshot (page never composited)' }); continue; }
     const file = join(GOLD, UPDATE ? 'baseline' : 'actual', s.id + '.png');
     writeFileSync(file, png);

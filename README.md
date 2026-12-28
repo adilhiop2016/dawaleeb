@@ -10,10 +10,10 @@ Concepteur paramétrique d'armoires : modèle 3D, planche technique, débit, opt
 ```bash
 npm install
 npm run dev      # http://127.0.0.1:5178/
-npm test         # 327 tests du moteur
-npm run e2e      # 51 contrôles dans un vrai Chrome sur dist/ (voir CI, job `e2e`)
-npm run offline  # 9 contrôles sur dist-offline/index.html ouvert en file:// (le double-clic)
-npm run golden   # 10 captures de référence + géométrie papier, à ±1/255 près
+npm test         # 338 tests du moteur
+npm run e2e      # 58 contrôles dans un vrai Chrome sur dist/ (voir CI, job `e2e`)
+npm run offline  # 10 contrôles sur dist-offline/index.html ouvert en file:// (le double-clic)
+npm run golden   # 11 captures de référence + géométrie papier, à ±1/255 près
 npm run golden:view 05-print-plancha   # les 6 fenêtres qui ont bougé, 3×, référence/capture
 npm run build    # dist/ (site) + dist-offline/index.html (fichier unique)
 npm run preview
@@ -43,7 +43,7 @@ une release doit chasser un vieux snapshot, pas à chaque push.
 
 ### CI · ce que vérifie GitHub
 
-Le workflow `ci` a quatre jobs : **`test`** (les 327 tests du moteur sous `node --test`),
+Le workflow `ci` a quatre jobs : **`test`** (les 338 tests du moteur sous `node --test`),
 **`e2e`** (le smoke `.e2e/smoke.mjs` : `dist/` est servi par `.e2e/serve.mjs`, un vrai Chrome
 headless ouvre la page, change une cote, **trace une pièce à la souris** (les deux axes du coin
 suivent le curseur, pas la lettre-box du `viewBox`), enregistre un devis, imprime les quatre documents,
@@ -58,13 +58,13 @@ centimètres, le tap du bord bombé fait passer 76,5 × 53,5 à **59,5 × 44,5**
 projet revient de la base après qu'on a vidé le slot et rechargé), **scelle un projet et le rouvre** (le
 `.dlws` téléchargé ne contient ni le nom ni le code, le lien `#e=` arrive comme une question — hash vidé,
 cote locale intacte — un mot faux est refusé comme tel, et le même mot tapé sur un clavier arabe l'ouvre
-avec Entrée), exporte le PNG et le CSV, puis passe en 430 × 932),
+avec Entrée), **affiche la semaine au mur** (un plateau à la fois, dessiné en centimètres, zéro défilement, chaque cote dans sa pièce et lue de gauche à droite malgré le paragraphe arabe, la coche repris après un rechargement de page), exporte le PNG et le CSV, puis passe en 430 × 932),
 **`offline`** (`.e2e/offline.mjs` : la livraison
 réelle — `dist-offline/index.html` ouvert en `file://` sans serveur, où Chrome n'accepte qu'un worker
 classique en blob URL, ce qui est exactement ce que `?worker&inline` produit, dont la puce de caisse doit
 annoncer le magasin que le navigateur a vraiment accordé, et où le paquet scellé part et revient par la
 même page : le bouton lien y est **absent** — `file://` n'a pas d'URL à donner — et le hash doit ressortir
-vide de la barre d'adresse) et **`pages`**
+vide de la barre d'adresse), que l'écran d'atelier s'y ouvre et que le `localStorage` du fichier garde sa coche) et **`pages`**
 (déploiement). Le job `e2e`
 tourne sur **node 22** : node 20 n'a pas de `WebSocket` global, et c'est par là que le pilote
 parle à Chrome. `pages` ne dépend que de `test` — une panne de Chrome dans le runner ne doit pas
@@ -130,6 +130,7 @@ C'est le contrôle à passer avant et après toute retouche matière, lumière o
 | `src/core/clients.js` | **carnet clients** (`dawaleeb:clients`) : identité par **nom normalisé**, jamais par téléphone, stats `jobs` / `lastRef` lues sur les devis enregistrés, `nextRef()` pour `DEV-AAAA-NNN` |
 | `src/core/export.js` | **sorties papier** : `downloadCsv` (point-virgule + BOM), et un document par impression — `printPage` / `printDevis` / `printWeek` / `printLabels` posent une classe `print-*` sur `<body>` pour que seule la fiche visée sorte |
 | `src/core/week.js` | **plan de coupe de la semaine** : `weekPlan()` met en commun les pièces de plusieurs devis **par matériau**, `weekSheets()` donne les plateaux à poser sur la table, `weekCsv()` l'ordre d'achat |
+| `src/core/bench.js` | **la semaine sur le mur** (`src/main.js` → وضع الورشة) : `benchBoards()` une ligne par plateau physique dans l'ordre de la scie, `benchSig()` la signature qui tue les ✓ périmés, `benchStats()`/`benchJobs()`/`benchBiggest()` les compteurs, `benchFit()`/`benchLabel()` la cote qui tient dans la pièce — **vue de `weekPlan()`, jamais un second nest** |
 | `src/core/labels.js` | **planche d'étiquettes** : `labelRows()` une ligne par pièce (repère, devis, matière, position sur le plateau, rotation), `labelSheetHtml()` 15 autocollants 62 × 40 mm par A4, chacun avec son QR |
 | `src/core/png.js` | **SVG → PNG** : `prepareSvg()` répare le `xmlns` et les tailles portées par le CSS, `pngFromSvg()` rasterise sur un canvas à l'échelle demandée |
 | `src/core/backup.js` | **ZIP sans dépendance** : en-têtes locaux + répertoire central + EOCD écrits à la main, CRC-32 table, noms UTF-8 — `collectBackup()` / `readBackup()` / `applyBackup()` |
@@ -322,8 +323,8 @@ vantail à 45° dans l'image, avec son épaisseur réelle (`board(mat).t`).
 - **Le tracer court dans un worker, la page reste l'atelier** : `createRender()`
   (`src/core/render-client.js`) envoie `build` / `run` / `stop` / `png` à
   `src/core/render.worker.js`, qui tient **le même** `createRender3d` sur un `OffscreenCanvas`. Pas un
-  second moteur, donc pas une seconde image : après la bascule, les dix captures de référence sont
-  revenues à **0 px d'écart** (10/10). Ce que ça achète est mesuré dans le smoke, pas affirmé : une
+  second moteur, donc pas une seconde image : après la bascule, les onze captures de référence sont
+  revenues à **0 px d'écart** (11/11). Ce que ça achète est mesuré dans le smoke, pas affirmé : une
   مسودة de **1,9 s** ne coûte plus que **0,01 s** de script au fil principal (**0 %**) — le curseur,
   les cotes et la menuiserie répondent pendant que la douche tombe. Le prix est payé une seule fois :
   le tracer est **dupliqué** dans le bundle (le worker en veut une copie, le repli en veut une autre),
@@ -335,7 +336,7 @@ vantail à 45° dans l'image, avec son épaisseur réelle (`board(mat).t`).
   était le fil principal bloqué, et que le worker le paie déjà.
 - **Un worker classique en blob URL, et c'est tout** : Vite avec `?worker&inline` produit la seule forme
   que Chrome accepte en `file://` — un *module* worker en blob y est refusé, et la livraison
-  double-cliquée sur clé USB n'est pas un repli. `.e2e/offline.mjs` (`npm run offline`, **7 contrôles**,
+  double-cliquée sur clé USB n'est pas un repli. `.e2e/offline.mjs` (`npm run offline`, **10 contrôles**,
   job `offline` du CI) ouvre `dist-offline/index.html` **sans serveur** et vérifie que c'est bien le
   worker qui trace (0 % de script page) avant de rendre un PNG — et qu'une étiquette tapée dans le
   champ de comptage y reçoit encore une réponse, le décodeur n'ayant besoin d'aucune origine.
@@ -851,6 +852,38 @@ enregistrés de la semaine et `weekPlan()` recale les mêmes matériaux **tous d
   format que WhatsApp et les groupes clients acceptent, contrairement au SVG.
 
 
+
+## وضع الورشة · L'écran au-dessus de la scie
+
+La planche imprimée se lit au bureau ; à la scie on a la main dans la sciure. La carte **قص الأسبوع** porte
+donc **🖥 وضع الورشة**, qui prend tout l'écran : **un plateau à la fois**, dessiné à l'échelle — le `viewBox`
+est en centimètres, donc un 280 × 207 reste un 280 × 207 sur un mur de 55″ — et **sans ascenseur** (mesuré :
+`0 px of scroll`).
+
+- **Ce n'est pas un second calcul.** `src/core/bench.js` est une **vue** de `weekPlan()` et ne renestre rien :
+  numéro de plateau, remplissage, pièces et provenance `رفضة` sont ceux de la feuille imprimée, comparés
+  ligne à ligne dans le smoke (`1/7 · 280×207 cm in a 306×233 view · 2 pièces · 7 tuiles`).
+- **Une cote qui déborde est une cote lue sur la mauvaise pièce.** `benchLabel()` pose la ligne à plat quand
+  la pièce la tient, la **tourne le long du chant** quand seule la longueur suffit — une bande de 27,7 cm
+  reçoit `4 · 27,7×118,5 ↻` vertical au lieu d'un texte sur sa voisine — et la **supprime** sous 1,6 cm au
+  lieu d'écrire illisible. La taille est bornée par le panneau (2,2 → 6,4 cm), jamais par l'écran.
+- **Les cotes sont celles du papier** : virgule, entiers secs, `↻` pour la pièce posée contre le fil.
+- **Bidi** : « 280×207 » dans un paragraphe arabe est un piège — `×` est un neutre, Chrome rend donc
+  « 207×280 », c'est-à-dire le panneau retourné lu comme un fait. Chaque groupe de cotes est isolé (`<bdi>`
+  en HTML, `direction:ltr` en SVG) et le smoke le **mesure** aux positions de glyphes :
+  `en-tête ltr · 2/2 labels laid left to right`.
+- **Les coches meurent avec la semaine.** La progression est indexée sur une signature du plan
+  (`fil|devis|plateaux`), pas sur une date : changer la règle du fil ou la sélection change la signature, les
+  ✓ repartent à zéro et l'atelier est prévenu. Un ✓ posé sur un plateau qui ne contient plus les mêmes pièces
+  est pire que pas de ✓.
+- **Ça tient la nuit** : `dawaleeb:bench` en localStorage, repris à l'ouverture. Après un rechargement de
+  page, le smoke retrouve **1 plateau coché et l'écran à 2/7** ; le fichier double-cliqué fait la même chose
+  (`npm run offline` : `280 cm board · 4 pièces · 8 tuiles · 1 tick stored · 0 px`).
+- **Mains libres** : `→` `←` suivent le sens de lecture de la bande (droite à gauche en arabe), `Entrée` ou
+  `Espace` cochent, `F` passe en plein écran (si le navigateur refuse, l'atelier entend parler de `F11`),
+  `Esc` sort **en gardant les coches**. L'heure est peinte **avec** l'écran et non par le seul minuteur : une
+  coche redessine le mur, et une horloge qui repasse à `--:--` à chaque plateau est une horloge qui ment dix
+  secondes.
 
 ## Compter les pièces par l'étiquette · مسح الأستيك
 

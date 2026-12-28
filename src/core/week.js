@@ -153,7 +153,7 @@ export function weekPlan(records, ids = null, opts = {}) {
  * offcuts can be sorted back into the right job pile before the edges go on. */
 // The drawings write cotes with a comma (230,3); a slip reading 230.3 beside them looks like another
 // unit. Whole centimetres stay whole — nobody tells a cutter to trim 240,0.
-const cote = (v) => {
+export const cote = (v) => {
   const r = Math.round(Number(v) * 10) / 10;
   return Number.isInteger(r) ? String(r) : fmt(r);
 };
