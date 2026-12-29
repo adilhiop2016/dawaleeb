@@ -57,13 +57,28 @@ export function shade(hex, f) {
 /* The grain figure is what makes a `wood` read as wood in both the SVG filter and the tracer, and it is
  * carried on the look, not invented per reader. A custom board gets its own seed so two atelier oaks do
  * not wear the same vein. */
-function figure(kind, id) {
-  if (kind === 'wood') return { freq: '0.021 0.13', oct: 5, seed: 11 + (hash(id) % 97) };
-  if (kind === 'stone') return { freq: '0.09 0.07', oct: 3, seed: 5 + (hash(id) % 89) };
+function figure(kind, id, raw) {
+  /* `swatch.js` measures the stripe period off a photograph, and that measurement is the reason to import a
+   * picture at all — so a sane freq arriving with the entry wins over the default. Mirror and glass keep
+   * '0 0' whatever the file claims: a turbulence frequency on them is both wrong and an invalid
+   * `baseFrequency` for the filter. */
+  if (kind === 'wood') return { freq: measuredFreq(raw && raw.freq) || '0.021 0.13', oct: measuredOct(raw && raw.oct, 5), seed: 11 + (hash(id) % 97) };
+  if (kind === 'stone') return { freq: measuredFreq(raw && raw.freq) || '0.09 0.07', oct: measuredOct(raw && raw.oct, 3), seed: 5 + (hash(id) % 89) };
   if (kind === 'mirror') return { freq: '0 0', oct: 1, seed: 23 };
   if (kind === 'glass') return { freq: '0 0', oct: 1, seed: 29 };
   return { freq: '0 0', oct: 1, seed: 3 };
 }
+const measuredFreq = (v) => {
+  const m = /^([0-9]*\.?[0-9]+) ([0-9]*\.?[0-9]+)$/.exec(String(v == null ? '' : v).trim());
+  if (!m) return null;
+  const a = Number(m[1]);
+  const b = Number(m[2]);
+  return a > 0 && a <= 1.4 && b > 0 && b <= 1.4 ? `${a} ${b}` : null;
+};
+const measuredOct = (v, d) => {
+  const n = Math.round(Number(v));
+  return Number.isFinite(n) && n >= 1 && n <= 8 ? n : d;
+};
 function hash(s) {
   let h = 2166136261;
   for (let i = 0; i < String(s).length; i++) h = (h ^ String(s).charCodeAt(i)) * 16777619 >>> 0;
@@ -105,7 +120,7 @@ export function makeBoard(raw, taken = new Set()) {
       t,
       mad: Math.max(0, Math.round(num(r.mad, 0))),
       custom: true,
-      look: { kind, base, dark, edge, vein, sheen: clamp(r.sheen, 0, 1, kind === 'wood' ? 0.35 : 0.25), ...figure(kind, key) },
+      look: { kind, base, dark, edge, vein, sheen: clamp(r.sheen, 0, 1, kind === 'wood' ? 0.35 : 0.25), ...figure(kind, key, r) },
       ...(num(r.sheetW) >= 30 && num(r.sheetH) >= 30 ? { sheetW: Math.round(num(r.sheetW)), sheetH: Math.round(num(r.sheetH)) } : {}),
     },
     key,
