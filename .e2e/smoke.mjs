@@ -7,7 +7,7 @@ import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { start } from './serve.mjs';
 import { openBrowser } from './browser.mjs';
-import { stickerPng } from './sticker.mjs';
+import { stickerPng, sampleBoardPng } from './sticker.mjs';
 
 const HERE = resolve(fileURLToPath(new URL('.', import.meta.url)));
 const DIST = process.env.E2E_DIST || join(HERE, '..', 'dist');
@@ -802,6 +802,69 @@ async function main() {
       !!glazedRow && !!paneOffered && paneOffered.opts.includes('vitre8') && glassed
         && paneCodes.includes('VTR-8') && !paneUndo.includes('VTR-8') && paneUndo.join('|') === mirBefore.join('|'),
       `row ${glazedRow} · ${paneOffered ? paneOffered.opts.join('/') : 'no row select'} · ${paneCodes.join(' ')} → ${paneUndo.join(' ')}`);
+
+    /* ---------- the atelier's own material, from a photograph ----------
+     * The library is the one feature whose whole point is that *nothing else in the app has to know about
+     * it*: the board is merged into BOARDS, so the picker offers it and the code reaches the supplier table.
+     * This runs the real chain — file input, <img> decode, canvas readback, the look analysis — on a
+     * synthetic shot of a veined sample board under uneven lamp light. */
+    await cdp.evaluate(`click(document.querySelector('[data-act="tab"][data-v="editor"]'))`);
+    await cdp.waitFor(() => !!document.querySelector('#matLib [data-act="mat-photo"]'), 6000).catch(() => false);
+    await cdp.evaluate(`type(document.querySelector('#matLib input[data-k="fr"]'), 'Chene atelier')`);
+    const boardShot = join(tmpdir(), 'dawaleeb-sample-board.png');
+    const shotSize = sampleBoardPng(boardShot);
+    const bdoc = await cdp.send('DOM.getDocument');
+    const bhit = await cdp.send('DOM.querySelector', { nodeId: bdoc.root.nodeId, selector: '#matLib [data-act="mat-photo"]' });
+    let fromPhoto = null;
+    if (bhit.nodeId) {
+      await cdp.send('DOM.setFileInputFiles', { nodeId: bhit.nodeId, files: [boardShot] });
+      await cdp.wait(1800);
+      fromPhoto = await cdp.evaluate(`(function(){
+        const card = document.querySelector('#matLib');
+        const sel = card.querySelector('select[data-k="kind"]');
+        const note = card.querySelector('.matnew .mut');
+        return {
+          kind: sel ? sel.value : '',
+          base: card.querySelector('input[data-k="base"]').value,
+          note: note ? note.textContent.trim().slice(0, 90) : '',
+          sw: (card.querySelector('#matPreview .sw') || {}).getAttribute ? card.querySelector('#matPreview .sw').getAttribute('style') : ''
+        };
+      })()`);
+    }
+    const readKind = !!fromPhoto && fromPhoto.kind === 'wood';
+    await cdp.evaluate(`type(document.querySelector('#matLib input[data-k="mad"]'), '262')`);
+    await cdp.evaluate(`type(document.querySelector('#matLib input[data-k="t"]'), '18')`);
+    await cdp.evaluate(`click(document.querySelector('#matLib [data-act="mat-add"]'))`);
+    await cdp.wait(600);
+    const libNow = await cdp.evaluate(`(function(){
+      const rows = [...document.querySelectorAll('#matLib tbody tr')].map(r => r.innerText.replace(/\\s+/g, ' ').trim());
+      const offered = [...document.querySelectorAll('[data-act="mat"]')].map(b => b.dataset.v).filter(v => v.startsWith('usr-'));
+      let stored = [];
+      try { stored = JSON.parse(localStorage.getItem('dawaleeb:mats:v1') || '[]'); } catch (e) { void e; }
+      return { rows, offered, stored: stored.map(s => s.id + ':' + s.kind + ':' + s.code + ':' + s.mad + ':' + s.freq) };
+    })()`);
+    const rowTxt = libNow.rows[0] || '';
+    ok('a photograph of a sample board becomes a material the whole app reads',
+      readKind && /veines verticales|verticales/.test(fromPhoto ? fromPhoto.note : '')
+        && libNow.rows.length === 1 && /CST-/.test(rowTxt) && /262/.test(rowTxt)
+        && libNow.offered.length >= 1 && /^usr-/.test(libNow.stored[0] || '')
+        && /wood/.test(libNow.stored[0] || '') && /:0\./.test(libNow.stored[0] || ''),
+      `${shotSize.w}×${shotSize.h} px · kind ${fromPhoto ? fromPhoto.kind : 'no read'} ${fromPhoto ? fromPhoto.base : ''} · ${(fromPhoto || {}).note || ''} · ${libNow.stored[0] || 'nothing stored'} · offerts ${libNow.offered.join(',')}`);
+
+    await cdp.evaluate(`click(document.querySelector('#matLib tbody [data-act="mat-del"]'))`);
+    await cdp.wait(500);
+    const cleared = await cdp.evaluate(`(function(){
+      const rows = document.querySelectorAll('#matLib tbody tr').length;
+      const offered = [...document.querySelectorAll('[data-act="mat"]')].filter(b => (b.dataset.v || '').startsWith('usr-')).length;
+      let stored = 'x';
+      try { stored = JSON.parse(localStorage.getItem('dawaleeb:mats:v1') || '[]').length; } catch (e) { void e; }
+      return { rows, offered, stored };
+    })()`);
+    ok('removing the atelier board takes it out of the picker and off the disk',
+      cleared.rows === 0 && cleared.offered === 0 && cleared.stored === 0, JSON.stringify(cleared));
+    /* Back to the production tab, because the checks below belong to that screen and this one switched it. */
+    await cdp.evaluate(`click(document.querySelector('[data-act="tab"][data-v="prod"]'))`);
+    await cdp.waitFor(() => !!document.querySelector('[data-act="photo-file"]'), 6000).catch(() => false);
 
     /* ---------- the offcut measured from a photograph ----------
      * Same synthetic shot as tests/photo.test.js: world centimetres through a pinhole, then a lens that

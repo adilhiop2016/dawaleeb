@@ -52,6 +52,30 @@ export function writePng(file, w, h, rgba) {
   ]));
 }
 
+/* A sample board photographed on the bench: vertical veins, uneven light across the panel (a lamp is never
+ * centred), and sensor noise. Deterministic, because a smoke run that depends on a random grain is a smoke
+ * run that fails on a Tuesday. */
+export function sampleBoardPng(file, w = 420, h = 300) {
+  const base = [217, 180, 131];
+  const vein = [141, 98, 54];
+  const rgba = new Uint8Array(w * h * 4);
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      const band = x % 16 < 3 || (x % 64) % 32 < 1;
+      const light = 0.86 + 0.28 * (1 - x / w) - 0.1 * (y / h);
+      const n = ((x * 7349 + y * 911) % 13) - 6;
+      const o = (y * w + x) * 4;
+      for (let c = 0; c < 3; c++) {
+        const v = (band ? vein[c] : base[c]) * light + n;
+        rgba[o + c] = Math.max(0, Math.min(255, Math.round(v)));
+      }
+      rgba[o + 3] = 255;
+    }
+  }
+  writePng(file, w, h, rgba);
+  return { w, h };
+}
+
 /* White bench around the label, the sticker turned a few degrees, and a little sensor noise. */
 export function stickerPng(file, text, { scale = 6, border = 4, pad = 46, deg = 9, noise = 26 } = {}) {
   const qr = qrMatrix(text);

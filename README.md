@@ -562,6 +562,65 @@ matière** (`transmit`, `ior`, `f0`, `absorb`) et une loi : un rayon qui entre d
   verre, et la frame finie sans un seul canal non fini. **Isolé** : douze planches dorées toujours à 0 px,
   `npm run offline` 10/10, et le devis ne bouge pas d'un centime — la lobe ne regarde que le tracer.
 
+## مكتبة المواد · Les planches de l'atelier
+
+Le catalogue de `materials.js` est ce que le marché marocain vend tel quel. Un atelier qui achète un panneau
+dans une couleur que personne n'a jamais vue chez nous doit quand même le chiffrer — et **toute** la chaîne lit
+déjà un seul objet : `resolveMat`, `board`, `sheetOf`, `boardSizes`, `isGrained`, le `skin()` du SVG,
+`materialOf()` du tracer. L'extension n'est donc pas un second système qu'il faudrait faire passer chez chaque
+lecteur (c'est exactement le défaut qu'a sorti le rang vitré : trois lecteurs, un qui demandait encore la
+colonne) ; une matière d'atelier est **fusionnée dans `BOARDS`** au démarrage, et tous les lecteurs la voient
+gratuitement. Le fichier est `src/core/library.js`, la carte « مكتبة المواد » est dans l'aside, entre
+« المواد » et « النماذج الجاهزة ».
+
+- **Une entrée est validée une fois, avant que quoi que ce soit la lise.** Les couleurs doivent être `#rgb` ou
+  `#rrggbb` parce qu'elles atterrissent dans `style="background:…"` et dans des attributs SVG ; `|` est
+  supprimé parce que l'autocollant de production est un enregistrement séparé par des pipes ; `<` et `>` sont
+  supprimés parce que le nom est peint dans l'interface. Une entrée importée d'un fichier ne peut **pas** écraser
+  une planche du catalogue : les clés atelier commencent par `usr-`.
+- **Le reste suit tout seul** : `matPrice` prend le MAD/m², `sheetOf` le format de feuille saisi,
+  `isGrained` et `isGlass` suivent le `kind`, `faceInk` range la face, la nomenclature affiche le code
+  `CST-…`, et le nesting groupe la planche sur sa propre feuille — sans qu'aucun de ces lecteurs sache
+  qu'elle est nouvelle.
+- **Shop-wide, pas par projet** : `localStorage` sous `dawaleeb:mats:v1`, comme le tampon de TVA et la
+  ferrure, plus un export/import JSON. Un vieux devis ouvert sur une machine sans la bibliothèque retombe sur la
+  matière par défaut **et le dit** (`missingMats` → la puce rouge de la carte), au lieu de laisser la facture
+  changer en silence. `usedBy` empêche de retirer une planche que le devis en cours utilise encore.
+- **`MAX_CUSTOM = 24`** : une bibliothèque qui grossit sans plafond finit par noyer le sélecteur de matière du
+  rangeau, et le comptoir ne cherche pas une planche dans cinquante lignes.
+
+## استيراد مادة من صورة · la matière photographiée
+
+`src/core/swatch.js`, zéro dépendance, déterministe. Le workflow réel est une photo : le client envoie une
+porte, l'atelier photographie l'échantillon chez le fournisseur. `photo.js` mesurait déjà la **géométrie**
+d'une image ; voici la moitié couleur — teinte de face, figure ou pas, dans quel sens elle court, et combien elle
+brille.
+
+- **Comment ça mesure** : la photo tombe sur une grille fixe 64 × 64 (un 4000 × 3000 de téléphone et une coupe
+  300 × 200 doivent être d'accord), les couleurs dominantes sont groupées à 4 bits par canal avec fusion des
+  voisines — un veinage ne doit pas devenir six peintures —, l'énergie du gradient en x contre y décide
+  « figure » et son sens, les franchissements de zéro de la luminance donnent la **période** des veines, et la
+  part de pixels très clairs donne le brillant.
+- **Ce que la photo ne peut pas dire, elle ne l'invente pas.** Le prix, l'épaisseur et le format de feuille sont
+  des faits commerciaux : la carte les demande. Un miroir et un verre ne sont jamais déduits — l'argenture et la
+  transparence sont des comportements, pas des couleurs. Seule l'apparence arrive pré-remplie.
+- **Le centre 60 % seulement**, parce qu'un échantillon se photographie avec une main dans le champ, un bord de
+  table derrière et souvent l'ombre du photographe dans un coin.
+- **Deux bugs trouvés en écrivant les tests.** Une planche découpée sur fond transparent (le PNG d'un
+  catalogue) comptait ses cellules vides comme du noir et vendait une planche sombre que personne n'avait
+  photographiée : les cellules vides sont maintenant masquées et **ignorées** de la palette, du contraste et du
+  comptage des veines, au lieu de recevoir une couleur inventée. Et `makeBoard` écrasait la période mesurée par
+  le `0.021 0.13` du chêne builtin — c'est-à-dire jetait la seule raison d'analyser une image ; un `freq` et un
+  `oct` plausibles passent désormais, miroir et verre gardant `0 0` de force.
+- **Vérifié** : `tests/swatch.test.js` (11) — face peinte → `solid` sans fréquence, veines verticales →
+  `wood` + période ≈ 8 px + note du sens, veines horizontales → même genre autre note, grain fin monte plus haut
+  en fréquence que grain large, mouchetis sans direction → `stone`, brillance qui se lit sur le laqué, miroir
+  jamais inventé, photo entièrement transparente refusée, déterminisme et invariance d'échelle, et le grain mesuré
+  qui traverse `makeBoard` → `BOARDS` → `writeLibrary` → `reloadLibrary` sans perte. Côté interface,
+  `.e2e/smoke.mjs` photographie un échantillon synthétique 420 × 300 (veines verticales, lampe décentrée,
+  bruit) par le vrai `<input type=file>` et vérifie que la planche arrive, que le sélecteur de rangée l'offre,
+  qu'elle est stockée, et qu'elle disparaît du picker et du disque quand on la retire.
+
 ## Hypothèses de calcul (à ajuster par atelier)
 
 - Unités de saisie **cm**, export CNC en **mm**, origine = angle avant-gauche de la face recto.

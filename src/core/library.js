@@ -189,14 +189,17 @@ export function writeLibrary(list, ls = globalThis.localStorage) {
   const kept = [];
   for (const raw of (Array.isArray(list) ? list : []).slice(0, MAX_CUSTOM)) {
     const out = makeBoard(raw, new Set(kept.map((b) => b.id)));
-    if (!out.err) kept.push({ id: out.key, ...raw, code: out.board.code, t: out.board.t, mad: out.board.mad, kind: out.board.look.kind, base: out.board.look.base, dark: out.board.look.dark, edge: out.board.look.edge, vein: out.board.look.vein, sheen: out.board.look.sheen, ar: out.board.ar, fr: out.board.fr, ...(out.board.sheetW ? { sheetW: out.board.sheetW, sheetH: out.board.sheetH } : {}) });
+    if (!out.err) kept.push({ id: out.key, ...raw, code: out.board.code, t: out.board.t, mad: out.board.mad, kind: out.board.look.kind, base: out.board.look.base, dark: out.board.look.dark, edge: out.board.look.edge, vein: out.board.look.vein, sheen: out.board.look.sheen, freq: out.board.look.freq, oct: out.board.look.oct, ar: out.board.ar, fr: out.board.fr, ...(out.board.sheetW ? { sheetW: out.board.sheetW, sheetH: out.board.sheetH } : {}) });
   }
   try {
     ls && ls.setItem && ls.setItem(LS_KEY, JSON.stringify(kept));
-    return { ok: true, kept: kept.length };
+    /* The caller keeps the canonical list rather than its own draft: what is on disk, what is merged into
+     * `BOARDS` and what an export file contains must be the same entries, or a second save would quietly
+     * differ from the catalogue the shop just looked at. */
+    return { ok: true, kept: kept.length, list: kept };
   } catch (e) {
     // A full quota must not lose the shop its materials for the session: the merged catalogue stays.
-    return { ok: false, kept: kept.length };
+    return { ok: false, kept: kept.length, list: kept };
   }
 }
 
@@ -230,7 +233,19 @@ export function usedBy(p, key) {
   return matRefs(p).filter((k) => k === key).length;
 }
 
+/* The library as the shop exports it and as `writeLibrary` stores it: one flat entry per board, the same
+ * shape the file on disk carries. Deliberately *not* the `BOARDS` shape — a hand-edited JSON must stay
+ * something `makeBoard` accepts, and the export of one machine has to re-import on another under the keys
+ * its projects already point at. */
 export function libraryOf() {
-  return Array.from(USER_KEYS).map((k) => ({ id: k, ...BOARDS[k] }));
+  return Array.from(USER_KEYS).map((k) => {
+    const b = BOARDS[k] || {};
+    const L = b.look || {};
+    return {
+      id: k, ar: b.ar, fr: b.fr, code: b.code, kind: L.kind, t: b.t, mad: b.mad,
+      base: L.base, dark: L.dark, edge: L.edge, vein: L.vein, sheen: L.sheen, freq: L.freq, oct: L.oct,
+      ...(b.sheetW ? { sheetW: b.sheetW, sheetH: b.sheetH } : {}),
+    };
+  });
 }
 

@@ -34,6 +34,8 @@ import { createRender } from './core/render-client.js';
 // index.html, and Chrome only accepts classic blob workers from file://.
 import RenderWorker from './core/render.worker?worker&inline';
 import { A4, MODES, SHEET_SIZES, fitK, measureOffcut } from './core/photo.js';
+import { readLibrary, writeLibrary, applyLibrary, reloadLibrary, unapply, libraryOf, makeBoard, missingMats, usedBy, hexColor, shade, KINDS, USER_KEYS, MAX_CUSTOM } from './core/library.js';
+import { lookFromImage } from './core/swatch.js';
 
 let currentId = null;
 
@@ -91,6 +93,14 @@ let bootedV1 = null;
 let bootedStamp = '';
 let kit = readKit();
 let clients = readClients();
+/* The atelier's own boards are shop-wide, like the hardware stock, and they have to be merged *before* the
+ * project is restored: a saved design names its materials by key, and a key missing from `BOARDS` by the
+ * first render would draw and price a different board than the invoice the shop wrote last week. What the
+ * library cannot supply is reported by `missingMats()` in the card rather than left to fall back quietly. */
+const libBoot = applyLibrary(readLibrary());
+/* The «مادة جديدة» form is drafted here rather than in the inputs, because every `render()` rebuilds the
+ * aside from HTML: a photo picked between two keystrokes would otherwise wipe the name being typed. */
+let matDraft = null;
 
 /* The renderer belongs to the machine, not to the wardrobe: the shop picks a framing once and keeps
  * it across projects. `rd3` holds the pixel accumulator, which survives the innerHTML rebuilds.
@@ -709,6 +719,8 @@ function aside() {
 
     ${materialsCard()}
 
+    ${libraryCard()}
+
     <div class="card">
       <h3>${lang === 'ar' ? 'النماذج الجاهزة' : 'Modèles types'}</h3>
       <div class="row">${Object.entries(PRESETS).map(([k, v]) => `<button class="btn" data-act="preset" data-v="${k}">${lang === 'ar' ? v.label[0] : v.label[1]}</button>`).join('')}</div>
@@ -765,6 +777,180 @@ function materialsCard() {
       </div>`;
     }).join('')}
   </div>`;
+}
+
+const MAT_KIND_LBL = {
+  solid: ['ميلامين / لاقه', 'Mélaminé / laqué'],
+  wood: ['خشبي', 'Bois'],
+  stone: ['حجر / خرسانة', 'Pierre'],
+  mirror: ['ميروار', 'Miroir'],
+  glass: ['زجاج', 'Verre'],
+};
+
+/* A look the preview chip can paint before the board exists: every colour goes through `hexColor`, because
+ * these strings are being typed and land inside `style="background:…"`. */
+function draftLook(d) {
+  const kind = KINDS.includes(d.kind) ? d.kind : 'solid';
+  const base = hexColor(d.base) || '#d8c7a4';
+  return {
+    kind,
+    base,
+    dark: hexColor(d.dark) || shade(base, -0.16),
+    edge: hexColor(d.edge) || shade(base, kind === 'solid' ? -0.09 : 0.12),
+    vein: hexColor(d.vein) || shade(base, kind === 'solid' ? -0.2 : -0.34),
+    sheen: Number.isFinite(Number(d.sheen)) ? Number(d.sheen) : 0.3,
+    freq: d.freq || '0 0',
+    oct: d.oct || 1,
+  };
+}
+
+/* مكتبة المواد · the shop's own boards, and the one place a photograph can become a material.
+ * The catalogue in `materials.js` is what Morocco sells out of the box; a shop that buys a panel in a colour
+ * we have never seen still has to quote it. `library.js` merges validated entries into the same object every
+ * reader already consults, so this card only has to add and remove — the price, the cut list, the nesting,
+ * the drawing and the tracer pick the new board up without being told. */
+function libraryCard() {
+  const AR = lang === 'ar';
+  const rows = libraryOf().map((e) => ({ ...e, b: BOARDS[e.id] })).filter((e) => e.b);
+  const missing = missingMats(state);
+  const d = matDraft || {};
+  const full = rows.length >= MAX_CUSTOM;
+  return `<div class="card" id="matLib">
+    <h3>${AR ? 'مكتبة المواد' : 'Matériaux de l’atelier'}</h3>
+    <div class="mut" style="margin-bottom:8px">${AR
+      ? 'المواد ديال الورشة، كيقراوهم جميع المشاريع ف هاد الجهاز: التقدير، اللائحة، التقيط، الرسم والتصيير. زيد وحدة جديدة، ولا صوّر لوح العينة.'
+      : 'Les planches de l’atelier, partagées entre tous les projets de cet appareil : devis, débit, nesting, plan et rendu. Ajoutez-en une, ou photographiez un échantillon.'}</div>
+    ${rows.length ? `<div class="scroll"><table>
+      <thead><tr><th></th><th>${AR ? 'المادة' : 'Matière'}</th><th>${AR ? 'الكود' : 'Code'}</th><th class="n">${AR ? 'سمك' : 'Ép.'}</th><th class="n">MAD/m²</th><th class="n">${AR ? 'فالطلب' : 'Ici'}</th><th></th></tr></thead>
+      <tbody>${rows.map((e) => {
+        const use = usedBy(state, e.id);
+        return `<tr>
+          <td>${swatch(e.b.look)}</td>
+          <td>${esc(AR ? e.b.ar : e.b.fr)}${e.photo ? `<span class="chip">${AR ? 'من صورة' : 'photo'}</span>` : ''}</td>
+          <td class="mut">${esc(e.b.code)}</td>
+          <td class="n">${e.b.t}</td>
+          <td class="n">${e.b.mad}</td>
+          <td class="n" ${use ? '' : 'style="opacity:.45"'}>${use || '—'}</td>
+          <td><button class="mini" data-act="mat-del" data-v="${e.id}" title="${AR ? 'حيّد' : 'retirer'}">×</button></td>
+        </tr>`;
+      }).join('')}</tbody>
+    </table></div>` : ''}
+    ${missing.length ? `<div class="row" style="margin-top:8px"><span class="chip" style="color:#c0392b">⚠ ${AR
+      ? `هاد المشروع كيسول ${missing.length} مادة ما موجوداش ف هاد الجهاز: ${missing.map((k) => esc(k)).join(' · ')}`
+      : `${missing.length} matière(s) absente(s) de cet appareil : ${missing.map((k) => esc(k)).join(' · ')}`}</span>
+      <button class="btn" data-act="mat-import">${AR ? 'استيراد المكتبة' : 'Importer la bibliothèque'}</button></div>` : ''}
+    ${libBoot.rejected.length ? `<div class="mut" style="margin-top:6px;color:#c0392b">${AR
+      ? `${libBoot.rejected.length} مادة مرفوضة ف هاد الجهاز: ${libBoot.rejected.map((r) => `${esc(r.name || '؟')} (${esc(r.err)})`).join(' · ')}`
+      : `${libBoot.rejected.length} entrée(s) refusée(s) au démarrage : ${libBoot.rejected.map((r) => `${esc(r.name || '?')} (${esc(r.err)})`).join(' · ')}`}</div>` : ''}
+    <div class="row noprint" style="margin-top:10px">
+      <span class="chip">${AR ? `كاطالوغ ${Object.keys(BOARDS).length - USER_KEYS.size}` : `catalogue ${Object.keys(BOARDS).length - USER_KEYS.size}`}</span>
+      <span class="chip">${AR ? `ديال الورشة ${rows.length}/${MAX_CUSTOM}` : `atelier ${rows.length}/${MAX_CUSTOM}`}</span>
+      <button class="btn" data-act="mat-export">${AR ? 'تصدير JSON' : 'Exporter (JSON)'}</button>
+      <button class="btn" data-act="mat-import">${AR ? 'استيراد JSON' : 'Importer (JSON)'}</button>
+    </div>
+    <div class="matnew" style="margin-top:10px;border-top:1px dashed var(--line);padding-top:10px">
+      <div class="row" style="gap:6px">
+        <label class="f">${AR ? 'الاسم بالعربية' : 'Nom (ar)'}<input type="text" maxlength="40" data-act="mat-field" data-k="ar" value="${esc(d.ar || '')}" dir="rtl"></label>
+        <label class="f">${AR ? 'الاسم بالفرنسية' : 'Nom (fr)'}<input type="text" maxlength="40" data-act="mat-field" data-k="fr" value="${esc(d.fr || '')}"></label>
+      </div>
+      <div class="row" style="gap:6px">
+        <label class="f">${AR ? 'النوع' : 'Type'}<select data-act="mat-field" data-k="kind">
+          ${KINDS.map((k) => `<option value="${k}" ${(d.kind || 'solid') === k ? 'selected' : ''}>${AR ? MAT_KIND_LBL[k][0] : MAT_KIND_LBL[k][1]}</option>`).join('')}
+        </select></label>
+        <label class="f">${AR ? 'السمك mm' : 'Épaisseur'}<input type="number" min="2" max="40" data-act="mat-field" data-k="t" value="${d.t || 18}"></label>
+        <label class="f">MAD/m²<input type="number" min="0" data-act="mat-field" data-k="mad" value="${d.mad || ''}"></label>
+        <label class="f">${AR ? 'اللون' : 'Couleur'}<input type="color" data-act="mat-field" data-k="base" value="${hexColor(d.base) || '#d8c7a4'}"></label>
+        <label class="f">${AR ? 'اللمعان' : 'Brillance'}<input type="range" min="0" max="100" data-act="mat-field" data-k="sheen" value="${Math.round((Number.isFinite(Number(d.sheen)) ? Number(d.sheen) : 0.3) * 100)}"></label>
+      </div>
+      <div class="row" style="gap:6px;align-items:center;margin-top:6px">
+        <span class="sw-hold" id="matPreview">${swatch(draftLook(d))}</span>
+        <label class="btn" style="cursor:pointer">${AR ? 'من صورة' : 'Depuis une photo'}
+          <input type="file" accept="image/*" data-act="mat-photo" style="display:none"></label>
+        ${full ? `<span class="chip" style="color:#c0392b">${AR ? `المكتبة كاملة (${MAX_CUSTOM})` : `bibliothèque pleine (${MAX_CUSTOM})`}</span>` : ''}
+      </div>
+      ${d.notes ? `<div class="mut" style="margin-top:6px">${d.notes.map((n) => `· ${esc(n)}`).join('<br>')}
+        ${AR ? `— ثقة ${d.confidence}` : `— confiance ${d.confidence}`}</div>` : ''}
+      <div class="row" style="margin-top:8px">
+        <button class="btn" data-act="mat-add" ${full ? 'disabled' : ''}>${AR ? 'زيد فالمكتبة' : 'Ajouter à la bibliothèque'}</button>
+        ${Object.keys(d).length ? `<button class="mini" data-act="mat-clear">${AR ? 'مسح' : 'effacer'}</button>` : ''}
+      </div>
+    </div>
+  </div>`;
+}
+
+function pickMatFile(file) {
+  if (!file || !/^image\//.test(file.type)) {
+    flash(lang === 'ar' ? 'خاصك صورة، ماشي ملف آخر.' : 'Choisissez une image.');
+    return;
+  }
+  const url = URL.createObjectURL(file);
+  const img = new Image();
+  img.onload = () => {
+    URL.revokeObjectURL(url);
+    const out = lookFromImage(img);
+    if (out.err) {
+      flash(lang === 'ar' ? 'ما قدرنا قرو المادة من هاد الصورة.' : out.err);
+      return;
+    }
+    /* The photo fills the *look* and nothing else: a picture cannot carry a price, a thickness or a sheet
+     * format, and the kind stays editable, because a pale oak and a pale laqué under a window really do
+     * photograph the same. */
+    matDraft = { ...(matDraft || {}), kind: out.kind, ...out.look, notes: out.notes, confidence: out.confidence, photo: true };
+    render();
+  };
+  img.onerror = () => {
+    URL.revokeObjectURL(url);
+    flash(lang === 'ar' ? 'هتالصورة ما تقراتش.' : 'Image illisible');
+  };
+  img.src = url;
+}
+
+function addMatDraft() {
+  const AR = lang === 'ar';
+  const d = matDraft || {};
+  if (!String(d.ar || '').trim() && !String(d.fr || '').trim()) {
+    flash(AR ? 'خاصك اسم المادة، بالعربية ولا بالفرنسية.' : 'Donnez un nom à la matière.');
+    return;
+  }
+  const res = applyLibrary([d]);
+  if (res.rejected.length) {
+    flash(`${AR ? 'المادة مرفوضة: ' : 'Entrée refusée : '}${res.rejected[0].err}`);
+    return;
+  }
+  const saved = writeLibrary(libraryOf());
+  if (!saved.ok) flash(AR ? 'تسجلت فالمكتبة ديال هاد الجلسة، ولكن الحفظ فالمتصفح ما مشاش.' : 'Ajoutée pour cette session, mais l’enregistrement du navigateur a échoué.');
+  else flash(AR ? `زيدات المادة: ${res.added[0]}` : `Matière ajoutée : ${res.added[0]}`);
+  matDraft = null;
+  render();
+}
+
+function removeMatBoard(key) {
+  const AR = lang === 'ar';
+  const use = usedBy(state, key);
+  if (use) {
+    flash(AR ? `هاد المادة مستعملة ${use} مرات ف هاد الطلب — بدّل المادة قبل ما تحيّدها.` : `Utilisée ${use} fois dans ce devis — remplacez-la avant de retirer la planche.`);
+    return;
+  }
+  unapply(key);
+  const saved = writeLibrary(libraryOf());
+  flash(AR ? (saved.ok ? 'تحيّدت المادة.' : 'تحيّدت، ولكن الحفظ ما مشاش.') : saved.ok ? 'Planche retirée.' : 'Retirée pour cette session, sauvegarde impossible.');
+  render();
+}
+
+async function importMatLibrary() {
+  const AR = lang === 'ar';
+  const data = await pickJson();
+  const list = Array.isArray(data) ? data : data && Array.isArray(data.materials) ? data.materials : null;
+  if (!list) {
+    flash(AR ? 'الملف ما فيه شي لائحة مواد.' : 'Ce fichier ne contient pas de liste de matières.');
+    return;
+  }
+  const res = reloadLibrary(list.slice(0, MAX_CUSTOM));
+  const saved = writeLibrary(libraryOf());
+  flash(AR
+    ? `مكتبة: ${res.added.length} مادة، ${res.rejected.length} مرفوضة${saved.ok ? '' : ' (الحفظ ما مشاش)'}`
+    : `Bibliothèque : ${res.added.length} planches, ${res.rejected.length} refusées${saved.ok ? '' : ' (sauvegarde impossible)'}`);
+  render();
 }
 
 function moduleCard(m, i) {
@@ -2605,6 +2791,11 @@ document.getElementById('app').addEventListener('click', async (e) => {
   }
   else if (act === 'flex') { state.flexRow = state.modules[i].rows[j].id; render(); }
   else if (act === 'mat') { setMat(el.dataset.role, v); }
+  else if (act === 'mat-add') { addMatDraft(); }
+  else if (act === 'mat-del') { removeMatBoard(v); }
+  else if (act === 'mat-clear') { matDraft = null; render(); }
+  else if (act === 'mat-export') { downloadJson(libraryOf(), 'dawaleeb-materiaux.json'); }
+  else if (act === 'mat-import') { await importMatLibrary(); }
   else if (act === 'quality') { snapshot('quality'); state.view.quality = v; render(); }
   else if (act === 'seed') { snapshot('seed'); state.view.seed = 'dlo-' + Math.random().toString(36).slice(2, 7); render(); }
   else if (act === 'open-all') { tweenDoors(90); }
@@ -2816,6 +3007,16 @@ document.getElementById('app').addEventListener('input', (e) => {
     margin = Number(el.value) || 0;
     writeSettings();
     render();
+  } else if (el.dataset.act === 'mat-field') {
+    /* The draft lives in a variable, not in the DOM, and the preview chip is patched in place: a full
+     * render here would rebuild the aside under the finger and drop the caret out of the name being typed,
+     * which is the same reason `matprice` below only persists. */
+    const k = el.dataset.k;
+    let val = el.type === 'number' || el.type === 'range' ? Number(el.value) : el.value;
+    if (k === 'sheen') val = val / 100;
+    matDraft = { ...(matDraft || {}), [k]: val };
+    const hold = document.getElementById('matPreview');
+    if (hold) hold.innerHTML = swatch(draftLook(matDraft));
   } else if (el.dataset.act === 'matprice') {
     snapshot('matprice');
     state.matPrices[el.dataset.v] = Number(el.value) || 0;
@@ -3022,6 +3223,9 @@ document.getElementById('app').addEventListener('change', (e) => {
     photo[el.dataset.act === 'photo-sheet' ? 'sheet' : 'mode'] = el.value;
     photoMeasure();
     render();
+  } else if (el.dataset.act === 'mat-photo') {
+    pickMatFile(el.files && el.files[0]);
+    el.value = '';
   } else if (el.dataset.act === 'sheet-preset') {
     const preset = SHEET_PRESETS[Number(el.value)];
     if (preset) set(`matSheets.${el.dataset.v}`, { W: preset.W, H: preset.H });

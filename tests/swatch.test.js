@@ -10,7 +10,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { lookFromPixels, downscale, palette, structure } from '../src/core/swatch.js';
 import { BOARDS } from '../src/core/materials.js';
-import { makeBoard, applyLibrary, unapply, libraryOf } from '../src/core/library.js';
+import { makeBoard, applyLibrary, reloadLibrary, writeLibrary, libraryOf } from '../src/core/library.js';
 
 const tile = (w, h, fn, alpha = 255) => {
   const d = new Uint8ClampedArray(w * h * 4);
@@ -155,13 +155,21 @@ test('le grain mesuré traverse makeBoard jusqu’à BOARDS', () => {
   assert.equal(made.board.look.vein, out.look.vein);
   const applied = applyLibrary([raw]);
   assert.equal(applied.rejected.length, 0, JSON.stringify(applied.rejected));
+  const saved = writeLibrary(libraryOf());
+  assert.equal(saved.ok, true);
+  assert.equal(saved.kept, 1);
   try {
     assert.equal(libraryOf().length, 1);
     const st = structure(downscale(t.d, t.w, t.h));
     assert.equal(st.alongX, true, 'the veins above run vertically, so the luma changes across x');
     assert.deepEqual(BOARDS[applied.added[0]].look, made.board.look);
+    /* The export file is the whole point of a shop-wide library: a second machine must get the same board,
+     * grain period included, so the round trip has to be lossless rather than merely readable. */
+    reloadLibrary(saved.list);
+    assert.equal(libraryOf().length, 1);
+    assert.deepEqual(BOARDS[libraryOf()[0].id].look, made.board.look, JSON.stringify(libraryOf()[0]));
   } finally {
-    applied.added.forEach(unapply);
+    reloadLibrary([]);
   }
   assert.equal(libraryOf().length, 0);
 });
