@@ -910,9 +910,13 @@ function rdStatText(pct, done, stale) {
 function attachRender() {
   const canvas = document.getElementById('rdCanvas');
   if (!canvas) return;
-  if (rd3 && rd3.accum) {
+  if (rd3) {
+    /* The node is remembered whether or not a frame exists yet. Waiting for `accum` here is what made a
+     * cold «تصيير» invisible: rdRun() attaches, then its own render() throws that node away, so the
+     * worker drew every band onto a detached canvas and the pane stayed a 300×150 sliver showing a live
+     * percentage — until some unrelated press rendered the card again. A poster is minutes of that. */
     rd3.attach(canvas);
-    rd3.paint();
+    if (rd3.accum) rd3.paint();
   }
   const bar = document.getElementById('rdStat');
   if (bar && rd3 && rd3.running) rd3.onProgress = rdProgress;

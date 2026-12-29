@@ -11,7 +11,7 @@ Concepteur paramétrique d'armoires : modèle 3D, planche technique, débit, opt
 npm install
 npm run dev      # http://127.0.0.1:5178/
 npm test         # 342 tests du moteur
-npm run e2e      # 61 contrôles dans un vrai Chrome sur dist/ (voir CI, job `e2e`)
+npm run e2e      # 62 contrôles dans un vrai Chrome sur dist/ (voir CI, job `e2e`)
 npm run offline  # 10 contrôles sur dist-offline/index.html ouvert en file:// (le double-clic)
 npm run golden   # 12 captures de référence + géométrie papier, à ±1/255 près
 npm run golden:view 05-print-plancha   # les 6 fenêtres qui ont bougé, 3×, référence/capture
@@ -356,6 +356,13 @@ vantail à 45° dans l'image, avec son épaisseur réelle (`board(mat).t`).
   onglet oublié finit quand même), mais **aucune frame** ne part tant que la page est masquée et **une**
   est forcée au retour. Les redemandes de repaint — la carte reconstruit son canvas à chaque frappe — se
   replient sur un seul timer de **50 ms**.
+- **La carte rendue doit le canvas *tout de suite*, pas à la fin** : `rdRun()` attache le nœud, puis son
+  propre `render()` le remplace par un neuf. Si le re-attachement attend une première frame (`accum`),
+  chaque bande atterrit sur un nœud détaché : la puce compte «تصيير… 42 %» au-dessus d'une planche vide de
+  300 × 150, et l'image n'apparaît qu'à la fin du palier — pour une 4K, des minutes à croire que la machine
+  ne dessine rien. `attachRender()` retient donc le nœud **dès que le moteur existe** et ne redemande un
+  repaint que s'il y a un accumulateur. Figé par le contrôle «the pane shows the frame while the tracer is
+  still gathering it».
 - **Sans worker, la carte rend quand même** : constructeur absent ou qui lance ⇒ le moteur tourne dans ce
   fil ; `onerror` ⇒ `terminate()` puis reprise dans ce fil au `build()` suivant. Une page qui ne peut pas
   donner un worker doit pouvoir presser تصيير. `tests/renderworker.test.js` (8 tests) tient les deux

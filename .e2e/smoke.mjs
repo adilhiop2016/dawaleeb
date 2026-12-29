@@ -226,6 +226,18 @@ async function main() {
     const s0 = await scriptMs();
     const t0 = Date.now();
     await cdp.evaluate(`click(document.querySelector('[data-act="rd-run"]'))`);
+    /* A cold «تصيير» used to paint a node the card had already thrown away: rdRun() attaches, its own
+     * render() replaces that node, and because the re-attach waited for the first accumulator, every band
+     * landed on a detached canvas. The chip counted up over a 300×150 sliver and the picture only appeared
+     * when the tier finished — for a poster, minutes of believing the machine is drawing nothing. The honest
+     * witness is the canvas carrying the tier's size while the frame is still being gathered. */
+    const liveAt = await cdp.waitFor(() => document.querySelector('#rdCanvas').width === 420, 4000).catch(() => false);
+    const live = await cdp.evaluate(`({
+      w: document.querySelector('#rdCanvas').width, h: document.querySelector('#rdCanvas').height,
+      stat: (document.querySelector('#rdStat') || {}).textContent,
+    })`);
+    ok('the pane shows the frame while the tracer is still gathering it', !!liveAt,
+      `canvas ${live.w}×${live.h} under «${live.stat}»${liveAt ? '' : ' — attached only after ${(Date.now() - t0) / 1000}s'}`);
     await cdp.waitFor(() => /كمّل|Terminé/.test((document.querySelector('#rdStat') || {}).textContent || ''), 180000);
     const wall = Date.now() - t0;
     const script = await scriptMs() - s0;
