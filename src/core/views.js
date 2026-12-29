@@ -164,11 +164,27 @@ function skin(uid, key, opt) {
       <stop offset="0" stop-color="${sideA}"/><stop offset="1" stop-color="${sideB}"/></linearGradient>
     <linearGradient id="${id}I" x1="0" y1="0" x2="0.25" y2="1">
       <stop offset="0" stop-color="${mix(L.base, '#000000', 0.42)}"/><stop offset="0.45" stop-color="${deep}"/><stop offset="1" stop-color="${soft}"/></linearGradient>`;
+  const mir = L.kind === 'mirror';
   let paint = { front: `url(#${id}F)`, top: `url(#${id}T)`, side: `url(#${id}S)`, inner: `url(#${id}I)` };
+  if (mir) {
+    /* A mirrored face has no figure of its own: what it shows is the room. The one thing a flat silver
+     * field cannot fake is the band of light a polished plate always carries across it, so the paint is
+     * that band — bright at the top, the grazing green cast of float glass in the middle where the
+     * reflection goes shallow, and the silvering darkening into the backing toward the far corner.
+     * The gradient runs diagonally because a mirror streak aligned to the panel edges reads as a seam. */
+    defs += `<linearGradient id="${id}M" x1="0.02" y1="0" x2="0.78" y2="1">
+      <stop offset="0" stop-color="${mix(L.base, '#ffffff', 0.62)}"/><stop offset="0.26" stop-color="${L.base}"/>
+      <stop offset="0.42" stop-color="${mix(L.vein, '#ffffff', 0.45)}"/><stop offset="0.5" stop-color="${L.base}"/>
+      <stop offset="0.78" stop-color="${mix(L.base, L.dark, 0.5)}"/><stop offset="1" stop-color="${mix(L.base, L.dark, 0.82)}"/></linearGradient>`;
+    paint.front = `url(#${id}M)`;
+    // the back of a wardrobe is the one face a mirror is mounted for, and it reflects the interior;
+    // only the plate glued to the wall keeps the dull backing tone.
+    paint.inner = `url(#${id}M)`;
+  }
   if (q === 'real') {
     let h = 0;
     for (const ch of key) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
-    const wood = L.kind !== 'solid';
+    const wood = L.kind !== 'solid' && L.kind !== 'mirror';
     const [r, gg, bl] = hex2rgb((wood ? L.vein || L.dark : mix(L.base, L.dark, 0.55))).map((v) => (v / 255).toFixed(3));
     const seed = ((L.seed || 11) + (h % 89)) % 9973;
     const [fx, fy] = (L.freq || '0.014 0.07').split(' ').map(Number);
@@ -178,22 +194,28 @@ function skin(uid, key, opt) {
     if (wood) {
       const pore = L.kind === 'stone' ? `${(fx * 3.4).toFixed(3)} ${(fy * 3.4).toFixed(3)}` : `${(fx * 1.7).toFixed(3)} ${(fy * 3.1).toFixed(3)}`;
       defs += noise('N', L.freq, L.oct, seed, '0.9 0.6 0.4 0 -0.62') + noise('M', pore, 2, seed + 31, '1.1 0.8 0.5 0 -0.95');
+    } else if (mir) {
+      // Silvered glass carries no figure, only the mottle of the metalised layer itself. Two octaves at
+      // a slow frequency, held very low, so a big mirrored field stays a mirror and not brushed metal.
+      defs += noise('N', '0.014 0.022', 2, seed, '0.4 0.5 0.55 0 -0.9') + noise('M', '1.3 1.1', 1, seed + 31, '0.5 0.6 0.65 0 -0.96');
     } else {
       // Melamine and lacquer have no grain, but a bare gradient reads as plastic:
       // a slow satin cloud plus a fine skin keeps large faces from looking printed.
       defs += noise('N', '0.03 0.055', 3, seed, '0.5 0.4 0.3 0 -0.66') + noise('M', '0.85 0.55', 1, seed + 31, '0.45 0.4 0.35 0 -0.7');
     }
-    const grain = wood ? (L.kind === 'stone' ? 0.7 : 0.72) : 0.14;
-    const pores = wood ? (L.kind === 'stone' ? 0.3 : 0.26) : 0.08;
+    const grain = mir ? 0.05 : wood ? (L.kind === 'stone' ? 0.7 : 0.72) : 0.14;
+    const pores = mir ? 0.03 : wood ? (L.kind === 'stone' ? 0.3 : 0.26) : 0.08;
     const tile = (tr, grad, pat) => `<pattern id="${id}${pat}" width="130" height="130" patternUnits="userSpaceOnUse" patternTransform="${tr}">
         <rect width="130" height="130" fill="url(#${id}${grad})"/>
         <rect width="130" height="130" filter="url(#${id}N)" opacity="${grain}"/>
         <rect width="130" height="130" filter="url(#${id}M)" opacity="${pores}"/></pattern>`;
-    defs += tile('rotate(90)', 'F', 'pf') + tile('rotate(4)', 'T', 'pt') + tile('rotate(83) skewY(-14)', 'S', 'ps');
-    paint = { front: `url(#${id}pf)`, top: `url(#${id}pt)`, side: `url(#${id}ps)`, inner: `url(#${id}I)` };
+    // A mirrored face is not rotated: the streak is the whole read, and turning it 90° puts it against
+    // the light instead of across the plate.
+    defs += tile(mir ? 'rotate(2)' : 'rotate(90)', mir ? 'M' : 'F', 'pf') + tile('rotate(4)', 'T', 'pt') + tile('rotate(83) skewY(-14)', 'S', 'ps');
+    paint = { front: `url(#${id}pf)`, top: `url(#${id}pt)`, side: `url(#${id}ps)`, inner: mir ? `url(#${id}pf)` : `url(#${id}I)` };
   }
   registerDefs(uid, key, defs);
-  return { defs, ...paint, back: mix(L.base, '#000000', q === 'real' ? 0.3 : 0.14), ink: q === 'real' ? mix(L.dark, '#000000', 0.5) : '#1d1d1f', edge: L.edge || mix(L.base, L.dark, 0.35), sheen: L.sheen || 0, quality: q, key };
+  return { defs, ...paint, back: mir ? mix(L.dark, '#000000', q === 'real' ? 0.2 : 0.04) : mix(L.base, '#000000', q === 'real' ? 0.3 : 0.14), ink: q === 'real' ? mix(L.dark, '#000000', 0.5) : '#1d1d1f', edge: L.edge || mix(L.base, L.dark, 0.35), sheen: L.sheen || 0, quality: q, key };
 }
 
 function groundDefs(uid) {

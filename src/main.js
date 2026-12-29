@@ -6,7 +6,7 @@ import { quote, invoice, hardwareRows } from './core/price.js';
 import * as V from './core/views.js';
 import { t } from './core/i18n.js';
 import { downloadCsv, printPage, printDevis, printLabels, printWeek, printScenario } from './core/export.js';
-import { BOARDS, board, matPrice, resolveMat, SHEET_PRESETS, sheetOf, isGrained } from './core/materials.js';
+import { BOARDS, board, matPrice, resolveMat, SHEET_PRESETS, sheetOf, isGrained, faceInk } from './core/materials.js';
 import { KIT_KEY, readKit, writeKit, kitGap, kitDeduct } from './core/kit.js';
 import {
   readClients, writeClients, upsertClient, clientStats, nextRef,
@@ -732,9 +732,14 @@ const MAT_ROLES = [
 
 function swatch(look) {
   const L = look;
-  const bg = L.kind === 'solid'
-    ? `linear-gradient(150deg,${L.base},${L.dark})`
-    : `repeating-linear-gradient(${L.kind === 'stone' ? '42deg' : '88deg'},${L.base} 0 4px,${L.vein} 4px 5px,${L.base} 5px 9px,${L.dark} 9px 10px)`;
+  /* The shop picks a mirrored plate by the band crossing it, not by its colour: a flat pale chip reads as
+   * white mélaminé at this size. Hard stops make the streak, and the grazing tint sits where a real
+   * reflection of float glass goes green. */
+  const bg = L.kind === 'mirror'
+    ? `linear-gradient(118deg,#ffffff 0 9%,${L.base} 9% 33%,${L.vein} 33% 44%,${L.base} 44% 63%,${L.dark} 100%)`
+    : L.kind === 'solid'
+      ? `linear-gradient(150deg,${L.base},${L.dark})`
+      : `repeating-linear-gradient(${L.kind === 'stone' ? '42deg' : '88deg'},${L.base} 0 4px,${L.vein} 4px 5px,${L.base} 5px 9px,${L.dark} 9px 10px)`;
   return `<span class="sw" style="background:${bg};border-color:${L.edge}"></span>`;
 }
 
@@ -2260,7 +2265,7 @@ function nestSvg(mk, v, sh, i, kind) {
   const look = board(v.mat || mk).look;
   const cells = sh.pieces
     .map((pc) => `<rect x="${pc.x}" y="${pc.y}" width="${pc.w}" height="${pc.h}" fill="${look.base}" stroke="${pc.broke ? '#d0021b' : look.dark}" stroke-width="${pc.broke ? 1.4 : 0.7}"${pc.broke ? ' stroke-dasharray="4 2"' : ''}/>
-      <text x="${pc.x + pc.w / 2}" y="${pc.y + pc.h / 2}" text-anchor="middle" font-size="5" fill="${pc.broke ? '#d0021b' : look.kind === 'solid' ? '#1d1d1f' : look.vein}">${pc.broke ? '↻ ' : ''}${pc.w}×${pc.h}</text>`)
+      <text x="${pc.x + pc.w / 2}" y="${pc.y + pc.h / 2}" text-anchor="middle" font-size="5" fill="${pc.broke ? '#d0021b' : faceInk(look)}">${pc.broke ? '↻ ' : ''}${pc.w}×${pc.h}</text>`)
     .join('');
   const free = sh.free.map((f) => `<rect x="${f.x}" y="${f.y}" width="${f.w}" height="${f.h}" fill="#f7f7f7" stroke="#bbb" stroke-dasharray="3 3" stroke-width="0.5"/>`).join('');
   const frame = rem ? `<rect x="0" y="0" width="${W}" height="${H}" fill="none" stroke="#8a6a3a" stroke-width="0.9"/>` : '';

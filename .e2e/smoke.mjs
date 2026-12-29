@@ -705,6 +705,45 @@ async function main() {
         && scBack.join('|') === scBefore.join('|'),
       `${scBefore.filter((c, i, a) => a.indexOf(c) === i).join(' ')} → ${scAfter.filter((c, i, a) => a.indexOf(c) === i).join(' ')} → ${scBack.filter((c, i, a) => a.indexOf(c) === i).join(' ')}`);
 
+    /* The mirrored back plate is the board a dressing room gets in Marrakech, and it enters a project
+     * through one field: it has to be offered for that role, appear on the supplier table, and be billed
+     * as its own sheet — then leave the quote exactly as it was found. */
+    const supplierCodes = () => cdp.evaluate(`(function(){
+      const card = [...document.querySelectorAll('.card')].find((c) => /مقاس اللوح عند المورد|Format du plateau/.test(c.querySelector('h3').textContent));
+      return card ? [...card.querySelectorAll('tbody tr td')].map((td) => td.textContent.trim().split(' ')[0]).filter((t) => /^[A-Z]/.test(t)) : [];
+    })()`);
+    const mirBefore = await supplierCodes();
+    const backRow = () => cdp.evaluate(`(function(){
+      const row = document.querySelectorAll('.matrole')[2];
+      const on = row.querySelector('.sw-btn.on');
+      return {
+        keys: [...row.querySelectorAll('.sw-btn')].map((b) => b.dataset.v),
+        on: on ? on.dataset.v : '',
+        cur: row.querySelector('.matcur').textContent.trim(),
+      };
+    })()`);
+    await cdp.evaluate(`click(document.querySelector('[data-act="tab"][data-v="editor"]'))`);
+    await cdp.waitFor(() => document.querySelectorAll('.matrole').length === 4);
+    const pick = await backRow();
+    await cdp.evaluate(`click(document.querySelector('[data-act="mat"][data-role="back"][data-v="miro4"]'))`);
+    await cdp.waitFor(() => document.querySelectorAll('.matrole')[2].querySelector('.matcur').textContent.indexOf('ميروار') >= 0);
+    const picked = await backRow();
+    await cdp.evaluate(`click(document.querySelector('[data-act="tab"][data-v="prod"]'))`);
+    await cdp.waitFor(() => !!document.querySelector('.card'));
+    const mirAfter = await supplierCodes();
+    await cdp.evaluate(`click(document.querySelector('[data-act="tab"][data-v="editor"]'))`);
+    await cdp.waitFor(() => document.querySelectorAll('.matrole').length === 4);
+    await cdp.evaluate(`click(document.querySelector('[data-act="mat"][data-role="back"][data-v="${pick.on}"]'))`);
+    await cdp.wait(320);
+    const restore = await backRow();
+    await cdp.evaluate(`click(document.querySelector('[data-act="tab"][data-v="prod"]'))`);
+    await cdp.waitFor(() => !!document.querySelector('.card'));
+    const mirBack = await supplierCodes();
+    ok('a mirrored back plate is picked, billed as its own board, and gives the quote back',
+      pick.keys.includes('miro4') && picked.on === 'miro4' && mirAfter.includes('MIR-4')
+        && !mirBefore.includes('MIR-4') && restore.cur === pick.cur && mirBack.join('|') === mirBefore.join('|'),
+      `${pick.keys.length} boards offered for the الظهر · ${mirBefore.join(' ')} → ${mirAfter.join(' ')} → ${mirBack.join(' ')}`);
+
     /* ---------- the offcut measured from a photograph ----------
      * Same synthetic shot as tests/photo.test.js: world centimetres through a pinhole, then a lens that
      * bows every pixel outward by 1 + k·ρ² with k = 0.3. Only the taps reach the app — the JPEG merely has

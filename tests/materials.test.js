@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { defaultProject, clone, hydrate } from '../src/core/model.js';
 import { cutList, buildLayout, doorLeaves, doorSwing } from '../src/core/geometry.js';
-import { BOARDS, board, resolveMat, matPrice } from '../src/core/materials.js';
+import { BOARDS, board, resolveMat, matPrice, isGrained, sheetOf, faceInk } from '../src/core/materials.js';
 import { quote } from '../src/core/price.js';
 import { nest } from '../src/core/nest.js';
 import { rowProps, rng } from '../src/core/props.js';
@@ -212,6 +212,32 @@ test('sliding columns draw closed and never inherit the swing angle', () => {
   });
   const leaves = doorLeaves(g, mods[0]);
   assert.ok(leaves.every((lf) => lf.slide && lf.track != null), 'leaves are marked for the sliding kinematics');
+});
+
+test('a mirrored board is a plate the shop mounts, not a colour it paints', () => {
+  const silver = BOARDS.miro4;
+  const brz = BOARDS.miroBrz;
+  assert.equal(silver.look.kind, 'mirror');
+  assert.equal(brz.look.kind, 'mirror');
+  assert.notEqual(silver.look.base, BOARDS.blanc18.look.base, 'a mirror is not white melamine');
+  assert.notEqual(brz.look.vein, silver.look.vein, 'bronze has its own grazing cast');
+  assert.ok(silver.t <= 5 && brz.t <= 5, 'a mirrored plate fits the back role the atelier mounts it in');
+  assert.equal(isGrained('miro4'), false, 'nothing in a mirror runs along a direction');
+  assert.deepEqual(sheetOf('miro4'), { W: 214, H: 305 }, 'the market sells mirrors in the tall format');
+  assert.equal(resolveMat(base(), null, 'back'), 'mdf3blanc', 'the default project is unchanged');
+
+  // the paint: a streak gradient, and no turbulence asked for a frequency the board does not have
+  const p = base();
+  p.modules.forEach((m) => { m.mat = { ...m.mat, back: 'miro4' }; });
+  p.global.mat.back = 'miro4';
+  const svg = V.axo(p, { quality: 'real', contents: true, doors: true, dims: false, labels: false, seed: 'mir' });
+  assert.ok(!/NaN|undefined|Infinity/.test(svg), 'the mirrored back paints clean numbers');
+  assert.ok(!/baseFrequency="0 0"/.test(svg), 'a mirror never asks the grain filter for its frequency');
+  assert.ok(/#e8eeef/i.test(svg), 'the silver face is painted, not the dark backing');
+  assert.ok(/url\([^)]*miro4pf\)/.test(svg), 'the mirrored back uses the streak tile');
+  assert.ok(!/url\([^)]*miro4I\)/.test(svg), 'the interior of a mirrored back is reflective, not a shadow box');
+  assert.equal(faceInk(silver.look), '#1d1d1f', 'the cote on a silver plate stays dark ink');
+  assert.equal(faceInk(BOARDS.noyer18.look), BOARDS.noyer18.look.vein, 'a figured board keeps its own vein');
 });
 
 test('every board in the catalogue is complete, distinct and paints in real quality', () => {

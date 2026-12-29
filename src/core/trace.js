@@ -526,15 +526,19 @@ export function materialOf(p) {
       // The PVC chant the shop presses on the thin faces: a slightly deeper, glossier band than the
       // foil, and the single detail that most tells a viewer "this is a panel, not a plastic toy".
       edge: hexLinear(L.edge || L.dark || '#909090'),
-      metal: false,
+      /* A mirror is metal on a backing plate, and the shop's 4 mm sheet behaves exactly like the
+       * hardware's chrome except in one thing: a polished mirror is *flatter* than a handle. Roughness
+       * 0.03 is what makes the reflection of the strip light stay a line instead of a smudge, and
+       * `metal: true` is what kills the diffuse — a grey diffuse term on a mirror is a wall. */
+      metal: L.kind === 'mirror',
       kind: L.kind || 'solid',
-      rough: Math.max(0.08, (0.66 - sheen * 0.52) * 0.75),
-      spec: 0.05 + sheen * 0.55,
+      rough: L.kind === 'mirror' ? 0.03 : Math.max(0.08, (0.66 - sheen * 0.52) * 0.75),
+      spec: L.kind === 'mirror' ? 1 : 0.05 + sheen * 0.55,
       /* A laqué door is a colour under a varnish, not a colour: the varnish is a second, much tighter
        * lobe that follows the view rather than the wood. Without it a brillant front reads as a matte
        * panel with a hot spot, which is the difference between furniture and a painted board. */
-      coat: sheen >= 0.55 ? Math.min(1, (sheen - 0.55) / 0.4) : 0,
-      bump: L.kind === 'wood' ? 0.75 : L.kind === 'stone' ? 0.5 : 0.14,
+      coat: L.kind === 'mirror' ? 0 : sheen >= 0.55 ? Math.min(1, (sheen - 0.55) / 0.4) : 0,
+      bump: L.kind === 'wood' ? 0.75 : L.kind === 'stone' ? 0.5 : L.kind === 'mirror' ? 0 : 0.14,
       // where the cathedral arcs open on this board — per catalogue code, so two doors of the same
       // foil do not print the same figure side by side like a wallpaper repeat
       ringC: 3 + ((L.seed || 11) % 7),
@@ -613,6 +617,17 @@ export function surfaceColor(p, mat, x, y, z, out, fine = true) {
     out[0] = (mat.albedo[0] + (c[0] - mat.albedo[0]) * k) * sh;
     out[1] = (mat.albedo[1] + (c[1] - mat.albedo[1]) * k) * sh;
     out[2] = (mat.albedo[2] + (c[2] - mat.albedo[2]) * k) * sh;
+    return out;
+  }
+  if (mat.kind === 'mirror') {
+    /* Silvered float has no figure of its own, but a perfectly flat albedo makes the plate look like
+     * painted card once the reflection leaves frame. A slow drift toward the backing tone — one noise
+     * call, no ring, no streak — is what reads as *glass with a coating* rather than as a grey panel. */
+    const n = fine ? fbm(u * 0.02, v * 0.02, 1, mat.seed) - 0.5 : 0;
+    const t = n * 0.12;
+    out[0] = (mat.albedo[0] + (mat.vein[0] - mat.albedo[0]) * t) * sh;
+    out[1] = (mat.albedo[1] + (mat.vein[1] - mat.albedo[1]) * t) * sh;
+    out[2] = (mat.albedo[2] + (mat.vein[2] - mat.albedo[2]) * t) * sh;
     return out;
   }
   if (mat.kind === 'solid') {

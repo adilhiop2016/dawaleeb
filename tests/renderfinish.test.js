@@ -223,6 +223,47 @@ test('only a lacquered board gets a varnish lobe', () => {
   assert.ok(materialOf({ tone: '#8a5a4a', cloth: 1, fabric: 'satin' }).sheen > 0.6, 'satin keeps its fibre sheen');
 });
 
+test('a mirrored plate throws specular light instead of scattering it', () => {
+  const m = materialOf({ mat: 'miro4' });
+  assert.equal(m.metal, true, 'a mirror is silver on a backing plate');
+  assert.ok(m.rough <= 0.05, `a polished plate is flatter than a handle (got ${m.rough})`);
+  assert.equal(m.coat, 0, 'there is no varnish over the silvering');
+  assert.equal(m.bump, 0, 'nothing textures a mirror but the room it shows');
+  assert.ok(m.spec >= 0.9, 'the whole lobe is the reflection');
+  // and the field reaches the frame: same seed, same geometry, only the plate changed
+  const frame = (back) => {
+    const p = base();
+    p.modules.forEach((mm) => {
+      mm.mat = { ...mm.mat, back };
+      mm.open = 95;
+    });
+    p.global.mat.back = back;
+    const r = createRender3d({ seed: 21 });
+    r.build(p, { contents: true, lamp: 'studio', strip: true, frame: 'in' }, { az: 8, el: 10 }, 'draft');
+    r.spp = 3;
+    let guard = 0;
+    while (r.tick(6000) && guard++ < 4000) {
+      /* */
+    }
+    assert.equal(r.finished, true, `the ${back} frame completed`);
+    return r.accum;
+  };
+  const mat = frame('mdf3blanc');
+  const mir = frame('miro4');
+  let bad = 0;
+  let moved = 0;
+  let peak = 0;
+  for (let i = 0; i < mat.length; i++) {
+    if (!Number.isFinite(mir[i])) bad++;
+    const d = Math.abs(mir[i] - mat[i]);
+    if (d > 0.01) moved++;
+    if (d > peak) peak = d;
+  }
+  assert.equal(bad, 0, 'a mirrored frame stays finite through the accumulator');
+  assert.ok(moved > mat.length * 0.01, `only ${moved} channels changed — the plate was painted, not traced`);
+  assert.ok(peak > 0.05, `the reflection moves the picture by ${peak.toFixed(3)}`);
+});
+
 test('the shop sees handles on the drawers and leather on the shoes', () => {
   const p = base();
   p.modules.forEach((m) => {

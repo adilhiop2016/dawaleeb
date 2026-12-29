@@ -11,7 +11,7 @@
  * here touches the DOM or storage: `benchSig` is what the caller keys its tick marks on, so progress
  * belongs to the week that produced it and dies with it.
  */
-import { board } from './materials.js';
+import { board, faceInk } from './materials.js';
 import { cote } from './week.js';
 
 const placed = (m) => [...(m.sheets || []), ...(m.rems || [])];
@@ -40,7 +40,7 @@ export function benchBoards(plan) {
         grainAxis: rem ? null : m.grainAxis,
         base: look.base || '#e8e0d2',
         dark: look.dark || '#8a6a3a',
-        ink: look.kind === 'solid' ? '#1d1d1f' : (look.vein || '#4a3a24'),
+        ink: faceInk(look),
         pieces: (sh.pieces || []).map((pc, k) => ({
           ...pc,
           idx: k + 1,

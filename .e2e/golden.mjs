@@ -41,14 +41,22 @@ const SCREENS = [
   { id: '08-lang-fr', tab: 'editor', until: '[data-bind="global.L"]', lang: 'fr' },
   { id: '09-phone-editor', tab: 'editor', until: '[data-bind="global.L"]', lang: 'ar', phone: true, scroll: '.canvas svg' },
   { id: '10-phone-sheet', tab: 'sheet', until: '.nomen .foot', lang: 'ar', phone: true, scroll: '[data-fig="axo"]' },
-  /* §4.10: the wall screen is a display, so it is judged as one — a frame of its own, pinned to a fixed
-   * hour so the clock cannot make tomorrow's run differ from yesterday's baseline. */
+  /* §4.10: the wall screen is a display, so it is judged as one — a frame of its own. The clock text
+   * inside the bench is painted once at open time, so the document-wide freeze is not enough for it:
+   * the node already on screen has to be set by hand. */
   {
     id: '11-bench-wall', tab: 'prod', until: '[data-act="week-run"]', lang: 'ar',
     acts: ['week-all', 'week-run', 'bench-open'], wait: '.bench .benchsvg',
-    pin: `Date.prototype.toTimeString = function(){ return '15:00:00 GMT+0100'; };
-      var bclk = document.getElementById('benchClock'); if (bclk) bclk.textContent = '15:00';`,
+    pin: `var bclk = document.getElementById('benchClock'); if (bclk) bclk.textContent = '15:00';`,
     after: `click(document.querySelector('[data-act="bench-close"]'))`,
+  },
+  /* §3: the mirrored back plate gets a frame of its own because nothing else in the dossier photographs a
+   * material the atelier can now pick. It sits last on purpose: a frame that changed an earlier board would
+   * have to be re-seeded, and the eleven that came before it are the shop's existing documents. */
+  {
+    id: '12-mirror-back', tab: 'editor', until: '[data-bind="global.L"]', lang: 'ar',
+    pick: ['[data-act="mat"][data-role="back"][data-v="miro4"]', '[data-act="tab"][data-v="sheet"]'],
+    wait: '.nomen .foot', scroll: '[data-fig="axo"]',
   },
 ];
 /* Paper is measured, not photographed: an emulated viewport cannot show a @page size, so the A3 question
@@ -74,7 +82,7 @@ mkdirSync(join(GOLD, 'baseline'), { recursive: true });
 mkdirSync(join(GOLD, 'actual'), { recursive: true });
 
 const server = await start({ root: DIST, port: HTTP });
-const { cdp, close, profile } = await openBrowser({ cdp: CDP, url: `http://127.0.0.1:${HTTP}/`, ...DESK });
+const { cdp, close, profile } = await openBrowser({ cdp: CDP, url: 'about:blank', ...DESK });
 cdp.on((method, p) => {
   if (method === 'Page.javascriptDialogOpening') cdp.send('Page.handleJavaScriptDialog', { accept: true }).catch(() => {});
   void p;
@@ -88,7 +96,24 @@ const rows = [];
 let current = { ...DESK };
 let langNow = 'ar';
 try {
-  await cdp.waitFor(() => document.querySelectorAll('.tab').length === 3 && document.querySelectorAll('svg path').length > 20);
+  /* The dossier is photographed on a frozen wall, and the freeze has to be in place before the app ever
+   * runs: defaultProject() stamps meta.date at module load and the paper headers print that string, so a
+   * pin installed after boot leaves the devis sheet on the real day. Two identical runs came out 35 px
+   * apart across midnight because of one digit. The page is therefore opened on about:blank, the pin goes
+   * in as a document script, and only then is the app navigated to — a reload instead would leave the
+   * first boot's snapshot in the vault and every frame would carry a restore banner.
+   *
+   * Only the formatters are frozen. Date.now() keeps moving, because the undo debounce and the scenario
+   * timing are measured with it. */
+  await cdp.send('Page.addScriptToEvaluateOnNewDocument', {
+    source: `(function(){
+      Date.prototype.toISOString = function () { return '2026-12-28T15:00:00.000Z'; };
+      Date.prototype.toTimeString = function () { return '15:00:00 GMT+0100'; };
+      Date.prototype.toLocaleTimeString = function () { return '15:00'; };
+    })()`,
+  });
+  await cdp.send('Page.navigate', { url: `http://127.0.0.1:${HTTP}/` });
+  await cdp.waitFor(() => document.querySelectorAll('.tab').length === 3 && document.querySelectorAll('svg path').length > 20, 15000);
   await cdp.installHooks();
 
   /* Deterministic project before anything is photographed: a fixed name, one saved devis, one client. */
@@ -124,6 +149,12 @@ try {
     await sleep(350);
     for (const act of s.acts || []) {
       await cdp.evaluate(`click(document.querySelector('[data-act="${act}"]'))`);
+      await sleep(320);
+    }
+    /* `pick` is the same click for a control that is addressed by more than an action name — a material
+     * swatch is [data-act="mat"] plus its role and its board, which no bare act can point at. */
+    for (const sel of s.pick || []) {
+      await cdp.evaluate(`click(document.querySelector('${sel}'))`);
       await sleep(320);
     }
     if (s.wait) await cdp.waitFor(`!!document.querySelector('${s.wait}')`, 12000);

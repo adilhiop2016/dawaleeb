@@ -12,6 +12,11 @@ export const SHEET_PRESETS = [
 const solid = (base, dark, edge, sheen = 0.25) => ({ kind: 'solid', base, dark, edge, sheen });
 const wood = (base, dark, edge, vein, sheen = 0.35) => ({ kind: 'wood', base, dark, edge, vein, sheen, freq: '0.021 0.13', oct: 5, seed: 11 });
 const stone = (base, dark, edge, speck, sheen = 0.2) => ({ kind: 'stone', base, dark, edge, vein: speck, sheen, freq: '0.09 0.07', oct: 3, seed: 5 });
+/* A mirror is the one board in the shop with no surface of its own: what it shows is the room. So the
+ * look carries no vein and no frequency — the drawing and the tracer both get a reflective face (`base`,
+ * the silver catching the light), the dull protective backing (`dark`, what the wall side shows), and the
+ * green cast real float glass gives a reflection at an angle (`vein`, used as the grazing tint). */
+const mirror = (base, dark, edge, tint, sheen = 1) => ({ kind: 'mirror', base, dark, edge, vein: tint, sheen, freq: '0 0', oct: 1, seed: 23 });
 
 export const BOARDS = {
   blanc18: { code: 'MEL-18-BLC', ar: 'ميلامين أبيض 18mm', fr: 'Mélaminé blanc 18 mm', t: 18, mad: 195, look: solid('#f5f4f1', '#dedcd5', '#e6e4de') },
@@ -29,6 +34,8 @@ export const BOARDS = {
   chene15: { code: 'MEL-15-CHN', ar: 'بلوط 15mm', fr: 'Mélaminé chêne 15 mm', t: 15, mad: 215, look: wood('#d6b184', '#b78e5f', '#c49a6a', '#8d6236') },
   mdf3blanc: { code: 'MDF-3-BLC', ar: 'MDF ظهر أبيض 3mm', fr: 'MDF fond blanc 3 mm', t: 3, mad: 95, look: solid('#f0efeb', '#d9d8d2', '#e4e2dd', 0.15) },
   mdf3gris: { code: 'MDF-3-GRS', ar: 'MDF ظهر رمادي 3mm', fr: 'MDF fond gris 3 mm', t: 3, mad: 100, look: solid('#c6c7c9', '#a8aaad', '#b9babd', 0.15) },
+  miro4: { code: 'MIR-4', ar: 'ميروار 4mm', fr: 'Miroir 4 mm', t: 4, mad: 190, sheetW: 214, sheetH: 305, look: mirror('#e8eeef', '#9fa9ad', '#cfd9da', '#cfe0dc') },
+  miroBrz: { code: 'MIR-4-BRZ', ar: 'ميروار برونز 4mm', fr: 'Miroir bronze 4 mm', t: 4, mad: 245, sheetW: 214, sheetH: 305, look: mirror('#e3dbd0', '#9c8a76', '#cabfb2', '#e0cdb6') },
   sonoma18: { code: 'MEL-18-SON', ar: 'سونوما 18mm', fr: 'Mélaminé sonoma 18 mm', t: 18, mad: 238, look: wood('#dcc7a4', '#bda57c', '#cbb48c', '#93794f', 0.3) },
   terracotta18: { code: 'MEL-18-TER', ar: 'طيني 18mm', fr: 'Mélaminé terracotta 18 mm', t: 18, mad: 240, look: solid('#b96f54', '#9a563f', '#a9624a', 0.25) },
   nuit18: { code: 'MEL-18-NUI', ar: 'أزرق ليلي 18mm', fr: 'Mélaminé bleu nuit 18 mm', t: 18, mad: 250, look: solid('#333d4b', '#232b36', '#2c3541', 0.4) },
@@ -76,6 +83,15 @@ export function boardSizes(p) {
 export function isGrained(key) {
   const kind = board(key).look?.kind;
   return kind === 'wood' || kind === 'stone';
+}
+
+/* The cote colour on a sheet-layout face. Figured boards print their own dark vein so the label sits
+ * inside the foil; a pale face needs the near-black ink. A mirror belongs with the pale ones even though
+ * it is figured — its `vein` is the green cast of float glass at a grazing angle, a reflection colour,
+ * and pale ink on a silver plate is unreadable. */
+export function faceInk(look) {
+  const k = look && look.kind;
+  return k === 'solid' || k === 'mirror' ? '#1d1d1f' : (look && look.vein) || '#4a3a24';
 }
 
 export function matPrice(p, key) {

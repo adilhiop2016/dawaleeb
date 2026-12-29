@@ -10,10 +10,10 @@ Concepteur paramétrique d'armoires : modèle 3D, planche technique, débit, opt
 ```bash
 npm install
 npm run dev      # http://127.0.0.1:5178/
-npm test         # 340 tests du moteur
-npm run e2e      # 60 contrôles dans un vrai Chrome sur dist/ (voir CI, job `e2e`)
+npm test         # 342 tests du moteur
+npm run e2e      # 61 contrôles dans un vrai Chrome sur dist/ (voir CI, job `e2e`)
 npm run offline  # 10 contrôles sur dist-offline/index.html ouvert en file:// (le double-clic)
-npm run golden   # 11 captures de référence + géométrie papier, à ±1/255 près
+npm run golden   # 12 captures de référence + géométrie papier, à ±1/255 près
 npm run golden:view 05-print-plancha   # les 6 fenêtres qui ont bougé, 3×, référence/capture
 npm run build    # dist/ (site) + dist-offline/index.html (fichier unique)
 npm run preview
@@ -43,7 +43,7 @@ une release doit chasser un vieux snapshot, pas à chaque push.
 
 ### CI · ce que vérifie GitHub
 
-Le workflow `ci` a quatre jobs : **`test`** (les 340 tests du moteur sous `node --test`),
+Le workflow `ci` a quatre jobs : **`test`** (les 342 tests du moteur sous `node --test`),
 **`e2e`** (le smoke `.e2e/smoke.mjs` : `dist/` est servi par `.e2e/serve.mjs`, un vrai Chrome
 headless ouvre la page, change une cote, **trace une pièce à la souris** (les deux axes du coin
 suivent le curseur, pas la lettre-box du `viewBox`), enregistre un devis, imprime les quatre documents,
@@ -101,7 +101,7 @@ C'est le contrôle à passer avant et après toute retouche matière, lumière o
 | Fichier | Rôle |
 | --- | --- |
 | `src/core/model.js` | arborescence du projet, valeurs par défaut, **stock de chutes** et `hydrate()` des anciens fichiers |
-| `src/core/materials.js` | **catalogue de 19 panneaux** : code, épaisseur, prix MAD/m², aspect (uni / bois / pierre) |
+| `src/core/materials.js` | **catalogue de 21 panneaux** : code, épaisseur, prix MAD/m², aspect (uni / bois / pierre / miroir) et `faceInk()` |
 | `src/core/geometry.js` | normalisation, implantation, **nomenclature/débit**, `drawerBox()`, ferrures, cinématique des portes, `composition()`, `cutOffsets()`, `nextCut()`, `roomOf()` / `fmtM()` (la pièce, en cm bruts et en mètres affichés), **`cm()` : seul passage mm → cm** |
 | `src/core/props.js` | placement déterministe du linge (penderie, piles, paniers, réserves, chaussures) |
 | `src/core/views.js` | isométrique, vue de face, coupes A-A à D-D, plan (SVG) + rendu procédural, largeurs papier, `heroTracks()` et le plancher d'encre `inkFloor()` / `guardInk()`, `guardBidi()` qui isole chaque groupe de cotes peint |
@@ -423,6 +423,49 @@ vantail à 45° dans l'image, avec son épaisseur réelle (`board(mat).t`).
   à celle d'avant : ce qui est validé ne bouge pas quand l'étiquette 4K change.
 - **Hors ligne total** : pas d'ouvrier, pas de WASM, pas de texture externe — donc la copie portable
   `file://` (un seul fichier HTML) image aussi bien que le site.
+
+## Le fond miroir · ظهر بالمراية
+
+Le plan §3 demandait une matière pour chaque chose que l'atelier débite. La première est **le miroir
+4 mm** (`MIR-4`, `MIR-4-BRZ`), celle qu'un dressing porte au fond du corps, et elle est entrée par la
+seule porte qui existait déjà : `MAT_ROLES` filtre le rôle *fond* sur `t ≤ 5`, donc une plaque de 4 mm
+s'y propose **sans toucher au modèle, au schéma ni au projet par défaut** — les onze captures dorées
+ont tenu à 0 px avant même d'ajouter la douzième.
+
+- **C'est un métal, pas une couleur.** `materialOf()` pose `metal: true`, `rough: 0.03`, `spec: 1`,
+  `coat: 0`, `bump: 0`. Le lobe métallique de `bsdfEval` teinte le Fresnel avec l'albédo (l'argent), et
+  `pSpec = 1 - pCoat` tue le diffus : un terme diffus gris sur un miroir est un mur. La rugosité à
+  0,03 — plus plate qu'une poignée chromée à 0,16 — est ce qui garde le reflet du bandeau LED **une
+  ligne** au lieu d'une tache.
+- **Le tracé fait le travail, pas le pigment.** `surfaceColor()` pour `kind === 'mirror'` ne peint
+  qu'un argent quasi plat avec une dérive de 12 % vers la teinte de frôlement (`vein`, le vert d'une
+  glace flottée vue de biais). Ce que l'œil lit comme « miroir » est la lumière que le tracer ramène
+  de la pièce à travers le lobe GGX, bounce après bounce.
+- **Le dessin SVG a sa propre branche.** `skin()` refuse le `feTurbulence` sur une fréquence `'0 0'`,
+  remplace l'intérieur sombre (`I`) par le dégradé diagonal `M` — blanc, argent, vert de frôlement,
+  argent, puis le dos noirci — et ne fait pas tourner la tuile de 90° : une bande de reflet alignée
+  sur les bords du panneau se lit comme une couture. Seule la face **collée au mur** garde `back`, le
+  ton terne du film protecteur.
+- **Le comptoir voit une plaque, pas un bois** : la pastille du sélecteur est un dégradé à arrêts durs
+  (la bande), pas le `repeating-linear-gradient` du veinage, et `faceInk()` range le miroir avec les
+  faces claires pour que la cote sur le plan de débit reste à l'encre noire — le `vein` d'un miroir
+  est une teinte de reflet, pas une couleur d'impression.
+- **Vérifié mesuré, pas à l'œil** : `materialOf({mat:'miro4'})` donne bien les cinq champs ci-dessus ;
+  deux frames `draft` de même graine, fond MDF contre fond miroir, diffèrent sur **6,4 % des canaux**
+  (22 525 sur 352 800) avec un écart maximal de **5,47** — une lumière spéculaire que le mat ne peut
+  pas produire — et la moyenne bascule de 0,1232 à 0,1157, parce qu'une plaque qui réfléchit la pièce
+  montre aussi ses parts d'ombre ; `.e2e/smoke.mjs` clique le plot, voit `MIR-4` arriver dans les
+  plateaux facturés, puis remet `MDF-3-BLC` et retrouve la facture à la virgule près ; et la planche
+  `12-mirror-back` de la porte dorée photographie le résultat.
+- **Et jugé sur l'image, pas sur le chiffre** : `Dawaleeb-renders/37-*` garde la paire de même graine et
+  même caméra (640 × 430 face au fond, 5,7 % des pixels déplacés, crête 482/765). Le fond MDF y est un
+  panneau clair, granuleux, qui renvoie la bande LED en nappe ; le fond miroir est **plus sombre, plus
+  lisse, avec un dégradé vertical** — la plaque ne diffuse plus, elle renvoie, et à angle rasant (le
+  cadre az 16 d'une 4K) une glace de dressing doit être sombre : c'est la Fresnel, pas un défaut.
+- **La vitre n'est pas encore là.** Un rayon de verre (رف زجاجي 8 mm) demande une lobe diélectrique
+  avec réfraction — Snell, normale retournée à la sortie, `f0 = 0,04`, les deux faces de la boîte — que
+  `trace.js` ne possède pas : `bsdfEval` n'a que diffus, spéculaire et vernis. C'est le prochain
+  morceau du §3, et il touche au moteur, pas au catalogue.
 
 ## Hypothèses de calcul (à ajuster par atelier)
 
@@ -1064,6 +1107,7 @@ la paire de **50 cm** (les six autres longueurs viennent du catalogue).
   La carte التصيير واقعي est un autre chemin (tracé de lumière sur canvas) et ne remplace pas la planche.
 - Le tracer tourne **sur le CPU du poste** : une صورة نهائية 960 × 640 × 48 prend quelques minutes, et
   l'image est perdue au rechargement de l'onglet (elle n'est pas mise en cache, seule la PNG exportée reste).
-  Les matériaux sont des lois simples (bois diffus + veinage, laqué brillant, chant PVC, tissu mat) :
-  pas de réfraction, pas de miroir, pas de GI avancé — assez pour juger une porte, pas pour un rendu marketing.
+  Les matériaux sont des lois simples (bois diffus + veinage, laqué brillant, chant PVC, tissu mat,
+  plaque **miroir** conductrice qui réfléchit la pièce par rebond GGX) :
+  pas de réfraction — le vitrage traversant n'y est pas encore — assez pour juger une porte, pas pour un rendu marketing.
 - Le linge est cosmétique : il ne réduit pas le volume utile ni ne change le devis.
