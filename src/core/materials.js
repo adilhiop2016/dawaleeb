@@ -17,6 +17,11 @@ const stone = (base, dark, edge, speck, sheen = 0.2) => ({ kind: 'stone', base, 
  * the silver catching the light), the dull protective backing (`dark`, what the wall side shows), and the
  * green cast real float glass gives a reflection at an angle (`vein`, used as the grazing tint). */
 const mirror = (base, dark, edge, tint, sheen = 1) => ({ kind: 'mirror', base, dark, edge, vein: tint, sheen, freq: '0 0', oct: 1, seed: 23 });
+/* Float glass, the one panel in the shop you see *through*. Like the mirror it carries no figure of its
+ * own — `vein` is the green cast a thick pane throws at a grazing angle, `edge` is the frosted-polished
+ * arrêture, `dark` is what a stack of panes looks like seen end-on. `freq: '0 0'` because a grain frequency
+ * on a pane is both wrong and (for the SVG filter) an invalid baseFrequency. */
+const glass = (base, dark, edge, tint, sheen = 0.95) => ({ kind: 'glass', base, dark, edge, vein: tint, sheen, freq: '0 0', oct: 1, seed: 29 });
 
 export const BOARDS = {
   blanc18: { code: 'MEL-18-BLC', ar: 'ميلامين أبيض 18mm', fr: 'Mélaminé blanc 18 mm', t: 18, mad: 195, look: solid('#f5f4f1', '#dedcd5', '#e6e4de') },
@@ -36,6 +41,9 @@ export const BOARDS = {
   mdf3gris: { code: 'MDF-3-GRS', ar: 'MDF ظهر رمادي 3mm', fr: 'MDF fond gris 3 mm', t: 3, mad: 100, look: solid('#c6c7c9', '#a8aaad', '#b9babd', 0.15) },
   miro4: { code: 'MIR-4', ar: 'ميروار 4mm', fr: 'Miroir 4 mm', t: 4, mad: 190, sheetW: 214, sheetH: 305, look: mirror('#e8eeef', '#9fa9ad', '#cfd9da', '#cfe0dc') },
   miroBrz: { code: 'MIR-4-BRZ', ar: 'ميروار برونز 4mm', fr: 'Miroir bronze 4 mm', t: 4, mad: 245, sheetW: 214, sheetH: 305, look: mirror('#e3dbd0', '#9c8a76', '#cabfb2', '#e0cdb6') },
+  /* The glazier sells a shelf by the square metre with the arrêture polished on all four sides, so this
+   * price carries the edge work that a board pays for separately as a PVC band — see `isGlass()`. */
+  vitre8: { code: 'VTR-8', ar: 'زجاج 8mm', fr: 'Verre 8 mm', t: 8, mad: 320, sheetW: 214, sheetH: 305, look: glass('#eef4f4', '#c3d2d2', '#dfeaea', '#a9cfc4') },
   sonoma18: { code: 'MEL-18-SON', ar: 'سونوما 18mm', fr: 'Mélaminé sonoma 18 mm', t: 18, mad: 238, look: wood('#dcc7a4', '#bda57c', '#cbb48c', '#93794f', 0.3) },
   terracotta18: { code: 'MEL-18-TER', ar: 'طيني 18mm', fr: 'Mélaminé terracotta 18 mm', t: 18, mad: 240, look: solid('#b96f54', '#9a563f', '#a9624a', 0.25) },
   nuit18: { code: 'MEL-18-NUI', ar: 'أزرق ليلي 18mm', fr: 'Mélaminé bleu nuit 18 mm', t: 18, mad: 250, look: solid('#333d4b', '#232b36', '#2c3541', 0.4) },
@@ -85,13 +93,21 @@ export function isGrained(key) {
   return kind === 'wood' || kind === 'stone';
 }
 
+/* A pane is the one panel the atelier does not band. It decides three things at once: no PVC metre is
+ * billed (the polish is in the sheet price), no shelf-pin hole is routed (glass is cut, not drilled, and
+ * a pilot line in a DXF sent to the saw would shatter the pane), and the fibre rule does not apply. */
+export function isGlass(key) {
+  return board(key).look?.kind === 'glass';
+}
+
 /* The cote colour on a sheet-layout face. Figured boards print their own dark vein so the label sits
  * inside the foil; a pale face needs the near-black ink. A mirror belongs with the pale ones even though
  * it is figured — its `vein` is the green cast of float glass at a grazing angle, a reflection colour,
- * and pale ink on a silver plate is unreadable. */
+ * and pale ink on a silver plate is unreadable. Glass belongs there for the same reason: its `vein` is a
+ * tint seen through 8 mm of pane, never an ink. */
 export function faceInk(look) {
   const k = look && look.kind;
-  return k === 'solid' || k === 'mirror' ? '#1d1d1f' : (look && look.vein) || '#4a3a24';
+  return k === 'solid' || k === 'mirror' || k === 'glass' ? '#1d1d1f' : (look && look.vein) || '#4a3a24';
 }
 
 export function matPrice(p, key) {

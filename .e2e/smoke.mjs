@@ -756,6 +756,53 @@ async function main() {
         && !mirBefore.includes('MIR-4') && restore.cur === pick.cur && mirBack.join('|') === mirBefore.join('|'),
       `${pick.keys.length} boards offered for the الظهر · ${mirBefore.join(' ')} → ${mirAfter.join(' ')} → ${mirBack.join(' ')}`);
 
+    /* A pane is the other half of «زجاج»: the shop glazes ONE shelf, so the choice has to live on the row
+     * and survive the whole pipeline — offered in the inspector, cut at 8 mm on the supplier table, and
+     * given back without leaving a trace on the quote. */
+    const rowMatSel = () => cdp.evaluate(`(function(){
+      const s = [...document.querySelectorAll('select')].find((x) => /\\.rows\\.\\d+\\.mat$/.test(x.dataset.bind || ''));
+      return s ? { opts: [...s.options].map((o) => o.value), on: s.value } : null;
+    })()`);
+    const setRowMat = (v) => cdp.evaluate(`(function(){
+      const s = [...document.querySelectorAll('select')].find((x) => /\\.rows\\.\\d+\\.mat$/.test(x.dataset.bind || ''));
+      if (!s) return false;
+      s.value = ${JSON.stringify(v)};
+      s.dispatchEvent(new Event('change', { bubbles: true }));
+      return true;
+    })()`);
+    const selectShelfRow = () => cdp.evaluate(`(function(){
+      const li = [...document.querySelectorAll('.card .rows li')].find((l) => {
+        const s = l.querySelector('[data-bind$=".type"]');
+        return s && s.value === 'shelf';
+      });
+      if (!li) return null;
+      li.click();
+      return 'col' + li.dataset.m + '/row' + li.dataset.r;
+    })()`);
+    await cdp.evaluate(`click(document.querySelector('[data-act="tab"][data-v="editor"]'))`);
+    await cdp.waitFor(() => document.querySelectorAll('.rows li').length > 0);
+    const glazedRow = await selectShelfRow();
+    await cdp.waitFor(() => !!document.querySelector('select[data-bind$=".mat"]'), 4000).catch(() => false);
+    const paneOffered = await rowMatSel();
+    const glassed = await setRowMat('vitre8');
+    await cdp.wait(360);
+    await cdp.evaluate(`click(document.querySelector('[data-act="tab"][data-v="prod"]'))`);
+    await cdp.waitFor(() => !!document.querySelector('.card'));
+    const paneCodes = await supplierCodes();
+    await cdp.evaluate(`click(document.querySelector('[data-act="tab"][data-v="editor"]'))`);
+    await cdp.waitFor(() => document.querySelectorAll('.rows li').length > 0);
+    await selectShelfRow();
+    await cdp.waitFor(() => !!document.querySelector('select[data-bind$=".mat"]'), 4000).catch(() => false);
+    await setRowMat('');
+    await cdp.wait(360);
+    await cdp.evaluate(`click(document.querySelector('[data-act="tab"][data-v="prod"]'))`);
+    await cdp.waitFor(() => !!document.querySelector('.card'));
+    const paneUndo = await supplierCodes();
+    ok('one shelf can be a pane: offered on the row, cut at 8 mm, and given back without a trace',
+      !!glazedRow && !!paneOffered && paneOffered.opts.includes('vitre8') && glassed
+        && paneCodes.includes('VTR-8') && !paneUndo.includes('VTR-8') && paneUndo.join('|') === mirBefore.join('|'),
+      `row ${glazedRow} · ${paneOffered ? paneOffered.opts.join('/') : 'no row select'} · ${paneCodes.join(' ')} → ${paneUndo.join(' ')}`);
+
     /* ---------- the offcut measured from a photograph ----------
      * Same synthetic shot as tests/photo.test.js: world centimetres through a pinhole, then a lens that
      * bows every pixel outward by 1 + k·ρ² with k = 0.3. Only the taps reach the app — the JPEG merely has

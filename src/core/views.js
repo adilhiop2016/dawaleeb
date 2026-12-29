@@ -1,5 +1,5 @@
-import { buildLayout, BACK_RECESS, cm, doorLeaves, doorSpan, doorSwing, drawerBox, drawerStack, fmt, fmtM, roomOf } from './geometry.js';
-import { board, resolveMat } from './materials.js';
+import { buildLayout, BACK_RECESS, cm, doorLeaves, doorSpan, doorSwing, drawerBox, drawerStack, fmt, fmtM, roomOf, rowBoard } from './geometry.js';
+import { board, resolveMat, isGlass } from './materials.js';
 import { rowProps, CLOTH } from './props.js';
 
 const KX = -0.42;
@@ -165,6 +165,7 @@ function skin(uid, key, opt) {
     <linearGradient id="${id}I" x1="0" y1="0" x2="0.25" y2="1">
       <stop offset="0" stop-color="${mix(L.base, '#000000', 0.42)}"/><stop offset="0.45" stop-color="${deep}"/><stop offset="1" stop-color="${soft}"/></linearGradient>`;
   const mir = L.kind === 'mirror';
+  const glz = L.kind === 'glass';
   let paint = { front: `url(#${id}F)`, top: `url(#${id}T)`, side: `url(#${id}S)`, inner: `url(#${id}I)` };
   if (mir) {
     /* A mirrored face has no figure of its own: what it shows is the room. The one thing a flat silver
@@ -181,10 +182,25 @@ function skin(uid, key, opt) {
     // only the plate glued to the wall keeps the dull backing tone.
     paint.inner = `url(#${id}M)`;
   }
+  if (glz) {
+    /* A pane on a drawing is not a colour, it is a reflection: what makes a shelf read as glass instead of
+     * as a pale board is the streak crossing it and the green the arrêture gathers at the far corner. Unlike
+     * the mirror it keeps the cabinet *behind* it, so only the front face takes the wash — the inner face
+     * stays the shaded interior, because you look through a shelf, you do not line a cupboard with it. */
+    defs += `<linearGradient id="${id}G" x1="0" y1="0" x2="0.92" y2="1">
+      <stop offset="0" stop-color="${mix(L.base, '#ffffff', 0.62)}"/><stop offset="0.3" stop-color="${L.base}"/>
+      <stop offset="0.46" stop-color="${mix(L.vein, '#ffffff', 0.5)}"/><stop offset="0.6" stop-color="${L.base}"/>
+      <stop offset="1" stop-color="${mix(L.base, L.vein, 0.6)}"/></linearGradient>`;
+    paint.front = `url(#${id}G)`;
+  }
   if (q === 'real') {
     let h = 0;
     for (const ch of key) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
-    const wood = L.kind !== 'solid' && L.kind !== 'mirror';
+    /* Figured means *drawn with a figure*: only wood and stone get the turbulence filter, and the test is
+     * written forward on purpose. Mirror and glass both carry `freq: '0 0'` because they have no direction
+     * to follow, and a filter built from that string is an invalid `baseFrequency="0 0"` — the reason the
+     * mirror had to be subtracted by hand the first time. */
+    const wood = L.kind === 'wood' || L.kind === 'stone';
     const [r, gg, bl] = hex2rgb((wood ? L.vein || L.dark : mix(L.base, L.dark, 0.55))).map((v) => (v / 255).toFixed(3));
     const seed = ((L.seed || 11) + (h % 89)) % 9973;
     const [fx, fy] = (L.freq || '0.014 0.07').split(' ').map(Number);
@@ -198,24 +214,28 @@ function skin(uid, key, opt) {
       // Silvered glass carries no figure, only the mottle of the metalised layer itself. Two octaves at
       // a slow frequency, held very low, so a big mirrored field stays a mirror and not brushed metal.
       defs += noise('N', '0.014 0.022', 2, seed, '0.4 0.5 0.55 0 -0.9') + noise('M', '1.3 1.1', 1, seed + 31, '0.5 0.6 0.65 0 -0.96');
+    } else if (glz) {
+      // Glass has no figure at all — the streak is the whole read — so the mottle is barely a modulation of
+      // the wash. Anything stronger and a shelf starts looking like a frosted panel.
+      defs += noise('N', '0.02 0.03', 2, seed, '0.3 0.34 0.32 0 -0.93') + noise('M', '1.1 0.9', 1, seed + 31, '0.4 0.44 0.43 0 -0.96');
     } else {
       // Melamine and lacquer have no grain, but a bare gradient reads as plastic:
       // a slow satin cloud plus a fine skin keeps large faces from looking printed.
       defs += noise('N', '0.03 0.055', 3, seed, '0.5 0.4 0.3 0 -0.66') + noise('M', '0.85 0.55', 1, seed + 31, '0.45 0.4 0.35 0 -0.7');
     }
-    const grain = mir ? 0.05 : wood ? (L.kind === 'stone' ? 0.7 : 0.72) : 0.14;
-    const pores = mir ? 0.03 : wood ? (L.kind === 'stone' ? 0.3 : 0.26) : 0.08;
+    const grain = glz ? 0.025 : mir ? 0.05 : wood ? (L.kind === 'stone' ? 0.7 : 0.72) : 0.14;
+    const pores = glz ? 0.04 : mir ? 0.03 : wood ? (L.kind === 'stone' ? 0.3 : 0.26) : 0.08;
     const tile = (tr, grad, pat) => `<pattern id="${id}${pat}" width="130" height="130" patternUnits="userSpaceOnUse" patternTransform="${tr}">
         <rect width="130" height="130" fill="url(#${id}${grad})"/>
         <rect width="130" height="130" filter="url(#${id}N)" opacity="${grain}"/>
         <rect width="130" height="130" filter="url(#${id}M)" opacity="${pores}"/></pattern>`;
-    // A mirrored face is not rotated: the streak is the whole read, and turning it 90° puts it against
-    // the light instead of across the plate.
-    defs += tile(mir ? 'rotate(2)' : 'rotate(90)', mir ? 'M' : 'F', 'pf') + tile('rotate(4)', 'T', 'pt') + tile('rotate(83) skewY(-14)', 'S', 'ps');
+    // A mirrored or glazed face is not rotated: the streak is the whole read, and turning it 90° puts it
+    // against the light instead of across the plate.
+    defs += tile(mir || glz ? 'rotate(2)' : 'rotate(90)', glz ? 'G' : mir ? 'M' : 'F', 'pf') + tile('rotate(4)', 'T', 'pt') + tile('rotate(83) skewY(-14)', 'S', 'ps');
     paint = { front: `url(#${id}pf)`, top: `url(#${id}pt)`, side: `url(#${id}ps)`, inner: mir ? `url(#${id}pf)` : `url(#${id}I)` };
   }
   registerDefs(uid, key, defs);
-  return { defs, ...paint, back: mir ? mix(L.dark, '#000000', q === 'real' ? 0.2 : 0.04) : mix(L.base, '#000000', q === 'real' ? 0.3 : 0.14), ink: q === 'real' ? mix(L.dark, '#000000', 0.5) : '#1d1d1f', edge: L.edge || mix(L.base, L.dark, 0.35), sheen: L.sheen || 0, quality: q, key };
+  return { defs, ...paint, back: glz ? mix(L.base, '#000000', q === 'real' ? 0.09 : 0.02) : mir ? mix(L.dark, '#000000', q === 'real' ? 0.2 : 0.04) : mix(L.base, '#000000', q === 'real' ? 0.3 : 0.14), ink: q === 'real' ? mix(L.dark, '#000000', 0.5) : '#1d1d1f', edge: L.edge || mix(L.base, L.dark, 0.35), sheen: L.sheen || 0, quality: q, key };
 }
 
 function groundDefs(uid) {
@@ -389,11 +409,17 @@ export function axo(p, opt = {}) {
       if (i === 0) return;
       // A plateau is a slab seen from above: its top face spans the whole depth at one level,
       // and the only thing that makes it read as 18 mm of board is the chant band on the front edge.
+      const rk = rowBoard(p, mod, r);
+      const pane = isGlass(rk);
+      const rs = pane ? skin(uid, rk, opt) : bms;
+      const th = pane ? cm(board(rk).t) : t;
       const top = [pr(m.x0, r.y1, 0), pr(m.x1, r.y1, 0), pr(m.x1, r.y1, P), pr(m.x0, r.y1, P)];
-      s += `<polygon points="${pts(top)}" fill="${bms.top}" stroke="${bms.ink}" stroke-width="0.2"/>`;
-      s += `<polygon points="${pts([pr(m.x0, r.y1, P), pr(m.x1, r.y1, P), pr(m.x1, r.y1, P - 1), pr(m.x0, r.y1, P - 1)])}" fill="${bms.ink}" opacity="0.16"/>`;
-      s += `<polygon points="${pts([pr(m.x0, r.y1, 0), pr(m.x1, r.y1, 0), pr(m.x1, r.y1 - t, 0), pr(m.x0, r.y1 - t, 0)])}" fill="${bms.edge}" stroke="${bms.ink}" stroke-width="0.18"/>`;
-      s += `<polygon points="${pts([pr(m.x0, r.y1 - t, 0), pr(m.x1, r.y1 - t, 0), pr(m.x1, r.y1 - t, P - 1), pr(m.x0, r.y1 - t, P - 1)])}" fill="${bms.ink}" opacity="0.09"/>`;
+      /* A pane is drawn *through*: the interior stays visible under the streak, because a shelf that hides
+       * the back wall is a board, and the shop would cut the drawing and the quote differently. */
+      s += `<polygon points="${pts(top)}" fill="${rs.top}"${pane ? ' fill-opacity="0.4"' : ''} stroke="${rs.ink}" stroke-width="${pane ? 0.16 : 0.2}"/>`;
+      s += `<polygon points="${pts([pr(m.x0, r.y1, P), pr(m.x1, r.y1, P), pr(m.x1, r.y1, P - 1), pr(m.x0, r.y1, P - 1)])}" fill="${rs.ink}" opacity="${pane ? 0.07 : 0.16}"/>`;
+      s += `<polygon points="${pts([pr(m.x0, r.y1, 0), pr(m.x1, r.y1, 0), pr(m.x1, r.y1 - th, 0), pr(m.x0, r.y1 - th, 0)])}" fill="${rs.edge}" stroke="${rs.ink}" stroke-width="0.18"/>`;
+      s += `<polygon points="${pts([pr(m.x0, r.y1 - th, 0), pr(m.x1, r.y1 - th, 0), pr(m.x1, r.y1 - th, P - 1), pr(m.x0, r.y1 - th, P - 1)])}" fill="${rs.ink}" opacity="${pane ? 0.05 : 0.09}"/>`;
     });
     if (revealed && opt.contents) s += propFace(propsFor(p, g, m, opt), P - 9);
     m.rows.forEach((r) => {

@@ -2,13 +2,13 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { defaultProject, clone, hydrate } from '../src/core/model.js';
 import { cutList, buildLayout, doorLeaves, doorSwing } from '../src/core/geometry.js';
-import { BOARDS, board, resolveMat, matPrice, isGrained, sheetOf, faceInk } from '../src/core/materials.js';
+import { BOARDS, board, resolveMat, matPrice, isGrained, isGlass, sheetOf, faceInk } from '../src/core/materials.js';
 import { quote } from '../src/core/price.js';
 import { nest } from '../src/core/nest.js';
 import { rowProps, rng } from '../src/core/props.js';
 import { advisories } from '../src/core/rules.js';
 import * as V from '../src/core/views.js';
-import { cncModel, toXml } from '../src/core/cnc.js';
+import { cncModel, toXml, panelHoles } from '../src/core/cnc.js';
 
 const base = () => clone(defaultProject());
 
@@ -238,6 +238,48 @@ test('a mirrored board is a plate the shop mounts, not a colour it paints', () =
   assert.ok(!/url\([^)]*miro4I\)/.test(svg), 'the interior of a mirrored back is reflective, not a shadow box');
   assert.equal(faceInk(silver.look), '#1d1d1f', 'the cote on a silver plate stays dark ink');
   assert.equal(faceInk(BOARDS.noyer18.look), BOARDS.noyer18.look.vein, 'a figured board keeps its own vein');
+});
+
+test('a row can be a pane, and a pane is cut rather than worked', () => {
+  assert.equal(isGlass('vitre8'), true, 'the catalogue sells 8 mm float');
+  assert.equal(isGlass('blanc18'), false, 'a board is not glass because it is pale');
+  assert.equal(isGrained('vitre8'), false, 'glass has no fibre to respect');
+  assert.equal(faceInk(BOARDS.vitre8.look), '#1d1d1f', 'the cote on a pane stays dark ink');
+  assert.deepEqual(sheetOf('vitre8'), { W: 214, H: 305 }, 'the glazier sells the tall format, not the 280 board');
+  assert.ok(BOARDS.vitre8.t < 15 && BOARDS.vitre8.t > 5, 'an 8 mm pane answers no panel role, which is why it is a row choice');
+
+  const p = base();
+  const rows = p.modules[0].rows;
+  rows[1].mat = 'vitre8';
+  const { panels } = cutList(p);
+  const shelf = (m) => panels.find((x) => x.kind === 'shelf' && x.mat === m);
+  const pane = shelf('vitre8');
+  const board18 = shelf('blanc18');
+  assert.equal(pane.t, 8, 'the piece is listed at the pane thickness, not the carcass one');
+  assert.equal(board18.t, 18, 'the rows that were not touched keep the module board');
+  assert.equal(pane.et, 0, 'a pane carries no PVC band');
+  assert.equal(pane.ml, 0, 'and bills no edge metre — the polish is inside the sheet price');
+  assert.equal(pane.holes, 0, 'no shelf-pin hole is bored into glass');
+  assert.deepEqual(panelHoles(pane), [], 'the CNC file gets an outline only for the pane');
+  assert.equal(panelHoles(board18).length, 4, 'a melamine shelf still gets its four pins');
+  assert.equal(pane.grain, null, 'nothing in a pane runs along a direction');
+
+  const q = quote(p);
+  const glassLine = q.boards.find((b) => b.mat === 'vitre8');
+  assert.ok(glassLine, 'the quote shows the glass as its own material line');
+  assert.equal(glassLine.unit, BOARDS.vitre8.mad, 'priced by the square metre of pane');
+  assert.ok(!q.edge.lines.some((l) => l.ml > q.edge.ml), 'edge metres stay the melamine ones');
+
+  // the paint: the streak gradient, and no turbulence asked for a frequency the pane does not have
+  const svg = V.axo(p, { quality: 'real', contents: true, doors: true, dims: false, labels: false, seed: 'glz' });
+  assert.ok(!/NaN|undefined|Infinity/.test(svg), 'the glazed shelf paints clean numbers');
+  assert.ok(!/baseFrequency="0 0"/.test(svg), 'a pane never asks the grain filter for its frequency');
+  assert.ok(/url\([^)]*vitre8pt\)/.test(svg), 'the shelf seen from above is painted as a pane, not as the module board');
+  assert.ok(/vitre8I/.test(svg), 'the cabinet stays lit behind a shelf — you look through it, not at it');
+
+  // an old project, which never wrote the key, quotes exactly as it did
+  const plain = base();
+  assert.deepEqual(quote(plain), quote(hydrate(JSON.stringify(plain))), 'hydrate is a no-op for rows without a board');
 });
 
 test('every board in the catalogue is complete, distinct and paints in real quality', () => {

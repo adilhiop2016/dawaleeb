@@ -5,7 +5,7 @@
  * right-handed room where +Z comes toward the eye, so every engine depth is negated here and the
  * camera never has to know about the draughting convention. Units stay centimetres.
  */
-import { buildLayout, cm, doorLeaves, doorSpan, doorSwing, drawerStack, roomOf } from './geometry.js';
+import { buildLayout, cm, doorLeaves, doorSpan, doorSwing, drawerStack, roomOf, rowBoard } from './geometry.js';
 import { board, resolveMat } from './materials.js';
 import { CLOTH } from './props.js';
 import { propsFor } from './views.js';
@@ -84,10 +84,15 @@ function addCarcass(out, p, L) {
     out.push(prim(m.x1, m.x1 + tc, yBot, yTop, 0, P, { mat: bodyK, grain: 'y', part: 'upright' }))
   );
   mods.forEach((m) => {
-    const mk = resolveMat(p, p.modules.find((x) => x.id === m.id) || {}, 'body');
+    const mod = p.modules.find((x) => x.id === m.id) || {};
+    const mk = resolveMat(p, mod, 'body');
     m.rows.forEach((r, i) => {
       if (i === 0) return;
-      out.push(prim(m.x0, m.x1, r.y1 - tc, r.y1, 0, P - 1, { mat: mk, grain: 'x', part: 'shelf' }));
+      /* The shelf board is the row's own when the atelier glazed it, and the slab is as thick as that
+       * board: an 8 mm pane drawn at 18 mm is a shelf the tracer would shade as a board with a chant. */
+      const rk = rowBoard(p, mod, r);
+      const th = rk === mk ? tc : cm(board(rk).t);
+      out.push(prim(m.x0, m.x1, r.y1 - th, r.y1, 0, P - 1, { mat: rk, grain: 'x', part: 'shelf' }));
     });
   });
 }

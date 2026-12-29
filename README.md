@@ -101,7 +101,7 @@ C'est le contrôle à passer avant et après toute retouche matière, lumière o
 | Fichier | Rôle |
 | --- | --- |
 | `src/core/model.js` | arborescence du projet, valeurs par défaut, **stock de chutes** et `hydrate()` des anciens fichiers |
-| `src/core/materials.js` | **catalogue de 21 panneaux** : code, épaisseur, prix MAD/m², aspect (uni / bois / pierre / miroir) et `faceInk()` |
+| `src/core/materials.js` | **catalogue de 22 panneaux** : code, épaisseur, prix MAD/m², aspect (uni / bois / pierre / miroir / vitre), `faceInk()`, `isGlass()` |
 | `src/core/geometry.js` | normalisation, implantation, **nomenclature/débit**, `drawerBox()`, ferrures, cinématique des portes, `composition()`, `cutOffsets()`, `nextCut()`, `roomOf()` / `fmtM()` (la pièce, en cm bruts et en mètres affichés), **`cm()` : seul passage mm → cm** |
 | `src/core/props.js` | placement déterministe du linge (penderie, piles, paniers, réserves, chaussures) |
 | `src/core/views.js` | isométrique, vue de face, coupes A-A à D-D, plan (SVG) + rendu procédural, largeurs papier, `heroTracks()` et le plancher d'encre `inkFloor()` / `guardInk()`, `guardBidi()` qui isole chaque groupe de cotes peint |
@@ -469,10 +469,51 @@ ont tenu à 0 px avant même d'ajouter la douzième.
   panneau clair, granuleux, qui renvoie la bande LED en nappe ; le fond miroir est **plus sombre, plus
   lisse, avec un dégradé vertical** — la plaque ne diffuse plus, elle renvoie, et à angle rasant (le
   cadre az 16 d'une 4K) une glace de dressing doit être sombre : c'est la Fresnel, pas un défaut.
-- **La vitre n'est pas encore là.** Un rayon de verre (رف زجاجي 8 mm) demande une lobe diélectrique
-  avec réfraction — Snell, normale retournée à la sortie, `f0 = 0,04`, les deux faces de la boîte — que
-  `trace.js` ne possède pas : `bsdfEval` n'a que diffus, spéculaire et vernis. C'est le prochain
-  morceau du §3, et il touche au moteur, pas au catalogue.
+- **Le débit du verre est déjà là, pas son rendu.** Un rayon vitré (`VTR-8`, رف زجاجي 8 mm) se choisit
+  aujourd'hui **sur la rangée**, se débite à 8 mm, se niche sur sa propre feuille et se facture sur la
+  table du comptoir — la section suivante. Ce qui manque, c'est la **lobe diélectrique** dans `trace.js` :
+  Snell, normale retournée à la sortie, `f0 = 0,04`, les deux faces de la boîte, que le tracer ne possède
+  pas (`bsdfEval` n'a que diffus, spéculaire et vernis). Le dessin SVG, lui, montre une vitre depuis le
+  dégradé diagonal `G` ; le moteur, non. C'est le prochain morceau du §3, et il touche au moteur.
+
+## Le rayon vitré · رف زجاجي 8 mm
+
+Le miroir entrait par un rôle ; le verre **n'en a pas**. `MAT_ROLES` filtre par épaisseur — caisse et
+porte `15 ≤ t ≤ 19`, fond `t ≤ 5`, tiroir `15|18` — et une vitre de 8 mm ne répond à aucun de ces
+intervalles. Plutôt que d'inventer un rôle `glass` et de monter `SCHEMA`, la couture est **un champ de
+plus sur la rangée** : `rows[].mat`, vide = « comme la colonne ». `hydrate()` propage `...r`, donc une
+ancienne sauvegarde sans la clé se comporte exactement comme avant — `quote(base())` et
+`quote(hydrate(JSON.stringify(base())))` sont `deepEqual`, et c'est une assertion.
+
+- **Une couture, trois lecteurs.** `rowBoard(p, mod, r)` dans `geometry.js` est le seul endroit qui décide
+  de la matière d'une rangée ; `cutList`, `views.js` (les polygones du dessus de l'axonométrie) et
+  `scene.js` (le prim de l'étagère) l'appellent. Si l'un des trois lisait `resolveMat(...,'body')` en
+  propre, le devis mentirait sur l'épaisseur pendant que le dessin la montre — c'est arrivé pendant la
+  mise au point, la planche ne sortait pas du tout de la verrière.
+- **Un verre se débite, il ne se travaille pas.** `edges: {}` → `et: 0` → `panelStats` ne compte **aucun
+  mètre linéaire de chant** (le polissage est dans le prix de la feuille) ; `holes: 0` et
+  `panelHoles()` filtré par `!isGlass(item.mat)` → le fichier CNC et le DXF de perçage reçoivent **un
+  contour seul**, comme la feuille d'un vitrier. Quatre trous ⌀5 de taquets dans une vitre, c'est une
+  fissure au premier pull chargé.
+- **Le reste suit tout seul** : `isGrained('vitre8') === false` laisse la pièce tourner librement au
+  nesting, `nest()` groupe déjà par `pv.mat` (le verre a sa propre feuille sans rien demander),
+  `sheetOf()` honore `sheetW/sheetH` — **214 × 305**, le format haut que vend le vitrier, pas le 280 du
+  mélaminé — et `faceInk()` range le verre avec les faces claires pour que la cote reste à l'encre noire.
+- **Hypothèses de marché, à ajuster par atelier** : float 8 mm, **320 MAD/m² poli**, feuille 214 × 305.
+  Une rangée vitrée sur le projet par défaut donne `117,3 × 59 × 8`, `et=0 ml=0 holes=0 grain=null`, et
+  une ligne `1 × 6,5 m² · 320 MAD → 2 080 MAD`. ⚠ **C'est une feuille entière** : le vitrier vend au
+  format, donc vitrer *un seul* rayon consomme 6,5 m² si la chute ne sert pas. C'est le `reuseM2`/`saved`
+  de la table du comptoir qui doit le montrer, pas un prix au détail inventé ici.
+- **Le dessin SVG a sa branche** : `skin()` peint un dégradé diagonal `G` (reflet, teinte
+  de frôlement `#a9cfc4`, dos), refuse le `feTurbulence` sur la fréquence `'0 0'` — le prédicat `wood` est
+  écrit **en avant** (`kind === 'wood' || kind === 'stone'`) précisément pour qu'un `kind` nouveau ne
+  glisse pas dans le granuleux par défaut — et l'axonométrie pose le dessus d'étagère en
+  `fill-opacity="0.4"` : on regarde **à travers**, pas dessus.
+- **Vérifié** : `tests/materials.test.js` (« a row can be a pane, and a pane is cut rather than worked »)
+  sur les chiffres ci-dessus, et `.e2e/smoke.mjs` sélectionne une rangée shelf dans le navigateur, voit
+  `/vitre8` dans le sélecteur, `VTR-8` arriver sur la table du fournisseur, remet vide et retrouve la
+  facture au caractère près. **Isolé** : aucun projet par défaut ne porte de vitre, les douze planches
+  dorées sont restées à 0 px.
 
 ## Hypothèses de calcul (à ajuster par atelier)
 
@@ -1122,3 +1163,19 @@ la paire de **50 cm** (les six autres longueurs viennent du catalogue).
   plaque **miroir** conductrice qui réfléchit la pièce par rebond GGX) :
   pas de réfraction — le vitrage traversant n'y est pas encore — assez pour juger une porte, pas pour un rendu marketing.
 - Le linge est cosmétique : il ne réduit pas le volume utile ni ne change le devis.
+- **Deux lignes du §3 sont abandonnées, et voici pourquoi elles ne sont pas des oublis.**
+  - *« cartes 1K/2K compressées (Basis/KTX2 ou lazy PNG) avec gestion mémoire GPU »* : il n'y a **aucune
+    carte à compresser**. Aucune texture n'est chargée ni stockée — le bois, le tissu, la pierre et le
+    miroir sont évalués par `surfaceColor()`/`bumpNormal()` au pixel, à partir de la graine du panneau.
+    Basis/KTX2 est un format de *transport* pour des bitmaps : l'introduire signifierait télécharger des
+    fichiers (donc casser `npm run offline` et le HTML double-cliquable, qui est la contrainte n° 1 du
+    projet) pour remplacer un calcul qui coûte ~40 µs/pixel et 0 octet de dépôt. La vraie pression
+    mémoire du tracer est les pools (`rgbPool`/`rdPool`), pas des textures.
+  - *« AO : SSAO léger en prévisualisation + AO cuit dans la finale »* : le chemin final **résout déjà
+    l'occlusion par les rebonds** — chaque surface tire une lampe par `nextEgg` plus un rebond GGX
+    récursif, donc l'angle fermé d'une caisse pleine est sombre parce que la lumière n'y revient pas,
+    pas parce qu'un écran l'a assombri. Un SSAO ajouterait un buffer de profondeur et un flou
+    *d'écran* : sur ce projet il peindrait exactement les artefacts de bord que §2.3 demande de faire
+    disparaître (les chants de 18 mm et les cloisons) et noircirait le joint legitimately dark d'une
+    traverse encastrée. Ce qui manque vraiment — et qui est en cours — c'est la **lobe diélectrique**
+    (verre traversant), pas une approximation d'occlusion.

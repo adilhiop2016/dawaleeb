@@ -6,7 +6,7 @@ import { quote, invoice, hardwareRows } from './core/price.js';
 import * as V from './core/views.js';
 import { t } from './core/i18n.js';
 import { downloadCsv, printPage, printDevis, printLabels, printWeek, printScenario } from './core/export.js';
-import { BOARDS, board, matPrice, resolveMat, SHEET_PRESETS, sheetOf, isGrained, faceInk } from './core/materials.js';
+import { BOARDS, board, matPrice, resolveMat, SHEET_PRESETS, sheetOf, isGrained, isGlass, faceInk } from './core/materials.js';
 import { KIT_KEY, readKit, writeKit, kitGap, kitDeduct } from './core/kit.js';
 import {
   readClients, writeClients, upsertClient, clientStats, nextRef,
@@ -737,7 +737,12 @@ function swatch(look) {
    * reflection of float glass goes green. */
   const bg = L.kind === 'mirror'
     ? `linear-gradient(118deg,#ffffff 0 9%,${L.base} 9% 33%,${L.vein} 33% 44%,${L.base} 44% 63%,${L.dark} 100%)`
-    : L.kind === 'solid'
+    : L.kind === 'glass'
+      /* A pane at counter size cannot be shown by colour — it is nearly white. What sells it as glass is a
+       * hard highlight over a cool wash with the green of the arrêture in the low corner, and the chip is
+       * kept pale so it never reads as another grey melamine. */
+      ? `linear-gradient(122deg,#ffffff 0 14%,${L.base} 14% 40%,${L.vein} 40% 47%,${L.base} 47% 78%,${L.dark} 100%)`
+      : L.kind === 'solid'
       ? `linear-gradient(150deg,${L.base},${L.dark})`
       : `repeating-linear-gradient(${L.kind === 'stone' ? '42deg' : '88deg'},${L.base} 0 4px,${L.vein} 4px 5px,${L.base} 5px 9px,${L.dark} 9px 10px)`;
   return `<span class="sw" style="background:${bg};border-color:${L.edge}"></span>`;
@@ -838,7 +843,7 @@ function rdSig() {
   const r = state.room || {};
   return [g.L, g.H, g.P, g.panel, g.back, g.plinth, g.doorType, g.hingeType, JSON.stringify(g.mat),
     `${r.on ? `${r.L}/${r.D}/${r.H}/${r.off}/${r.wall}` : 'no-room'}`,
-    state.modules.map((m) => `${m.w}/${m.open}/${m.doors}/${JSON.stringify(m.mat || {})}/${m.rows.map((r) => `${r.type}:${r.h}:${r.qty || 1}:${r.depth || ''}`).join(',')}`).join(';')].join('|');
+    state.modules.map((m) => `${m.w}/${m.open}/${m.doors}/${JSON.stringify(m.mat || {})}/${m.rows.map((r) => `${r.type}:${r.h}:${r.qty || 1}:${r.depth || ''}:${r.mat || ''}`).join(',')}`).join(';')].join('|');
 }
 
 function renderCard() {
@@ -997,12 +1002,32 @@ function selectedCard() {
         ? `اللي غادي يتقصّص: واجهة ${box.fw}×${box.fh} · جوانب ${box.depth}×${box.sideH} · قاع ${box.bottomW}×${box.bottomD} (${box.solid ? 'لوح 15mm' : 'ظهر 3mm'}) — السكة بـ ${box.depth} سم.`
         : `Débit : façade ${box.fw}×${box.fh} · côtés ${box.depth}×${box.sideH} · fond ${box.bottomW}×${box.bottomD} (${box.solid ? 'panneau 15 mm' : 'MDF 3 mm'}) — glisse de ${box.depth} cm.`}</div>` : ''}`;
   }
+  /* A shelf can be a pane. The choice belongs to the row and not to a material role because a wardrobe is
+   * never glazed through — the shop keeps quoting the carcass in melamine and adds «رف زجاجي 8 mm» to one
+   * column — and because an 8 mm board answers no role's thickness filter. Empty means "same board as the
+   * module", which is what every row built before this option existed carries. */
+  let rowMatCtl = '';
+  if (r.type === 'shelf' || r.type === 'shoe') {
+    const glasses = Object.entries(BOARDS).filter(([k]) => isGlass(k));
+    if (glasses.length) {
+      const cur = BOARDS[r.mat] ? r.mat : '';
+      rowMatCtl = `
+      <label class="f">${AR ? 'لوح الرفّ' : 'Plateau de la rangée'}<select data-bind="modules.${sel.m}.rows.${sel.r}.mat">
+        <option value="" ${!cur ? 'selected' : ''}>${AR ? 'كمّل الوحدة' : 'Comme la colonne'}</option>
+        ${glasses.map(([k, b]) => `<option value="${k}" ${cur === k ? 'selected' : ''}>${AR ? b.ar : b.fr}</option>`).join('')}
+      </select></label>
+      ${cur ? `<div class="mut" style="margin-top:4px">${AR
+        ? `الرفّ كيتقصّص ${board(cur).t} mm، بلا حافة PVC ولا ثقاب دبابيز — التصقيل داخل فالثمن.`
+        : `Débité en ${board(cur).t} mm, sans chant PVC ni perçage — poli compris dans le prix.`}</div>` : ''}`;
+    }
+  }
   return `<div class="card" style="margin-top:12px">
     <h3>${AR ? 'العنصر المحدّد' : 'Élément sélectionné'} — ${lbl(r.type)} (${AR ? 'الوحدة' : 'Col.'} ${sel.m + 1})</h3>
     <div class="row">
       <label class="f">${AR ? 'النوع' : 'Type'}<select data-bind="modules.${sel.m}.rows.${sel.r}.type">${Object.keys(TYPE_LABEL).map((ty) => `<option value="${ty}" ${r.type === ty ? 'selected' : ''}>${lbl(ty)}</option>`).join('')}</select></label>
       <label class="f">${AR ? 'الارتفاع' : 'Hauteur'}<input type="number" data-bind="modules.${sel.m}.rows.${sel.r}.h" value="${r.h}"></label>
       ${r.type === 'drawer' ? `<label class="f">${AR ? 'العدد' : 'Quantité'}<input type="number" min="1" max="6" data-bind="modules.${sel.m}.rows.${sel.r}.qty" value="${r.qty || 1}"></label>` : ''}
+      ${rowMatCtl}
       ${drawerCtl}
       <label class="f"><input type="radio" name="flex" data-act="flex" data-m="${sel.m}" data-r="${sel.r}" ${state.flexRow === r.id ? 'checked' : ''}>${AR ? 'عنصر مرن (يمتص الفرق)' : 'Élément flexible'}</label>
     </div>

@@ -17,7 +17,7 @@ const DRAWER_BOX = 8; // la façade dépasse la caisse du tiroir de 8 cm
 const SLIDE_OVERLAP = 6;
 const clone = (o) => JSON.parse(JSON.stringify(o));
 
-import { board, resolveMat, isGrained, EDGE_TYPES, EDGE_DEFAULT, EDGE_LABELS } from './materials.js';
+import { BOARDS, board, resolveMat, isGrained, isGlass, EDGE_TYPES, EDGE_DEFAULT, EDGE_LABELS } from './materials.js';
 
 // A drawer row's h is the whole bank; each front shares it with reveals.
 export function drawerFrontH(r) {
@@ -221,17 +221,24 @@ export function cutList(p) {
 
   mods.forEach((m) => {
     const mKey = resolveMat(p, (p.modules || []).find((x) => x.id === m.id), 'body');
+    /* A row may carry its own panel, which is how «رف زجاجي 8 mm» exists without a new material role: the
+     * shelf takes the board's thickness rather than the carcass's, and a pane is neither banded nor
+     * drilled — no PVC metre, and no 5 mm pilot in the DXF that a saw would shatter. Every other row keeps
+     * the module board and the numbers an old project was quoted with. */
+    const rowPiece = (r) => {
+      const key = rowBoard(p, (p.modules || []).find((x) => x.id === m.id), r);
+      return isGlass(key) ? { t: board(key).t, mat: key, edges: {}, holes: 0 } : { t, mat: key, edges: { front: true }, holes: 4 };
+    };
     m.rows.forEach((r, i) => {
       if (i === 0) return;
       add({
-        kind: 'shelf', fr: 'Plateau', ar: 'رفّ', moduleId: m.id, qty: 1, w: r1(m.w), h: sd, t, mat: mKey,
-        edges: { front: true }, holes: 4, at: r.y1,
+        kind: 'shelf', fr: 'Plateau', ar: 'رفّ', moduleId: m.id, qty: 1, w: r1(m.w), h: sd, ...rowPiece(r), at: r.y1,
       });
     });
     m.rows.filter((r) => r.type === 'shoe').forEach((r) =>
       add({
         kind: 'shoe', fr: 'Casier chaussure', ar: 'رفّ أحذية', moduleId: m.id, qty: 1,
-        w: r1(m.w), h: r1(sd * 0.6), t, mat: mKey, edges: { front: true }, holes: 4, at: r.y0,
+        w: r1(m.w), h: r1(sd * 0.6), ...rowPiece(r), at: r.y0,
       })
     );
     add({
@@ -302,6 +309,13 @@ export { EDGE_TYPES, EDGE_DEFAULT, EDGE_LABELS };
 export function edgeTypeOf(p, kind) {
   const v = Number(p && p.edgeTypes && p.edgeTypes[kind]);
   return EDGE_TYPES.includes(v) ? v : EDGE_DEFAULT;
+}
+
+/* The board one row is cut from: its own when the atelier picked one (a pane), the module's otherwise.
+ * Exported because the cut list, the drawing and the tracer must not disagree about which shelf is glass —
+ * a quote that bills a pane while the picture paints melamine is the kind of lie this app cannot carry. */
+export function rowBoard(p, mod, r) {
+  return r && BOARDS[r.mat] ? r.mat : resolveMat(p, mod, 'body');
 }
 
 function withM2(item, type) {

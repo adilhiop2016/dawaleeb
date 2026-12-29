@@ -1,5 +1,5 @@
 import { cutList, doorHinges } from './geometry.js';
-import { board } from './materials.js';
+import { board, isGlass } from './materials.js';
 
 const MM = 10;
 export const DRILL = {
@@ -48,7 +48,10 @@ export function panelHoles(item, opts = {}) {
     if (full) pinRows(L).forEach((x) => ys.forEach((y) => push(x, y, 1)));
     else [DRILL.pinFirst, L / 2, L - DRILL.pinFirst].forEach((x) => ys.forEach((y) => push(x, y, 1)));
     cupPositions(L).forEach((d) => push(d, DRILL.cupFromSideEdge, 2));
-  } else if (HORIZONTAL.includes(item.kind)) {
+  } else if (HORIZONTAL.includes(item.kind) && !isGlass(item.mat)) {
+    /* A glass plateau is cut and polished, never bored: the four ⌀5 pin holes a melamine shelf gets would
+     * start a crack at the first loaded sweater, and a saw hitting one of them shatters the pane. The
+     * piece reaches the CNC file as an outline only, which is what a glazier's nesting sheet looks like. */
     [DRILL.pinFromEdge, L - DRILL.pinFromEdge].forEach((x) =>
       [DRILL.pinFromEdge, W - DRILL.pinFromEdge].forEach((y) => push(x, y, 1))
     );
