@@ -421,6 +421,53 @@ export function occluded(bvh, ro, rd, tMax) {
   return false;
 }
 
+/* A glass plateau must not black out the compartment under it, which is what a binary visibility test
+ * does to a lamp seen through a pane. This is the same walk with one extra law: it stops at the first
+ * *opaque* board, and every pane it passes multiplies the light by its own absorption over the path the
+ * ray actually travels inside that box — 2·extent along the hit axis, divided by how squarely the ray
+ * crosses it. Only reached when the scene contains a pane, so every project without one pays nothing
+ * and every frame already delivered stays bit-identical. */
+const SH_HIT = { t: 0, i: -1, axis: 0, n: [0, 0, 0], p: [0, 0, 0] };
+const SH_O = [0, 0, 0];
+const SH_D = [0, 0, 0];
+const SH_T = [1, 1, 1];
+
+export function shadowTint(scene, ro, rd, tMax) {
+  let tr = 1;
+  let tg = 1;
+  let tb = 1;
+  SH_O[0] = ro[0];
+  SH_O[1] = ro[1];
+  SH_O[2] = ro[2];
+  SH_D[0] = rd[0];
+  SH_D[1] = rd[1];
+  SH_D[2] = rd[2];
+  let left = tMax;
+  for (let k = 0; k < 3; k++) {
+    const hit = intersect(scene.bvh, SH_O, SH_D, SH_HIT, left);
+    if (hit < 0) break;
+    const p = scene.prims[SH_HIT.i];
+    const m = materialOf(p);
+    if (!m.transmit) return null;
+    const along = Math.abs(SH_D[0] * SH_HIT.n[0] + SH_D[1] * SH_HIT.n[1] + SH_D[2] * SH_HIT.n[2]);
+    const inner = Math.min(80, (2 * p.e[SH_HIT.axis]) / Math.max(0.08, along));
+    const s = m.absorb || GLASS_ABSORB;
+    tr *= Math.exp(-s[0] * inner);
+    tg *= Math.exp(-s[1] * inner);
+    tb *= Math.exp(-s[2] * inner);
+    const step = SH_HIT.t + inner + 0.2;
+    if (!(step > 0) || step >= left) break;
+    SH_O[0] += SH_D[0] * step;
+    SH_O[1] += SH_D[1] * step;
+    SH_O[2] += SH_D[2] * step;
+    left -= step;
+  }
+  SH_T[0] = tr;
+  SH_T[1] = tg;
+  SH_T[2] = tb;
+  return SH_T;
+}
+
 /* Normal from the entry axis recorded by the last hitBox call, turned back into world space.
  * local x → u = (cosθ, 0, sinθ) and local z → w = (−sinθ, 0, cosθ). */
 function boxNormal(p, px, py, pz, out) {
@@ -480,6 +527,13 @@ const phase = (s) => {
   return (h >>> 0) % 9973;
 };
 
+/* Beer-Lambert for the glazed row. Float glass is not clear: at 8 mm it passes roughly 88/90/83 % of
+ * the light that reaches it, and the shortfall is per centimetre of *path inside the pane* — so the
+ * absorption is a coefficient, and the green a shelf shows at the far end of a long grazing look is the
+ * same law that barely tints it head-on. Measured at the pane, not invented per board. */
+export const GLASS_ABSORB = [0.16, 0.132, 0.233];
+export const GLASS_IOR = 1.5;
+
 const cache = new Map();
 export function materialOf(p) {
   const toneKey = p.tone && !p.mat
@@ -532,13 +586,22 @@ export function materialOf(p) {
        * `metal: true` is what kills the diffuse — a grey diffuse term on a mirror is a wall. */
       metal: L.kind === 'mirror',
       kind: L.kind || 'solid',
-      rough: L.kind === 'mirror' ? 0.03 : Math.max(0.08, (0.66 - sheen * 0.52) * 0.75),
-      spec: L.kind === 'mirror' ? 1 : 0.05 + sheen * 0.55,
+      /* Polished float is the one thing in the catalogue you see *through*, so it gets a lobe rather
+       * than a colour: `transmit` opens the refraction branch in `shade`, `ior` 1.5 is soda-lime glass
+       * (and `f0` 0.04 is what that index says at normal incidence — the same number the varnish lobe
+       * already uses), and `absorb` is per centimetre of path inside the pane, which is why the green
+       * of a glass shelf deepens where the ray travels longer instead of being a tint on the face. */
+      transmit: L.kind === 'glass' ? 1 : 0,
+      ior: L.kind === 'glass' ? GLASS_IOR : 0,
+      f0: L.kind === 'glass' ? 0.04 : null,
+      absorb: L.kind === 'glass' ? GLASS_ABSORB : null,
+      rough: L.kind === 'mirror' || L.kind === 'glass' ? 0.03 : Math.max(0.08, (0.66 - sheen * 0.52) * 0.75),
+      spec: L.kind === 'mirror' ? 1 : L.kind === 'glass' ? 0.6 : 0.05 + sheen * 0.55,
       /* A laqué door is a colour under a varnish, not a colour: the varnish is a second, much tighter
        * lobe that follows the view rather than the wood. Without it a brillant front reads as a matte
        * panel with a hot spot, which is the difference between furniture and a painted board. */
       coat: L.kind === 'mirror' ? 0 : sheen >= 0.55 ? Math.min(1, (sheen - 0.55) / 0.4) : 0,
-      bump: L.kind === 'wood' ? 0.75 : L.kind === 'stone' ? 0.5 : L.kind === 'mirror' ? 0 : 0.14,
+      bump: L.kind === 'wood' ? 0.75 : L.kind === 'stone' ? 0.5 : L.kind === 'mirror' || L.kind === 'glass' ? 0 : 0.14,
       // where the cathedral arcs open on this board — per catalogue code, so two doors of the same
       // foil do not print the same figure side by side like a wallpaper repeat
       ringC: 3 + ((L.seed || 11) % 7),
@@ -813,7 +876,20 @@ export function prepare(scene, opts = {}) {
   }
   scene.bvh = buildBvh(scene.prims);
   scene.keyLights = scene.lights.slice(0, 2);
+  /* Once per frame: the boxes a shadow ray could pass through. A ray that misses every one of them
+   * takes the old early-out walk, so a glazed row costs the nearest-hit descent only on the rays that
+   * actually cross glass rather than on every light sample in the frame. */
+  scene.glass = scene.prims.some((pr) => !!materialOf(pr).transmit);
+  scene.panes = scene.glass ? scene.prims.filter((pr) => !!materialOf(pr).transmit) : null;
   return scene;
+}
+
+function crossesPane(scene, ro, rd, tMax) {
+  for (const pr of scene.panes) {
+    const a = pr.aabb;
+    if (slabHit(a[0], a[1], a[2], a[3], a[4], a[5], ro[0], ro[1], ro[2], rd[0], rd[1], rd[2], tMax)) return true;
+  }
+  return false;
 }
 
 /* Filmic shoulder + gamma. Without tone mapping every white panel clips into a flat blob and the
@@ -881,6 +957,34 @@ function ggxPdf(D, NdV, VdH, a) {
 function fresnel(f0, VdH) {
   const m = Math.pow(1 - Math.max(0, VdH), 5);
   return f0 + (1 - f0) * m;
+}
+
+/* Fresnel for a dielectric interface, exact rather than Schlick. The (1−cos)⁵ form cannot say what
+ * happens on the *inside* of a pane, and the inside is where a glass shelf does its most glassy thing:
+ * past 41.8° the ray cannot leave, and the far face becomes a mirror along the length of the row. */
+export function fresnelDielectric(ci, ct, n1, n2) {
+  const rs = (n1 * ci - n2 * ct) / (n1 * ci + n2 * ct);
+  const rp = (n1 * ct - n2 * ci) / (n1 * ct + n2 * ci);
+  return (rs * rs + rp * rp) * 0.5;
+}
+
+/* Snell as a vector formula. `nx,ny,nz` must face the incoming ray (so the dot product is negative) and
+ * `eta` is ηi/ηt. On total internal reflection the direction comes back mirrored and the function says
+ * false — the caller keeps the same weight, because at that point the interface reflects everything. */
+export function refractDir(ix, iy, iz, nx, ny, nz, eta, out) {
+  const ci = -(ix * nx + iy * ny + iz * nz);
+  const k = eta * eta * (1 - ci * ci);
+  if (k > 1) {
+    out[0] = ix + 2 * ci * nx;
+    out[1] = iy + 2 * ci * ny;
+    out[2] = iz + 2 * ci * nz;
+    return false;
+  }
+  const ct = Math.sqrt(1 - k);
+  out[0] = eta * ix + (eta * ci - ct) * nx;
+  out[1] = eta * iy + (eta * ci - ct) * ny;
+  out[2] = eta * iz + (eta * ci - ct) * nz;
+  return true;
 }
 
 let BR0 = 0;
@@ -1062,9 +1166,11 @@ export function shade(scene, ro, rd, rng, depth, out, prefound, gout) {
   surfaceColor(p, mat, hit.p[0], hit.p[1], hit.p[2], alb, fine);
   /* The thin faces of a board carry the PVC band, not the foil. `thin` is the axis the board was
    * cut to (18 mm for a côté, 3 mm for a fond), so any face square to another axis is an edge the
-   * atelier bands — edge colour, and the slightly wetter gloss real chant has. */
+   * atelier bands — edge colour, and the slightly wetter gloss real chant has. A glazed row is the
+   * one thin board that gets no band: the shop polishes its arris instead, so the sides stay glass. */
+  const glass = !!mat.transmit;
   const thin = p.thin;
-  const onEdge = thin != null && p.e[thin] <= 2.6 && hit.axis !== thin;
+  const onEdge = !glass && thin != null && p.e[thin] <= 2.6 && hit.axis !== thin;
   if (onEdge) {
     alb[0] += (mat.edge[0] - alb[0]) * 0.88;
     alb[1] += (mat.edge[1] - alb[1]) * 0.88;
@@ -1113,13 +1219,16 @@ export function shade(scene, ro, rd, rng, depth, out, prefound, gout) {
   let ob = 0;
   const metal = mat.metal;
   const coat = mat.coat || 0;
-  const pCoat = coat > 0 ? Math.min(0.4, coat * 0.35) : 0;
-  const pSpec = metal ? 1 - pCoat : (1 - pCoat) * Math.min(0.75, 0.05 + spec * 0.55);
-  const pDiff = Math.max(0, 1 - pCoat - pSpec);
+  const pCoat = glass ? 0 : coat > 0 ? Math.min(0.4, coat * 0.35) : 0;
+  /* A pane has no diffuse term to speak of: light leaves it either reflected (the GGX lobe below, whose
+   * bsdfEval pdf then stays honest) or transmitted (the branch after the ambient), and the split between
+   * them is the interface's own Fresnel rather than a roulette. */
+  const pSpec = glass ? 1 : metal ? 1 - pCoat : (1 - pCoat) * Math.min(0.75, 0.05 + spec * 0.55);
+  const pDiff = glass ? 0 : Math.max(0, 1 - pCoat - pSpec);
   const a = Math.max(0.0016, rough * rough);
   const roughC = coat > 0 ? Math.max(0.07, 0.07 + (1 - coat) * 0.18) : rough;
   const ac = coat > 0 ? Math.max(0.0025, roughC * roughC) : a;
-  const f0 = Math.min(0.16, 0.03 + spec * 0.12);
+  const f0 = mat.f0 != null ? mat.f0 : Math.min(0.16, 0.03 + spec * 0.12);
   const lights = depth === 0 ? scene.lights : scene.keyLights;
 
   // Bounces only see the two studio lamps. A strip light inside a column barely contributes to the
@@ -1161,7 +1270,12 @@ export function shade(scene, ro, rd, rng, depth, out, prefound, gout) {
       srd[0] = lx;
       srd[1] = ly;
       srd[2] = lz;
-      if (occluded(scene.bvh, sro, srd, d - 0.25)) continue;
+      let sh = null;
+      if (scene.panes && crossesPane(scene, sro, srd, d - 0.25)) {
+        const st = shadowTint(scene, sro, srd, d - 0.25);
+        if (!st) continue;
+        sh = st;
+      } else if (occluded(scene.bvh, sro, srd, d - 0.25)) continue;
       /* Area-light roughness capture. A 60 × 80 softbox is ~0.04 sr wide from the door front, but a
        * GGX lobe polished to rough 0.16 reflects it as a razor: two light samples per pixel either
        * land dead on the highlight or miss it entirely, which is how a handle loses its sheen and a
@@ -1175,9 +1289,15 @@ export function shade(scene, ro, rd, rng, depth, out, prefound, gout) {
       const pdfLight = d2 / (li.area * LdN);
       const mis = pdfLight / (pdfLight + BPDF);
       const w = solid * lightWeight * NdL * mis;
-      or += li.lr * BR0 * w;
-      og += li.lg * BR1 * w;
-      ob += li.lb * BR2 * w;
+      if (sh) {
+        or += li.lr * BR0 * w * sh[0];
+        og += li.lg * BR1 * w * sh[1];
+        ob += li.lb * BR2 * w * sh[2];
+      } else {
+        or += li.lr * BR0 * w;
+        og += li.lg * BR1 * w;
+        ob += li.lb * BR2 * w;
+      }
     }
   }
 
@@ -1187,10 +1307,65 @@ export function shade(scene, ro, rd, rng, depth, out, prefound, gout) {
   const amb = rgbPool[ENVC];
   envColor(scene.env, Nx, Ny, Nz, amb);
   const sheen = (mat.sheen || 0) * Math.pow(1 - NdV, 3) * 0.55;
-  const kenv = metal ? 0.18 : (0.55 * NdV + sheen) * (1 - coat * 0.35);
+  const kenv = glass ? 0 : metal ? 0.18 : (0.55 * NdV + sheen) * (1 - coat * 0.35);
   or += ar * amb[0] * kenv;
   og += ag * amb[1] * kenv;
   ob += ab * amb[2] * kenv;
+
+  /* The second face, which is what makes a glazed row a glazed row instead of a pale board: Snell in,
+   * the far wall of the box found by one more descent, Snell out, and the light beyond weighted by what
+   * the two interfaces give back and by the absorption over the centimetres the ray spends inside. The
+   * η² etendue factors a plate costs at each face cancel across the pair, so the term carries Fresnel
+   * and Beer-Lambert only. Always traced, never rouetted — a shelf that arrives speckled is worse than a
+   * shelf that costs one extra path. */
+  if (glass) {
+    const ior = mat.ior || GLASS_IOR;
+    const eta = 1 / ior;
+    const ci1 = Math.max(0.02, -(rd[0] * Gx + rd[1] * Gy + rd[2] * Gz));
+    const sin1 = eta * eta * (1 - ci1 * ci1);
+    const F1 = fresnelDielectric(ci1, sin1 < 1 ? Math.sqrt(1 - sin1) : ci1, 1, ior);
+    const d1 = rdPool[depth + 1];
+    const o1 = roPool[depth + 1];
+    const face2 = hitPool[depth + 1];
+    if (sin1 < 1) {
+      refractDir(rd[0], rd[1], rd[2], Gx, Gy, Gz, eta, d1);
+      o1[0] = hx - Gx * 0.12;
+      o1[1] = hy - Gy * 0.12;
+      o1[2] = hz - Gz * 0.12;
+      if (intersect(scene.bvh, o1, d1, face2, 1e6) === hit.i && face2.t > 0) {
+        const n2x = face2.n[0];
+        const n2y = face2.n[1];
+        const n2z = face2.n[2];
+        const inner = face2.t + 0.12;
+        const ci2 = Math.max(0.02, d1[0] * n2x + d1[1] * n2y + d1[2] * n2z);
+        const sin2 = ior * ior * (1 - ci2 * ci2);
+        const F2 = sin2 < 1 ? fresnelDielectric(ci2, Math.sqrt(1 - sin2), ior, 1) : 1;
+        const sig = mat.absorb || GLASS_ABSORB;
+        /* Past 41.8° the far face stops handing light back and returns all of it to the inside, so the
+         * weight of the continuation is the reflection rather than the transmission: the ray below is
+         * mirrored, and a pane that keeps what it was given is exactly what a glazed shelf edge looks like. */
+        const tPair = (1 - F1) * (sin2 < 1 ? 1 - F2 : 1);
+        o1[0] += d1[0] * face2.t + n2x * 0.12;
+        o1[1] += d1[1] * face2.t + n2y * 0.12;
+        o1[2] += d1[2] * face2.t + n2z * 0.12;
+        /* refractDir reads its direction as plain numbers, so writing the exit ray back over the
+         * internal one is safe — and it keeps the child on the pools[depth+1] slot the rest of the
+         * kernel already hands to depth+1, instead of borrowing the slot it will scratch into. */
+        if (sin2 < 1) refractDir(d1[0], d1[1], d1[2], -n2x, -n2y, -n2z, ior, d1);
+        else {
+          d1[0] = d1[0] + 2 * ci2 * n2x;
+          d1[1] = d1[1] + 2 * ci2 * n2y;
+          d1[2] = d1[2] + 2 * ci2 * n2z;
+        }
+        const sub2 = rgbPool[depth + 1];
+        if (depth + 1 >= scene.bounces) envColor(scene.env, d1[0], d1[1], d1[2], sub2);
+        else shade(scene, o1, d1, rng, depth + 1, sub2);
+        or += sub2[0] * tPair * Math.exp(-sig[0] * inner);
+        og += sub2[1] * tPair * Math.exp(-sig[1] * inner);
+        ob += sub2[2] * tPair * Math.exp(-sig[2] * inner);
+      }
+    }
+  }
 
   if (depth >= scene.bounces) {
     out[0] = or;

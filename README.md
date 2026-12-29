@@ -469,12 +469,10 @@ ont tenu à 0 px avant même d'ajouter la douzième.
   panneau clair, granuleux, qui renvoie la bande LED en nappe ; le fond miroir est **plus sombre, plus
   lisse, avec un dégradé vertical** — la plaque ne diffuse plus, elle renvoie, et à angle rasant (le
   cadre az 16 d'une 4K) une glace de dressing doit être sombre : c'est la Fresnel, pas un défaut.
-- **Le débit du verre est déjà là, pas son rendu.** Un rayon vitré (`VTR-8`, رف زجاجي 8 mm) se choisit
-  aujourd'hui **sur la rangée**, se débite à 8 mm, se niche sur sa propre feuille et se facture sur la
-  table du comptoir — la section suivante. Ce qui manque, c'est la **lobe diélectrique** dans `trace.js` :
-  Snell, normale retournée à la sortie, `f0 = 0,04`, les deux faces de la boîte, que le tracer ne possède
-  pas (`bsdfEval` n'a que diffus, spéculaire et vernis). Le dessin SVG, lui, montre une vitre depuis le
-  dégradé diagonal `G` ; le moteur, non. C'est le prochain morceau du §3, et il touche au moteur.
+- **Le verre a maintenant son rendu.** Un rayon vitré (`VTR-8`, رف زجاجي 8 mm) se choisit **sur la
+  rangée**, se débite à 8 mm, se niche sur sa propre feuille et se facture sur la table du comptoir —
+  et depuis ce morceau-ci, `trace.js` le **traverse** : la lobe diélectrique est décrite à la fin de la
+  section suivante.
 
 ## Le rayon vitré · رف زجاجي 8 mm
 
@@ -514,6 +512,55 @@ ancienne sauvegarde sans la clé se comporte exactement comme avant — `quote(b
   `/vitre8` dans le sélecteur, `VTR-8` arriver sur la table du fournisseur, remet vide et retrouve la
   facture au caractère près. **Isolé** : aucun projet par défaut ne porte de vitre, les douze planches
   dorées sont restées à 0 px.
+
+### La lobe dans le tracer · وجهين، IOR 1,5
+
+`trace.js` ne connaissait que diffus, spéculaire et vernis. Le verre ajoute **quatre champs sur la
+matière** (`transmit`, `ior`, `f0`, `absorb`) et une loi : un rayon qui entre dans une vitre en ressort.
+
+- **Deux faces, pas une teinte.** À l'entrée, `refractDir()` applique Snell avec η = 1/1,5 ; la paroi
+  interne est trouvée par **une descente BVH de plus** — `intersect(...) === hit.i`, si c'est encore la
+  même planche c'est bien sa face opposée — puis Snell **en sens inverse** avec η = 1,5. Une plaque à
+  faces parallèles rend exactement la direction d'origine : l'étagère ne décale pas la pièce derrière
+  elle, ce qu'une « vitre » peinte en semi-transparent ne peut pas faire.
+- **Fresnel exacte, pas Schlick.** `fresnelDielectric(ci, ct, n1, n2)` — la forme `(1−cos)⁵` ne dit rien
+  de ce qui se passe **à l'intérieur**, et c'est là qu'une vitre fait le plus de verre : au-delà de
+  **41,8°** le rayon ne peut plus sortir. La face devient miroir, et le poids de la continuation est
+  alors la réflexion `(1−F₁)·1`, non la transmission. C'est la ligne claire qui court au ras d'un plateau
+  vitré vu de face.
+- **Le vert est une loi, pas une couleur.** `GLASS_ABSORB = [0,16 ; 0,132 ; 0,233]` **par centimètre** de
+  trajet réellement parcouru dans la boîte : 8 mm laissent passer ≈ 88 / 90 / 83 %, le bleu part le
+  premier, une tranche vue de chant est verte. Beer-Lambert s'applique sur les deux termes, l'interne
+  comme l'ombre.
+- **Une vitre n'éteint pas la lampe.** `shadowTint()` marche le chemin d'`occluded()` mais s'arrête au
+  premier panneau **opaque** et multiplie la lumière par l'absorption (`2·e[axis] / |d·n|`, trois vitres
+  maximum). Un plateau vitré continue donc d'éclairer le compartiment du dessous, tamisé ; une planche de
+  18 mm le coupe toujours net. Sans ça, une étagère vitrée peignait une ombre rectangulaire sur les
+  vêtements du dessous.
+- **Toujours tracé, jamais roulette.** Le terme de transmission s'ajoute au rebond spéculaire sans tirer
+  de numéro supplémentaire : `pSpec = 1`, `pDiff = 0`, `kenv = 0`, `pCoat = 0` pour une vitre, donc la
+  variance du pixel — et le travail du débruiteur — ne change pas. Une étagère qui arrive tachetée est
+  pire qu'une étagère qui coûte un chemin de plus.
+- **Le coût ne touche que les projets vitrés.** `prepare()` remplit `scene.panes` **seulement si** une
+  face transmissive existe, et `crossesPane()` (un `slabHit` par AABB) décide si le rayon d'ombre a le
+  droit de faire la descente coûteuse. Sans verre, `scene.panes === null` : c'est littéralement l'ancien
+  chemin de code. Mesuré sur la même frame 420 × 280 / 8 spp, **+43 %** quand chaque rayon d'ombre
+  descendant l'arbre testait les vitres, **+4,5 %** avec le portillon (11,9 s → 12,7 s).
+- **La plaque de chant reste un `bdi`.** Une cote `117,3 × 59 × 8` peinte sur une face vitrée en paragraphe
+  RTL inverse le `×` comme partout ailleurs ; `guardBidi()` pinne le run, pas la ligne.
+- **L'image, pas la métrique.** `38-pane-board-960x640` / `38-pane-glass-960x640` — même projet, même
+  caméra (az 22, el 24), même graine 7, tier `final` 48 spp débruitée — et leur couple recadré 1:1
+  `38-cmp-pane-crop` (242 × 62 px, le contour exact de la vitre). À gauche la planche : opaque, chant net,
+  ombre rectangulaire sur les vêtements du dessous. À droite la vitre : le fond de la niche se voit
+  **à travers**, le chant avant est une ligne claire, la pile rouge du bas est visible *sous* la plaque et
+  tamisée là où le rayon la traverse, et l'ombre dure est devenue une nappe. 9,4 % des canaux bougent,
+  crête 0,261 ; le grain **dans** la vitre tombe de 0,0455 à 0,0317 — une plaque débruitée est plus lisse
+  qu'un panneau, pas plus sale. Coût sur la frame livrée : 372 s → 401 s, **+7,7 %**.
+- **Vérifié** : `tests/glass.test.js` — les champs de la matière, Snell qui courbe à l'entrée et redresse
+  à la sortie (`وجهين`), 41° franchit la face et 50° reste dedans, la courbe de Fresnel 4 % → miroir,
+  `shadowTint` qui tamise à travers une vitre et rend `null` contre un flanc, `scene.panes === null` sans
+  verre, et la frame finie sans un seul canal non fini. **Isolé** : douze planches dorées toujours à 0 px,
+  `npm run offline` 10/10, et le devis ne bouge pas d'un centime — la lobe ne regarde que le tracer.
 
 ## Hypothèses de calcul (à ajuster par atelier)
 
