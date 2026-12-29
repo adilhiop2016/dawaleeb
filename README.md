@@ -988,9 +988,13 @@ La planche d'étiquettes est déjà imprimée, chaque pièce porte donc son QR �
   c'est Reed–Solomon qui juge vraiment, une mauvaise lecture ne peut pas aligner 26 syndromes nuls.
 - **Des budgets, pas d'espoir.** 140 ms par frame en direct (une passe bon marché sans recherche de coins,
   la passe fine une frame sur douze), 1 400 ms pour une photo. Mesuré : **2 à 17 ms** sur une étiquette nette,
-  **≤ 70 ms** avec rotation, 1,2 s au pire des cas improbables — une frame de bruit ne peut pas rester
-  accrochée pendant que l'atelier attend. Le sol de résolution est à **~3 px par module** en voisinage
-  immédiat : en dessous, deux modules fusionnent et la signature disparaît.
+  **≤ 70 ms** avec rotation. Le budget porte maintenant sur **la détection aussi**, pas seulement sur le
+  décodage : une frame de 900 × 900 sans symbole passait 77 % de son temps dans `findFinders`/`cluster` —
+  un `runSlices` complet par ligne *et* une colonne par candidat — avant la première case d'une seule grille,
+  donc `budget: 300` rendait **4 s** et le téléphone se figeait pendant que l'atelier attendait. Le plafond
+  est vérifié par le test, chiffre en main : **314 ms pour 300 demandés** (`qrread.test.js`,
+  « a photograph costs milliseconds, and a hopeless one costs a budget »). Le sol de résolution est à
+  **~3 px par module** en voisinage immédiat : en dessous, deux modules fusionnent et la signature disparaît.
 - **Le journal, c'est `meta.scans`.** La clé est canonique —
   `schema|devis|nature|L|l|épaisseur|code panneau|n/total|plateau` — donc un même code lu trois fois reste
   **une** pièce : le compteur affiche `n` et garde la **première** heure, mais ne marque jamais deux points

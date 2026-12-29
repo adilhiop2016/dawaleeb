@@ -212,5 +212,6 @@ test('a photograph costs milliseconds, and a hopeless one costs a budget', () =>
   }
   const t1 = Date.now();
   qrFromPixels({ width: w, height: h, data }, { budget: 300 });
-  assert.ok(Date.now() - t1 < 3000, 'a busy frame without a symbol gives up on its own time');
+  const spent = Date.now() - t1;
+  assert.ok(spent < 1500, `a busy frame gives up on its own time, not ten times it — ${spent} ms for a 300 ms budget`);
 });

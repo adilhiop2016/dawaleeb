@@ -251,10 +251,19 @@ function finderAt(runs, i) {
   return { from: (mid.s + mid.e) / 2, module: m };
 }
 
-/* Three finder patterns, then merge the duplicates a rotated code produces along the same run. */
-function findFinders(dark, w, h) {
+/* Three finder patterns, then merge the duplicates a rotated code produces along the same run.
+ *
+ * Detection is given the same deadline as decoding because it is the expensive half: on a frame with no
+ * symbol in it, every speck of contrast is a timing pattern, and the horizontal scan spawns a full column
+ * run-slice per hit. A busy 900 × 900 frame with no symbol in it spent 77 % of three seconds here before a
+ * single grid was sampled, which is why `scanner.js` could promise 140 ms per live frame and deliver four
+ * — the button was held, the phone froze, and the budget never applied. Rows are scanned top to bottom, so
+ * an early return still hands back whatever the upper part of the frame proved; a real symbol spans dozens
+ * of rows and is never the thing that gets cut off. */
+function findFinders(dark, w, h, ctx) {
   const cands = [];
   for (let y = 0; y < h; y++) {
+    if (ctx && !(y & 31) && Date.now() > ctx.deadline) break;
     const runs = runSlices((x) => dark[y * w + x], w);
     for (let i = 0; i + 5 <= runs.length; i++) {
       const hit = finderAt(runs, i);
@@ -272,12 +281,15 @@ function findFinders(dark, w, h) {
       cands.push({ x: hit.from, y: centre, module: (hit.module + vm) / 2, hits: 1 });
     }
   }
-  return cluster(cands);
+  return cluster(cands, ctx);
 }
 
-function cluster(cands) {
+/* Every candidate is compared with every group it did not join, so a noisy frame makes this quadratic;
+ * the deadline is what keeps that honest rather than the grouping, which stays exactly as it was. */
+function cluster(cands, ctx) {
   const groups = [];
   for (const c of cands) {
+    if (ctx && !(groups.length & 511) && Date.now() > ctx.deadline) break;
     let g = null;
     for (const q of groups) {
       if (Math.hypot(q.x / q.n - c.x, q.y / q.n - c.y) <= Math.max(2.5, c.module * 2)) {
@@ -698,6 +710,7 @@ function fit(dark, w, h, corners, dim, ver, ctx) {
   for (const [idx, ranges] of PASSES) {
     const key = KEYS[idx];
     for (const range of ranges) {
+      if (Date.now() > ctx.deadline) return null;
       const step = (span * range) / 4;
       let best = { dist: g.dist, p: c[key], H: g.H };
       for (let i = -4; i <= 4; i++) {
@@ -725,9 +738,10 @@ function fit(dark, w, h, corners, dim, ver, ctx) {
 /* The trios, cheapest-scored first. A wrong trio can still reach a small format distance — fifteen bits and
  * a BCH code give about one free pass per two hundred guesses — so this ordering is only there to spend the
  * time budget on the symbol that is probably there, never to decide that one is. */
-function ranked(near, dark, w, h) {
+function ranked(near, dark, w, h, ctx) {
   const out = [];
   for (const ord of near) {
+    if (ctx && Date.now() > ctx.deadline) break;
     const scored = seedGrids(dark, w, h, ord.tl, ord.tr, ord.bl);
     out.push({ ord, scored, dist: scored.length ? scored[0].dist : 99 });
   }
@@ -749,7 +763,7 @@ export function qrFromPixels(img, opts = {}) {
     deadline: Date.now() + (opts.budget || 1200),
   };
   const dark = binarize(toGray(img), w, h);
-  const pats = findFinders(dark, w, h);
+  const pats = findFinders(dark, w, h, ctx);
   if (pats.length < 3) return null;
   let best = null;
   const pool = pats.slice(0, 8);
@@ -777,10 +791,10 @@ export function qrFromPixels(img, opts = {}) {
       }
     }
   }
-  for (const { ord, scored } of ranked(near, dark, w, h)) {
+  for (const { ord, scored } of ranked(near, dark, w, h, ctx)) {
     if (Date.now() > ctx.deadline) break;
     let got = decodeTriple(dark, w, h, ord.tl, ord.tr, ord.bl, ctx, scored);
-    if (!got && ctx.mirror !== false) {
+    if (!got && ctx.mirror !== false && Date.now() <= ctx.deadline) {
       const mir = orderPatterns([ord.tl, ord.tr, ord.bl], true);
       got = decodeTriple(dark, w, h, mir.tl, mir.tr, mir.bl, ctx, seedGrids(dark, w, h, mir.tl, mir.tr, mir.bl));
     }
